@@ -39,15 +39,18 @@ jobs:
       - name: Build application
         shell: bash
         run: |
-          python -m PyInstaller \
-            --noconfirm \
-            --clean \
-            --onedir \
-            --windowed \
-            --name Bibliotheque \
-            --add-data "index.json${{ matrix.separator }}." \
-            --add-data "assets${{ matrix.separator }}assets" \
-            src/main.py
+          build_args=(
+            --noconfirm
+            --clean
+            --onedir
+            --windowed
+            --name Bibliotheque
+            --add-data "index.json${{ matrix.separator }}."
+          )
+          if [[ -d assets ]]; then
+            build_args+=(--add-data "assets${{ matrix.separator }}assets")
+          fi
+          python -m PyInstaller "${build_args[@]}" src/main.py
 
       - name: Package Windows application
         if: runner.os == 'Windows'
