@@ -16,10 +16,10 @@ macOS versions using `.github/workflows/build.yml`.
 The application icon is set from `assets\images\biblio.icns`; Windows uses its
 generated `.ico` counterpart.
 
-Push a version tag such as `v1.0.0` to build the installers and publish a
-GitHub Release. Each platform builds and attaches its installer independently;
-the release appears when the tag is pushed and its assets arrive as each build
-finishes:
+GitHub Actions runs only when a version tag such as `v1.0.0` is pushed; pushes
+to branches and manual dispatches do not start builds. Each platform builds and
+attaches its installer independently, and the GitHub Release appears when the
+tag is pushed, with assets arriving as each build finishes:
 
 ```powershell
 git tag v1.0.0
@@ -31,6 +31,8 @@ optional desktop shortcut. Each macOS build gets a DMG with an Applications
 shortcut. The PDF library remains in the user's Documents folder, separate from
 the installation, so uninstalling the app does not remove it. macOS builds are
 not signed or notarized; Gatekeeper may ask the user to confirm opening them.
+The Apple Silicon build uses GitHub's older `macos-15` ARM64 runner and is
+intended to run on newer Apple Silicon Macs, including M4 systems.
 
 ## Runtime folders
 
