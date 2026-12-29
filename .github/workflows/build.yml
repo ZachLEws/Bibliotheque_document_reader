@@ -17,7 +17,10 @@ jobs:
             platform: windows
             separator: ";"
           - os: macos-latest
-            platform: macos
+            platform: macos-silicon
+            separator: ":"
+          - os: macos-15-intel
+            platform: macos-intel
             separator: ":"
 
     runs-on: ${{ matrix.os }}
@@ -58,14 +61,14 @@ jobs:
         run: |
           Compress-Archive `
             -Path dist/Bibliotheque `
-            -DestinationPath Bibliotheque-windows.zip
+            -DestinationPath Bibliotheque-${{ matrix.platform }}.zip
 
       - name: Package macOS application
         if: runner.os == 'macOS'
         run: |
           ditto -c -k --sequesterRsrc --keepParent \
             dist/Bibliotheque.app \
-            Bibliotheque-macos.zip
+            Bibliotheque-${{ matrix.platform }}.zip
 
       - name: Upload application
         uses: actions/upload-artifact@v4

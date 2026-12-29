@@ -2484,7 +2484,9 @@ if __name__ == "__main__":
         store = QSettings("bibliotheque", "bureau")
         load_settings(store)
         chosen = Path(CFG["library"]) if CFG["library"] and len(sys.argv) == 1 else None
-        root = (chosen and chosen.is_dir() and find_root(chosen)) or find_root(start) or create_default_library()
+        root = (chosen and chosen.is_dir() and find_root(chosen)) or find_root(start)
+        if root is None:
+            root = create_default_library()
         app.window = window = Library(root)
         window.start_folder = root
     except (OSError, StopIteration, ValueError) as error:
@@ -2493,4 +2495,20 @@ if __name__ == "__main__":
     if not window.settings.value("geometry"):
         window.resize(1150, 800)
     window.show()
+    if (not any(path.suffix.lower() == ".pdf" for path in window.lib.iterdir())
+            and not store.value("pdf_setup_prompted", False, type=bool)):
+        pdf_folder = window.lib
+        answer = QMessageBox.question(
+            window,
+            "Bibliothèque prête",
+            f"Votre bibliothèque a été créée.\n\n"
+            f"Ajoutez vos fichiers PDF ici :\n{pdf_folder}\n\n"
+            "L’application détectera automatiquement les PDF ajoutés.\n"
+            "Voulez-vous ouvrir ce dossier dans l’Explorateur ?",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if answer == QMessageBox.Yes and not QDesktopServices.openUrl(QUrl.fromLocalFile(str(pdf_folder))):
+            QMessageBox.warning(window, "Bibliothèque", f"Impossible d’ouvrir le dossier :\n{pdf_folder}")
+        store.setValue("pdf_setup_prompted", True)
     sys.exit(app.exec())

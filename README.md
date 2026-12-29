@@ -11,8 +11,8 @@ py -m PyInstaller --clean --noconfirm Bibliotheque.spec
 
 The local one-folder build is created at `dist\Bibliotheque\Bibliotheque.exe`
 on Windows. The spec bundles root `index.json` and files under `assets\`.
-GitHub Actions also builds and packages Windows and macOS versions using
-`.github/workflows/build.yml`.
+GitHub Actions builds and packages Windows, Apple Silicon macOS, and Intel
+macOS versions using `.github/workflows/build.yml`.
 
 ## Runtime folders
 
@@ -23,23 +23,27 @@ GitHub Actions also builds and packages Windows and macOS versions using
   folder inside the Windows Documents location reported by Qt, with
   `index.json` (copied from the bundled index) and `bibliothèque\` for PDFs.
   This may be redirected, for example to `%USERPROFILE%\OneDrive\Documents\`.
-  The library folder can be changed in the app settings. Existing library
-  folders can also be opened by passing their path to the application.
+  If the library is empty, the app offers to open the PDF folder in Explorer
+  (or Finder on macOS) and shows where to add documents. The library folder can
+  be changed in the app settings. Existing library folders can also be opened
+  by passing their path to the application.
 - **Cache:** SQLite search data and generated thumbnails go to Qt's
   per-application cache location, in a subfolder keyed to the library path.
   On Windows this is under `%LOCALAPPDATA%\bibliotheque\bureau\cache\libraries\`.
   It is safe to delete this cache; the app can rebuild it from the library.
 
 The PDF collection itself is not included in this repository or in the
-PyInstaller bundle. The bundled index is metadata; place the corresponding PDFs
-in the library's `bibliothèque\` folder.
+PyInstaller bundle. On a new computer, copy/sync your PDFs into the library's
+`bibliothèque\` folder; the build can only transfer PDFs that are explicitly
+included in the project or release.
 
 ## Use a different PDF collection
 
-The app only lists PDFs named in the library's `index.json`. To ship a different
-collection, edit the repository's root `index.json` before building; that file
-is bundled and copied into the default library on first launch. Add the
-corresponding PDFs to `bibliothèque\` as well.
+The app discovers PDFs placed in the library's `bibliothèque\` folder; they do
+not have to be listed in `index.json` to appear. The index provides optional
+metadata such as grade levels and subjects. To ship a different set of metadata,
+edit the repository's root `index.json` before building; that file is bundled
+and copied into the default library on first launch.
 
 For example, an index entry can look like this:
 
