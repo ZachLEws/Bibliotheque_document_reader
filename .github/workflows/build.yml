@@ -1,0 +1,73 @@
+name: Build Cross-Platform Application
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Build on ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: windows
+            separator: ";"
+          - os: macos-latest
+            platform: macos
+            separator: ":"
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+
+      - name: Build application
+        shell: bash
+        run: |
+          python -m PyInstaller \
+            --noconfirm \
+            --clean \
+            --onedir \
+            --windowed \
+            --name Bibliotheque \
+            --add-data "index.json${{ matrix.separator }}." \
+            --add-data "assets${{ matrix.separator }}assets" \
+            src/main.py
+
+      - name: Package Windows application
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Compress-Archive `
+            -Path dist/Bibliotheque `
+            -DestinationPath Bibliotheque-windows.zip
+
+      - name: Package macOS application
+        if: runner.os == 'macOS'
+        run: |
+          ditto -c -k --sequesterRsrc --keepParent \
+            dist/Bibliotheque.app \
+            Bibliotheque-macos.zip
+
+      - name: Upload application
+        uses: actions/upload-artifact@v4
+        with:
+          name: Bibliotheque-${{ matrix.platform }}
+          path: Bibliotheque-${{ matrix.platform }}.zip
+          if-no-files-found: error
+          retention-days: 30
