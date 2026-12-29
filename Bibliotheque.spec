@@ -1,9 +1,11 @@
 # PyInstaller one-folder build. Keep user data out of this bundle.
 import os
+import sys
 from pathlib import Path
 
 project_root = Path(SPECPATH)
 src_dir = project_root / "src"
+icon_file = project_root / "assets" / "images" / ("biblio.ico" if sys.platform == "win32" else "biblio.icns")
 datas = [(str(project_root / "index.json"), ".")]
 assets_dir = project_root / "assets"
 
@@ -38,6 +40,7 @@ exe = EXE(
     upx=True,
     console=False,
     disable_windowed_traceback=False,
+    icon=str(icon_file),
 )
 coll = COLLECT(
     exe,

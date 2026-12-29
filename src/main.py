@@ -19,7 +19,7 @@ if "TESSDATA_PREFIX" not in os.environ:
 import pymupdf
 from rapidfuzz import fuzz, process
 from PySide6.QtCore import Qt, QFile, QBuffer, QByteArray, QIODevice, QPoint, QEvent, QItemSelectionModel, QPointF, QRect, QSettings, QSize, QStandardPaths, QTimer, QUrl
-from PySide6.QtGui import (QColor, QDesktopServices, QFont, QFontDatabase, QFontMetrics, QImage, QPageLayout, QPageRanges, QPalette, QKeySequence, QPainter,
+from PySide6.QtGui import (QColor, QDesktopServices, QFont, QFontDatabase, QFontMetrics, QIcon, QImage, QPageLayout, QPageRanges, QPalette, QKeySequence, QPainter,
                            QPainterPath, QPixmap, QShortcut, QStandardItem, QStandardItemModel)
 from PySide6.QtPdf import QPdfDocument
 from PySide6.QtPdfWidgets import QPdfView
@@ -2479,6 +2479,12 @@ if __name__ == "__main__":
     app = QApplication(sys.argv)
     app.setOrganizationName("bibliotheque")
     app.setApplicationName("bureau")
+    icon_path = Path(resource_path("assets/images/biblio.png"))
+    app_icon = QIcon(str(icon_path))
+    if app_icon.isNull():
+        QMessageBox.critical(None, "Bibliothèque", f"Icône de l’application introuvable ou illisible :\n{icon_path}")
+        sys.exit(1)
+    app.setWindowIcon(app_icon)
     try:
         start = Path(sys.argv[1] if len(sys.argv) > 1 else ".")
         store = QSettings("bibliotheque", "bureau")

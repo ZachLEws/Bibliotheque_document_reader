@@ -13,6 +13,22 @@ The local one-folder build is created at `dist\Bibliotheque\Bibliotheque.exe`
 on Windows. The spec bundles root `index.json` and files under `assets\`.
 GitHub Actions builds and packages Windows, Apple Silicon macOS, and Intel
 macOS versions using `.github/workflows/build.yml`.
+The application icon is set from `assets\images\biblio.icns`; Windows uses its
+generated `.ico` counterpart.
+
+Push a version tag such as `v1.0.0` to build the installers and publish a
+GitHub Release:
+
+```powershell
+git tag v1.0.0
+git push origin v1.0.0
+```
+
+Windows gets a per-user setup executable with a Start-menu shortcut and an
+optional desktop shortcut. Each macOS build gets a DMG with an Applications
+shortcut. The PDF library remains in the user's Documents folder, separate from
+the installation, so uninstalling the app does not remove it. macOS builds are
+not signed or notarized; Gatekeeper may ask the user to confirm opening them.
 
 ## Runtime folders
 
