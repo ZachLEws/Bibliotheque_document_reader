@@ -17,7 +17,9 @@ The application icon is set from `assets\images\biblio.icns`; Windows uses its
 generated `.ico` counterpart.
 
 Push a version tag such as `v1.0.0` to build the installers and publish a
-GitHub Release:
+GitHub Release. Each platform builds and attaches its installer independently;
+the release appears when the tag is pushed and its assets arrive as each build
+finishes:
 
 ```powershell
 git tag v1.0.0

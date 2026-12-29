@@ -9,27 +9,9 @@ on:
   workflow_dispatch:
 
 jobs:
-  build:
-    name: Build on ${{ matrix.platform }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: windows-latest
-            platform: windows
-            separator: ";"
-            icon: assets/images/biblio.ico
-          - os: macos-latest
-            platform: macos-silicon
-            separator: ":"
-            icon: assets/images/biblio.icns
-          - os: macos-15-intel
-            platform: macos-intel
-            separator: ":"
-            icon: assets/images/biblio.icns
-
-    runs-on: ${{ matrix.os }}
-
+  build-windows:
+    name: Build Windows
+    runs-on: windows-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -53,11 +35,11 @@ jobs:
             --onedir
             --windowed
             --name Bibliotheque
-            --icon "${{ matrix.icon }}"
-            --add-data "index.json${{ matrix.separator }}."
+            --icon assets/images/biblio.ico
+            --add-data "index.json;."
           )
           if [[ -d assets ]]; then
-            build_args+=(--add-data "assets${{ matrix.separator }}assets")
+            build_args+=(--add-data "assets;assets")
           fi
           python -m PyInstaller "${build_args[@]}" src/main.py
 
@@ -79,8 +61,49 @@ jobs:
           & $iscc "/DAppVersion=$version" "/Orelease-assets" "/FBibliotheque-Setup-$version" "installer\Bibliotheque.iss"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Upload Windows installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: Bibliotheque-windows
+          path: release-assets/*
+          if-no-files-found: error
+          retention-days: 30
+
+  build-macos-silicon:
+    name: Build macOS Apple Silicon
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+
+      - name: Build application
+        shell: bash
+        run: |
+          build_args=(
+            --noconfirm
+            --clean
+            --onedir
+            --windowed
+            --name Bibliotheque
+            --icon assets/images/biblio.icns
+            --add-data "index.json:."
+          )
+          if [[ -d assets ]]; then
+            build_args+=(--add-data "assets:assets")
+          fi
+          python -m PyInstaller "${build_args[@]}" src/main.py
+
       - name: Package macOS DMG
-        if: runner.os == 'macOS'
         run: |
           mkdir -p dmg-staging release-assets
           cp -R dist/Bibliotheque.app dmg-staging/
@@ -90,33 +113,141 @@ jobs:
             -srcfolder dmg-staging \
             -ov \
             -format UDZO \
-            "release-assets/Bibliotheque-${{ matrix.platform }}.dmg"
+            "release-assets/Bibliotheque-macos-silicon.dmg"
 
-      - name: Upload application
+      - name: Upload macOS installer
         uses: actions/upload-artifact@v4
         with:
-          name: Bibliotheque-${{ matrix.platform }}
+          name: Bibliotheque-macos-silicon
           path: release-assets/*
           if-no-files-found: error
           retention-days: 30
 
-  release:
+  build-macos-intel:
+    name: Build macOS Intel
+    runs-on: macos-15-intel
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+
+      - name: Build application
+        shell: bash
+        run: |
+          build_args=(
+            --noconfirm
+            --clean
+            --onedir
+            --windowed
+            --name Bibliotheque
+            --icon assets/images/biblio.icns
+            --add-data "index.json:."
+          )
+          if [[ -d assets ]]; then
+            build_args+=(--add-data "assets:assets")
+          fi
+          python -m PyInstaller "${build_args[@]}" src/main.py
+
+      - name: Package macOS DMG
+        run: |
+          mkdir -p dmg-staging release-assets
+          cp -R dist/Bibliotheque.app dmg-staging/
+          ln -s /Applications dmg-staging/Applications
+          hdiutil create \
+            -volname Bibliotheque \
+            -srcfolder dmg-staging \
+            -ov \
+            -format UDZO \
+            "release-assets/Bibliotheque-macos-intel.dmg"
+
+      - name: Upload macOS installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: Bibliotheque-macos-intel
+          path: release-assets/*
+          if-no-files-found: error
+          retention-days: 30
+
+  create-release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - name: Download platform installers
-        uses: actions/download-artifact@v4
-        with:
-          pattern: Bibliotheque-*
-          path: release-assets
-          merge-multiple: true
-
-      - name: Publish GitHub Release
+      - name: Create version release
         uses: softprops/action-gh-release@v2
         with:
           name: Bibliotheque ${{ github.ref_name }}
           generate_release_notes: true
+
+  release-windows:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs:
+      - build-windows
+      - create-release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download Windows installer
+        uses: actions/download-artifact@v4
+        with:
+          name: Bibliotheque-windows
+          path: release-assets
+
+      - name: Add Windows installer to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Bibliotheque ${{ github.ref_name }}
+          files: release-assets/*
+
+  release-macos-silicon:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs:
+      - build-macos-silicon
+      - create-release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download Apple Silicon DMG
+        uses: actions/download-artifact@v4
+        with:
+          name: Bibliotheque-macos-silicon
+          path: release-assets
+
+      - name: Add Apple Silicon DMG to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Bibliotheque ${{ github.ref_name }}
+          files: release-assets/*
+
+  release-macos-intel:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs:
+      - build-macos-intel
+      - create-release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download Intel DMG
+        uses: actions/download-artifact@v4
+        with:
+          name: Bibliotheque-macos-intel
+          path: release-assets
+
+      - name: Add Intel DMG to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Bibliotheque ${{ github.ref_name }}
           files: release-assets/*
