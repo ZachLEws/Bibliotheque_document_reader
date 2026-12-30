@@ -228,6 +228,8 @@ def load_settings(store):
         store.setValue("restore_buttons", True)
 
 SEP = " › "  # between a category and its sub-category
+# "literal": groups are the folders of the user's home, shown and sorted under their real names
+FOLDERS = {"literal": False}
 
 
 def chain(level):
@@ -239,6 +241,8 @@ def chain(level):
 
 
 def label(level):
+    if FOLDERS["literal"] and not level.startswith("*"):
+        return "Autres" if level == "autres" else level
     custom = CFG["categories"].get("names", {}).get(level)
     if SEP in level and not level.startswith("*"):
         parent, _, leaf = level.rpartition(SEP)
@@ -269,6 +273,8 @@ def default_label(level):
 def order(level):
     if level.startswith("*"):
         return {"*best": 0, "*fav": 1, "*recent": 2}.get(level, 3), 0, level
+    if FOLDERS["literal"]:  # alphabetical, and fast with thousands of folders
+        return 4, level == "autres", level.casefold()
     custom = CFG["categories"].get("order", [])
     everything = custom + [l for l in LEVELS if l not in custom]
     return 4, everything.index(level) if level in everything else len(everything), level

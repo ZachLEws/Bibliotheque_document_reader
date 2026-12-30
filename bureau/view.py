@@ -60,7 +60,7 @@ class View(QListView):
         color = level_color(index.data(HEADER))
         stripe = f" border-left: 6px solid {color};" if color else ""
         style = (f"QPushButton {{ text-align: left; padding-left: 10px; border: none; border-radius: 0;{stripe}"
-                 f" border-bottom: 1px solid {colors['accent']}; background: {colors['window']};"
+                 f" border-bottom: 1px solid {colors['accent']}; background: {colors['window']}; color: {colors['accent']};"
                  f" font-weight: {700 if CFG['bold'] else 400}; }}"
                  f"QPushButton:hover {{ background: {colors['hover']}; }}")
         if style != self.pinned_style:

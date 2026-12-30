@@ -78,8 +78,9 @@ class Delegate(QStyledItemDelegate):
             font.setBold(CFG["bold"])
             font.setPointSize(max(10, font.pointSize() + 1))
             painter.setFont(font)
-            painter.setPen(QColor(colors["text"]))
-            arrow = "▾" if level in self.window.active else "▸"
+            opened = level in self.window.active
+            painter.setPen(QColor(colors["accent" if opened else "text"]))  # blue while open
+            arrow = "▾" if opened else "▸"
             text, color = index.data(), level_color(level)
             name = text.lstrip()
             x = r.x() + 10 + painter.fontMetrics().horizontalAdvance(text[:len(text) - len(name)])
@@ -125,7 +126,17 @@ class Delegate(QStyledItemDelegate):
                 painter.drawText(box, Qt.AlignCenter, tag)
                 if not project:
                     painter.setFont(font)
-                    painter.drawText(box.adjusted(4, 0, -4, -10), Qt.AlignHCenter | Qt.AlignBottom, KINDS[doc["kind"]][0])
+                    painter.drawText(box.adjusted(4, 0, -4, -30), Qt.AlignHCenter | Qt.AlignBottom, KINDS[doc["kind"]][0])
+            if doc["source"]:  # which scanned folder it comes from
+                metrics = painter.fontMetrics()
+                shown = metrics.elidedText(doc["source"], Qt.ElideRight, box.width() - 16)
+                chip = QRect(box.x() + 4, box.bottom() - metrics.height() - 4,
+                             metrics.horizontalAdvance(shown) + 8, metrics.height())
+                back = QColor(colors["field"])
+                back.setAlpha(230)
+                painter.fillRect(chip, back)
+                painter.setPen(QColor(colors["text"]))
+                painter.drawText(chip, Qt.AlignCenter, shown)
             painter.restore()
 
             # Hairline border around the cover itself

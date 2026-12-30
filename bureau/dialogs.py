@@ -23,7 +23,8 @@ class ImportDialog(QDialog):
         layout.setContentsMargins(14, 14, 14, 14)
         layout.setSpacing(10)
         layout.addWidget(QLabel("1. Sélectionne un ou plusieurs documents (Ctrl ou Maj + clic)."
-                                "   2. Coche leur niveau et leur matière.".replace("Ctrl", "⌘" if MAC else "Ctrl"),
+                                "   2. Coche leur niveau et leur matière."
+                                "   Avec un seul niveau, la copie va dans le dossier de ce groupe.".replace("Ctrl", "⌘" if MAC else "Ctrl"),
                                 wordWrap=True))
         self.table = QTreeWidget(rootIsDecorated=False, selectionMode=QAbstractItemView.ExtendedSelection)
         self.table.setHeaderLabels(["Document", "Niveaux", "Matières"])

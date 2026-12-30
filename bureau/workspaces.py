@@ -1,6 +1,7 @@
 """Workspace presets, taxonomy packs and wording. Each workspace has its own
 settings store and library folder; "enseignant" keeps the original ones."""
 # Path from repository root: bureau/workspaces.py
+import getpass
 import json
 import re
 import sys
@@ -9,9 +10,10 @@ from pathlib import Path
 
 from PySide6.QtCore import QEvent, QObject, QSettings, QStandardPaths
 from PySide6.QtWidgets import (QAbstractButton, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QInputDialog, QLabel,
-                               QLineEdit, QMenu, QPushButton, QTreeWidget, QVBoxLayout, QWidget)
+                               QLineEdit, QMenu, QMessageBox, QPushButton, QTreeWidget, QVBoxLayout, QWidget)
 
-from .config import SEP, chain, label
+from . import groups
+from .config import FOLDERS, SEP, chain, label
 from .constants import LEVELS, SUBJECT_COLORS
 
 TEACHER_LEVELS, TEACHER_SUBJECTS = list(LEVELS), dict(SUBJECT_COLORS)
@@ -30,6 +32,7 @@ PRESETS = {
     "admin": ("Admin / Juridique", ["Contrats & Avenants", "Facturation & Devis", "Conformité & Politiques",
               "RH & Procédures (SOP)", "Dossiers clients", "Correspondance", "Archives fiscales"],
               ["à signer", "urgent", "confidentiel"]),
+    "utilisateur": ("Utilisateur (tout mon dossier)", [], ["important", "à classer"]),  # groups are its folders
 }
 # Wording outside Enseignant mode. Longer phrases come first.
 TERMS = [("Planificateur de la semaine", "Agenda / Programme"), ("Planificateur", "Agenda"),
@@ -40,8 +43,32 @@ TERMS = [("Planificateur de la semaine", "Agenda / Programme"), ("Planificateur"
          ("matière", "étiquette")]
 
 
+# Set in the process of a project window: {"folder", "data", "roots"}
+PROJECT = None
+FileSettings = QSettings  # settings in a given file
+
+
+def temporary(name):
+    return FileSettings(str(PROJECT["data"] / f"{name}.ini"), FileSettings.IniFormat)
+
+
+def enter_project(folder, data):
+    """Make this process a temporary workspace over one project folder. Nothing it records
+    outlives the folder `data`; the real settings are only read."""
+    global PROJECT
+    real = store_for()
+    cfg = json.loads(real.value("cfg", "{}"))
+    roots = [x for x in (*other_roots(), real.value("root", "")) if x]  # real libraries stay protected
+    PROJECT = {"folder": Path(folder), "data": Path(data), "roots": roots}
+    save_spaces(["utilisateur"], {})
+    if cfg:  # same look and behaviour; group names and colours belong to the other workspace
+        cfg["categories"] = {k: v for k, v in cfg.get("categories", {}).items() if k in ("subjects", "removed", "marks")}
+        store_for().setValue("cfg", json.dumps(cfg))
+    store_for().setValue("opened", json.dumps(["autres"]))  # the files at the top of the project
+
+
 def registry():
-    return QSettings("bibliotheque", "workspaces")
+    return temporary("registry") if PROJECT else QSettings("bibliotheque", "workspaces")
 
 
 def all_spaces():
@@ -61,9 +88,59 @@ def is_teacher():
     return all_spaces().get(current(), {}).get("preset", "enseignant") == "enseignant"
 
 
-def store_for(space=None):
-    space = space or current()
-    return QSettings("bibliotheque", "bureau" if space == "enseignant" else f"bureau-{space}")
+def primary_user():
+    """The first user, who keeps the library and settings from before users existed."""
+    name = registry().value("primary_user", "")
+    if not name:
+        try:
+            name = clean_user(getpass.getuser())
+        except (OSError, KeyError, ImportError):
+            name = ""
+        name = name or "moi"
+        registry().setValue("primary_user", name)
+    return name
+
+
+def clean_user(name):
+    return " ".join(re.sub(r"[^\w\- ]", " ", name).split())[:40]
+
+
+def users():
+    first = primary_user()
+    return [first, *(u for u in json.loads(registry().value("users", "[]")) if u != first)]
+
+
+def current_user():
+    chosen = registry().value("user", "")
+    return chosen if chosen in users() else primary_user()
+
+
+def add_user(name):
+    """Add a user and switch to them. Returns a problem, or None."""
+    name = clean_user(name)
+    if not name:
+        return "Écris un nom d’utilisateur."
+    if name.casefold() in {u.casefold() for u in users()}:
+        return "Cet utilisateur existe déjà."
+    if name.casefold() in PRESETS:  # its library folder would be a workspace's
+        return "Ce nom est réservé à un espace de travail."
+    store = registry()
+    store.setValue("users", json.dumps([*users()[1:], name]))
+    store.setValue("user", name)
+    store.sync()
+
+
+def store_for(space=None, user=None):
+    space, user = space or current(), user or current_user()
+    name = "bureau" if space == "enseignant" else f"bureau-{space}"
+    if PROJECT:
+        return temporary(name)
+    return QSettings("bibliotheque", name if user == primary_user() else f"{name}-user-{user}")
+
+
+def is_home():
+    """True in the workspace that shows the whole user folder."""
+    return all_spaces().get(current(), {}).get("preset") == "utilisateur"
 
 
 def apply_taxonomy():
@@ -75,7 +152,8 @@ def apply_taxonomy():
     else:
         levels = groups + ["autres"]
         colors = {tag: PALETTE[i % len(PALETTE)] for i, tag in enumerate(tags)} | {"autres": "#808080"}
-    custom = json.loads(store_for().value("taxonomy", "{}"))
+    FOLDERS["literal"] = preset == "utilisateur"
+    custom = {} if FOLDERS["literal"] else json.loads(store_for().value("taxonomy", "{}"))
     LEVELS[:] = custom.get("levels", levels)
     SUBJECT_COLORS.clear()
     SUBJECT_COLORS.update(custom.get("colors", colors))
@@ -86,16 +164,28 @@ def other_library_root(space):
     documents = QStandardPaths.writableLocation(QStandardPaths.DocumentsLocation)
     if not documents:
         raise OSError("Impossible de trouver le dossier Documents.")
-    root = Path(documents) / f"Bibliotheque-{space}"
+    name = [] if space == "enseignant" else [space]
+    if current_user() != primary_user():
+        name.append(current_user())
+    root = Path(documents) / "-".join(["Bibliotheque", *name])
     (root / "bibliothèque").mkdir(parents=True, exist_ok=True)
     if not (root / "index.json").exists():
         (root / "index.json").write_text("{}", encoding="utf-8")
     return root
 
 
+def other_roots():
+    """The library folders of every other workspace and user."""
+    if PROJECT:
+        return PROJECT["roots"]
+    here = (current(), current_user())
+    found = (store_for(k, u).value("root", "") for u in users() for k in all_spaces() or ["enseignant"] if (k, u) != here)
+    return [root for root in found if root]
+
+
 def used_elsewhere(folder):
-    """True if another workspace already uses this folder."""
-    return any(store_for(k).value("root", "") == str(folder.resolve()) for k in all_spaces() if k != current())
+    """True if another workspace or user already uses this folder."""
+    return str(folder.resolve()) in other_roots()
 
 
 def fill_year_filter(year):
@@ -107,13 +197,15 @@ def fill_year_filter(year):
 def add_missing_groups(year):
     """Put groups the year filter does not list yet, such as ones the user added."""
     for level in LEVELS:
+        if FOLDERS["literal"] and SEP in level:
+            continue  # thousands of sub-folders: the top ones are enough here
         if year.findData(level) < 0 and (SEP in level or not level.startswith(("primaire_", "secondaire_"))):
             year.addItem(label(level), level)
 
 
 def paths(text, parent=""):
     """"A/B" gives ["A", "A › B"]. A slash with spaces around it stays in the name."""
-    parts = [" ".join(p.replace("_", " ").lstrip("* ").split()) for p in re.split(r"(?<=\S)/(?=\S)|›", text)]
+    parts = [p.strip() if FOLDERS["literal"] else " ".join(p.replace("_", " ").lstrip("* ").split()) for p in re.split(r"(?<=\S)/(?=\S)|›", text)]
     out = []
     for part in filter(None, parts):
         parent = next((x for x in LEVELS if x.casefold() == (parent + SEP + part if parent else part).casefold()),
@@ -135,10 +227,24 @@ def add_group(name, parent=""):
         family = [n for n, x in enumerate(LEVELS) if above and above in chain(x)]
         end = LEVELS.index("autres") if "autres" in LEVELS else len(LEVELS)
         LEVELS.insert(family[-1] + 1 if family else end, level)
+    if FOLDERS["literal"]:
+        return  # the folders are the only record
     store = store_for()
     pack = json.loads(store.value("taxonomy", "{}"))
     store.setValue("taxonomy", json.dumps({**pack, "levels": list(LEVELS)}))
     store.sync()
+
+
+def make_folders(parent, library, levels):
+    """The empty folder of each new group."""
+    problems = []
+    for level in levels:
+        try:
+            (library / groups.folder_for(level)).mkdir(parents=True, exist_ok=True)
+        except (OSError, ValueError) as error:
+            problems.append(str(error))
+    if problems:
+        QMessageBox.warning(parent, "Groupes", "Dossier non créé :\n" + "\n".join(problems))
 
 
 def installer_choice():
@@ -176,7 +282,7 @@ def manage(parent=None):
         layout.addWidget(box)
     custom = QLineEdit(placeholderText="Nom d’un nouvel espace personnalisé (facultatif)")
     layout.addWidget(custom)
-    if spaces:
+    if spaces and not is_home():
         groups = QPushButton("Modifier les groupes de l’espace actuel…", autoDefault=False)
 
         def edit():
@@ -187,6 +293,10 @@ def manage(parent=None):
                 levels = list(dict.fromkeys(p for x in text.splitlines() if x.strip() != "autres" for p in paths(x)))
                 pack = json.loads(store_for().value("taxonomy", "{}"))
                 store_for().setValue("taxonomy", json.dumps({**pack, "levels": levels + ["autres"]}))
+                root = store_for().value("root", "")
+                new = [x for x in levels if x not in LEVELS]
+                if root and new:
+                    make_folders(dialog, Path(root) / "bibliothèque", new)
         groups.clicked.connect(edit)
         layout.addWidget(groups)
     buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
@@ -204,14 +314,25 @@ def manage(parent=None):
     return True
 
 
+def add_home_space():
+    """Once: offer the user-folder workspace to installations that predate it."""
+    spaces = all_spaces()
+    if spaces and "utilisateur" not in spaces:
+        store = registry()
+        entry = {"name": PRESETS["utilisateur"][0], "preset": "utilisateur", "on": True}
+        store.setValue("spaces", json.dumps({**spaces, "utilisateur": entry}))
+        store.sync()
+
+
 def first_launch():
     if all_spaces():
-        return
+        return add_home_space()
     chosen = installer_choice()
     if chosen:
         save_spaces(chosen, {})
     elif not manage():
         save_spaces(["enseignant"], {})
+    add_home_space()
 
 
 class Wording(QObject):

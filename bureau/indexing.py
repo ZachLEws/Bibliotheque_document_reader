@@ -1,12 +1,16 @@
 """PDF indexing, OCR, highlighting, and worker-process functions."""
 # Path from repository root: bureau/indexing.py
 import hashlib
+import html
 import os
+import re
 import sqlite3
+import zipfile
 from pathlib import Path
 
 from .paths import ligatures, norm
 from .constants import SIZE
+from .filetypes import KINDS
 import pymupdf
 
 pymupdf.TOOLS.mupdf_display_errors(False)
@@ -47,8 +51,73 @@ def work(path, png, want_text):  # runs in a worker process
         return False
     return font_trouble()
 
+# Besides PDFs: files whose text can be read without other programs
+PLAIN = frozenset("." + x for x in KINDS["code"][1].split() + ["csv", "tsv"])
+PACKED = {  # zipped formats: which parts hold the text
+    **dict.fromkeys((".docx", ".docm"), r"word/(document|footnotes|header\d*)\.xml"),
+    **dict.fromkeys((".pptx", ".pptm", ".ppsx"), r"ppt/(slides|notesSlides)/\w+\.xml"),
+    **dict.fromkeys((".xlsx", ".xlsm"), r"xl/sharedStrings\.xml"),
+    **dict.fromkeys((".odt", ".odp", ".ods"), r"content\.xml"),
+    ".epub": r".*\.x?html?",
+}
+READ_LIMIT, TEXT_LIMIT = 20 * 1024 ** 2, 400_000  # bytes of a file read, characters of it kept
+
+
+def has_text(path):
+    suffix = Path(path).suffix.lower()
+    return suffix in PLAIN or suffix in PACKED
+
+
+def file_text(path):
+    """The text of a plain or zipped file, "" if it is binary or unreadable."""
+    suffix = Path(path).suffix.lower()
+    try:
+        if suffix in PACKED:
+            parts, size = [], 0
+            with zipfile.ZipFile(path) as archive:
+                for item in archive.infolist():
+                    if re.fullmatch(PACKED[suffix], item.filename) and size < TEXT_LIMIT:
+                        if item.file_size > READ_LIMIT:
+                            continue
+                        xml = archive.read(item).decode("utf-8", "replace")
+                        xml = re.sub(r"</(w:p|a:p|text:p|text:h|si|p|div)>", "\n", xml)
+                        parts.append(html.unescape(re.sub(r"<[^>]*>", "", xml)))
+                        size += len(parts[-1])
+            return "\n".join(parts)[:TEXT_LIMIT]
+        with open(path, "rb") as file:
+            data = file.read(TEXT_LIMIT)
+        if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+            return data.decode("utf-16", "replace")
+        if b"\0" in data[:4096]:
+            return ""
+        try:
+            return data.decode("utf-8-sig")
+        except UnicodeDecodeError as error:  # an older Windows file, or a character cut by the limit
+            cut = len(data) == TEXT_LIMIT and error.start > len(data) - 4
+            return data.decode("utf-8-sig" if cut else "cp1252", "replace")
+    except Exception:
+        return ""
+
+
+def text_job(path, old_hash, hash_only):
+    try:
+        info = os.stat(path)
+        if info.st_size > READ_LIMIT:  # too big to fingerprint each time it changes
+            digest = f"big-{info.st_size}-{info.st_mtime_ns}"
+        else:
+            digest = hashlib.sha1(Path(path).read_bytes()).hexdigest()
+    except OSError:
+        return None, None, False
+    if hash_only or digest == old_hash:
+        return digest, "same", False
+    text = ligatures(file_text(path))
+    return digest, [text] if text.strip() else [], False
+
+
 def index_job(path, database, name, old_hash, hash_only=False, ocr=True):
     """Worker: (hash, "same" | pages | None if unreadable). OCR is saved page by page."""
+    if Path(path).suffix.lower() != ".pdf":
+        return text_job(path, old_hash, hash_only)
     try:
         data = Path(path).read_bytes()
     except OSError:  # locked or being copied: try again later

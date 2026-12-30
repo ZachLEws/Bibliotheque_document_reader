@@ -93,7 +93,7 @@ class LibraryTests(unittest.TestCase):
 
         def store(name):
             return QSettings(str(folder / f"{name}.ini"), QSettings.IniFormat)
-        for target, name, value in ((workspaces, "store_for", lambda space=None: store("bureau")),
+        for target, name, value in ((workspaces, "store_for", lambda *_: store("bureau")),
                                     (workspaces, "registry", lambda: store("workspaces")),
                                     (app, "cache_path", lambda root: folder / "cache")):
             patcher = mock.patch.object(target, name, value)
@@ -126,13 +126,15 @@ class LibraryTests(unittest.TestCase):
 
     def test_non_pdf_open_and_preview_avoid_pdf_code(self):
         with mock.patch.object(app, "Viewer") as viewer, mock.patch.object(app.pymupdf, "open") as opened, \
-                mock.patch.object(app.QDesktopServices, "openUrl", return_value=True) as url:
+                mock.patch.object(app.QDesktopServices, "openUrl", return_value=True) as url, \
+                mock.patch.object(app.subprocess, "Popen") as window:
             for key in ("lesson.docx", "photo.png", "tool"):
                 self.window.open_document(self.window.number[key])
                 self.assertTrue(self.window.preview_widget(self.doc(key), "")[1])
         viewer.assert_not_called()
         opened.assert_not_called()
-        self.assertEqual(url.call_count, 3)
+        self.assertEqual(url.call_count, 2)
+        window.assert_called_once()  # the project opens in a window of its own
 
     def test_script_is_not_run(self):
         with mock.patch.object(app.QMessageBox, "question", return_value=QMessageBox.Yes), \

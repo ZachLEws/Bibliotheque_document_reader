@@ -18,17 +18,24 @@ KINDS = {
     "archive": ("Archive", "zip 7z rar tar gz tgz bz2 xz"),
     "video": ("Vidéo", "mp4 m4v mov avi mkv webm wmv mpg mpeg"),
     "audio": ("Audio", "mp3 wav m4a aac flac ogg opus wma aiff mid midi"),
+    "other": ("Fichier", ""),  # only listed when the whole user folder is shown
 }
 EXTENSIONS = {"." + extension: kind for kind, (_, extensions) in KINDS.items() for extension in extensions.split()}
 
 # Opening these with the system's default application could run them
-RUNNABLE = frozenset(".py .pyw .js .mjs .cjs .sh .bash .zsh .ps1 .bat .cmd .vbs .rb .php .lua".split())
+RUNNABLE = frozenset(".py .pyw .js .mjs .cjs .sh .bash .zsh .ps1 .bat .cmd .vbs .rb .php .lua .exe .msi .com .scr .lnk "
+                     ".url .reg .jar .vbe .wsf .hta .msc .cpl .appref-ms".split())
 
 PROJECT_MARKERS = frozenset((".git", "pyproject.toml", "package.json", "cargo.toml", "go.mod", ".vscode"))
 # Dependency, build, cache and VCS folders. Folders starting with a dot are skipped too.
 IGNORED_FOLDERS = frozenset((".git", ".hg", ".svn", "node_modules", ".venv", "venv", "__pycache__", "dist", "build",
                              ".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox"))
 IGNORED_FILES = frozenset(("desktop.ini",))
+# Also skipped outside the library, where whole user folders are scanned
+BROAD_IGNORED_FOLDERS = frozenset(("appdata", "$recycle.bin", "system volume information", "site-packages", "cache",
+                                   "caches", "tmp", "temp", "__macosx"))
+HIDDEN, ONLINE_ONLY = 0x2 | 0x4, 0x1000 | 0x400000  # Windows file attributes: hidden or system, not downloaded
+MAC_HIDDEN = 0x8000
 
 
 def kind_of(name):
@@ -56,12 +63,29 @@ def has_project_marker(names):
     return any(n.casefold() in PROJECT_MARKERS or n.casefold().endswith(".sln") for n in names)
 
 
-def scan(library, on_error=None):
+def is_hidden(info):
+    """Hidden or system file, from a stat result."""
+    return bool(getattr(info, "st_file_attributes", 0) & HIDDEN or getattr(info, "st_flags", 0) & MAC_HIDDEN)
+
+
+def scan(library, on_error=None, *, broad=False, visited=None, skip=(), cancelled=None, progress=None, offline=None, folders=None,
+         everything=False, closed=(), never_project=(), detect=True):
     """{relative path: (mtime_ns, size, added, kind)} of the entries under the library folder.
     A project folder is one entry and is not entered; other folders are. The library folder
     itself is never a project. Raises OSError only if the library folder can't be listed;
-    on_error(path, error) is told about anything else that is skipped."""
+    on_error(path, error) is told about anything else that is skipped.
+
+    broad: also skip hidden, system, cache and temporary items.
+    visited: real paths (normcase) of folders already walked, shared between overlapping roots.
+    skip: folders (normcase real paths) never entered. cancelled() stops the walk, progress() is
+    called for each entry, offline collects files that are stored online only and folders
+    collects the folders that are not projects.
+
+    everything: also list files of unknown types, as "other". closed: folder names that are
+    listed in folders but not entered. never_project: top folder names that are never projects.
+    detect=False enters projects like any folder."""
     found = {}
+    visited = set() if visited is None else visited
 
     def added(info):
         return getattr(info, "st_birthtime", info.st_ctime)
@@ -72,31 +96,61 @@ def scan(library, on_error=None):
 
     def walk(entries, prefix, real):
         for entry in entries:
+            if cancelled and cancelled():
+                return
             relative = prefix + entry.name
             try:
+                entry.name.encode("utf-8")  # a name that can't be stored raises ValueError
+                if broad and is_hidden(entry.stat(follow_symlinks=False)):
+                    continue
                 if entry.is_dir():
-                    if ignored_folder(entry.name):
+                    if ignored_folder(entry.name) or broad and entry.name.casefold() in BROAD_IGNORED_FOLDERS:
                         continue
                     # links and junctions are not followed: they can loop or leave the library
                     target = os.path.realpath(entry.path)
                     if os.path.normcase(target) != os.path.normcase(os.path.join(real, entry.name)):
                         continue
+                    if os.path.normcase(target) in visited or os.path.normcase(target) in skip:
+                        continue
+                    visited.add(os.path.normcase(target))
+                    if entry.name.casefold() in closed:
+                        if folders is not None:
+                            folders.add(relative)
+                        continue
                     with os.scandir(entry.path) as listing:
                         inside = list(listing)
-                    if has_project_marker(x.name for x in inside):
+                    top_folder = not prefix and entry.name.casefold() in never_project
+                    if detect and not top_folder and has_project_marker(x.name for x in inside):
                         info = os.stat(entry.path)
                         found[relative] = info.st_mtime_ns, 0, added(info), PROJECT
+                        if progress:
+                            progress()
                     else:
+                        if folders is not None:
+                            folders.add(relative)
                         walk(inside, relative + "/", target)
                 else:
                     kind = kind_of(entry.name)
+                    if broad and (entry.name.startswith(".") or entry.name.endswith("~")):
+                        continue
+                    if (everything and not kind and not entry.name.startswith((".", "~$"))
+                            and entry.name.lower() not in IGNORED_FILES):
+                        kind = "other"
                     if kind and entry.is_file():
                         info = entry.stat()
                         found[relative] = info.st_mtime_ns, info.st_size, added(info), kind
-            except OSError as error:
+                        if offline is not None and getattr(info, "st_file_attributes", 0) & ONLINE_ONLY:
+                            offline.add(relative)
+                        if progress:
+                            progress()
+            except (OSError, ValueError) as error:
                 skipped(entry.path, error)
 
+    real = os.path.realpath(library)
+    if os.path.normcase(real) in visited:
+        return found
+    visited.add(os.path.normcase(real))
     with os.scandir(library) as listing:
         top = list(listing)
-    walk(top, "", os.path.realpath(library))
+    walk(top, "", real)
     return found

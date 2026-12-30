@@ -76,6 +76,66 @@ Text indexing, OCR, the built-in viewer, printing, PDF export, PDF tools and ZIP
 sharing apply to PDFs only. Other entries open with the computer's default
 application (a project opens its folder).
 
+## Groups are folders
+
+A folder inside `bibliothèque\` is a group and its subfolders are sub-groups:
+`cours_du_mardi\lecture\` is « cours du mardi › lecture ». Creating a group in
+the app creates the empty folder. « Ranger dans un groupe (déplacer) » moves a
+file into a group's folder after confirmation, and its favorites, lists, planner
+entries, tags, bookmarks and search index follow. Importing a file with a single
+group copies it into that folder. Renaming a group that has a folder (right-click
+its title, or double-click it in « Catégories ») renames the folder, after
+confirmation. The built-in school years only change their displayed name.
+« Renommer le fichier… » renames a file on disk, keeping its extension.
+
+## The « Utilisateur » workspace
+
+Shows the whole user folder (`C:\Users\<name>\`). Every folder is a group under
+its real name, empty ones included, and every file type is listed. Search also
+looks inside PDFs, text and code files, and Word, PowerPoint, Excel,
+OpenDocument and EPUB files (the first 400 000 characters). Files inside
+projects are found by searching too (not `vendor`, `node_modules` or build
+folders); they only appear in results, under their folder. It is scanned
+in the background, every five minutes (« Actualiser » does it at once). Hidden, system, `AppData`, cache, temporary and
+dependency folders are skipped; a project folder is a single entry; `Epic Games`
+and Steam folders appear as groups without their contents. Windows folders
+(Documents, Desktop, Saved Games, OneDrive…) and the libraries of other
+workspaces and users can't be renamed or moved.
+
+## Users
+
+The selector next to the workspace one switches user. Each has their own library
+folder (`Documents\Bibliotheque-<name>`), groups, favorites and lists. The first
+user takes the computer account's name and keeps the existing library.
+
+## Indexing
+
+In « Utilisateur » the index can take hundreds of MB, so the app asks before
+building it, with an estimate (« Ne plus demander » makes it automatic). The
+other workspaces index at launch without asking. « Indexer… » / « Faire ou
+refaire l’indexation » and « Supprimer l’index » are beside « Actualiser » and in
+Settings › Bibliothèque. Deleting it keeps every file, favorite and list, and
+the app asks again at the next launch.
+
+## Project windows
+
+Opening a project (double-click) shows it in a second window, as a temporary
+workspace: its folders are groups and all its files are listed, except hidden,
+dependency and build items. Renaming there renames on disk. Favorites, lists,
+tags and notes made in that window are discarded when it closes. Right-click a
+project to open it in VS Code, or its folder in the file manager. A project
+window also has an « Ouvrir dans VS Code » button.
+
+## Scanned folders
+
+Settings › Bibliothèque › « Analyser » chooses what is listed: the library folder
+only (default), or also Documents, Desktop and Downloads, or also your own list
+of folders. Outside folders are scanned in the background, with a button to
+cancel or refresh, and again every five minutes. Hidden, system, cache,
+dependency and temporary items are skipped, as are files that are only online
+(they are listed but not read). Changing the scope never deletes a file, a tag
+or a search index. Removing a folder from the list only stops showing its files.
+
 ## Use a different PDF collection
 
 The app discovers PDFs placed in the library's `bibliothèque\` folder; they do

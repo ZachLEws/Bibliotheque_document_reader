@@ -1,6 +1,7 @@
 """Independent windows: saved geometry, bringing to the front, detached preview."""
 # Path from repository root: bureau/windows.py
 import json
+import sys
 
 from PySide6.QtCore import QByteArray
 
@@ -14,6 +15,23 @@ def bring_to_front(window):
     window.show()
     window.raise_()
     window.activateWindow()
+
+
+def allow_foreground():
+    """Let the program about to be started put its window in front (Windows)."""
+    if sys.platform == "win32":
+        import ctypes
+        ctypes.windll.user32.AllowSetForegroundWindow(-1)
+
+
+def raise_above(window):
+    """Bring a window of a new program to the front, even if Windows refuses it the focus."""
+    bring_to_front(window)
+    if sys.platform == "win32":
+        import ctypes
+        place, handle = ctypes.windll.user32.SetWindowPos, ctypes.c_void_p(int(window.winId()))
+        for order in (-1, -2):  # on top of everything, then an ordinary window again
+            place(handle, ctypes.c_void_p(order), 0, 0, 0, 0, 0x1 | 0x2 | 0x40)  # same size and place, shown
 
 
 def save_geometry(settings, window, name, key=None):

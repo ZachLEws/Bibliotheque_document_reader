@@ -2,7 +2,7 @@
 
 Run these prompts **one at a time, in order**. Each is scoped to a Claude-sized implementation. Before each change, inspect the current code and reuse its patterns; do not assume the architecture described here still matches the repository. Keep changes focused, preserve existing teacher/PDF behavior and user data, add focused tests, and run the smallest relevant test/build command. Do not silently swallow errors or make destructive changes to user files.
 
-## 1. Support more file types and project entries
+~~## 1. Support more file types and project entries
 
 In this desktop library app (`main.py` / `bureau`), extend scanning and document metadata beyond PDFs. Support common documents, presentations, spreadsheets, images, code/text files, archives, and media as library entries; keep loose files as individual entries. Detect a directory as one Project entry when it contains markers such as `.git`, `pyproject.toml`, `package.json`, `Cargo.toml`, `go.mod`, `.vscode`, or `.sln`. Ignore dependency, build, cache, and VCS folders such as `.git`, `node_modules`, `.venv`, `venv`, `__pycache__`, `dist`, `build`, and `.pytest_cache`.
 
@@ -13,6 +13,7 @@ Keep existing `index.json`, `modifications.json`, PDF keys, and metadata backwar
 Add a Settings control for scanning the designated library folder (the unchanged default), common user document folders, or a user-managed list of extra folders. Resolve standard folders portably on Windows, macOS, and Linux. Canonicalize roots and avoid duplicate results when roots overlap. For broad scans, skip hidden/system/cache/dependency folders and temporary files; handle permission and I/O errors without crashing.
 
 Show a source-root indicator when useful. Broad scans must run incrementally/asynchronously or provide clear progress and cancellation. Switching scope must never delete files or erase metadata, indexes, or overrides. Keep project-root searches bounded by the active root or home directory. Add focused tests for root normalization, overlap, and safe scan failures.
+~~
 
 ## 3. Index and search file contents
 
@@ -136,12 +137,18 @@ Extend the existing local similar-document feature beyond PDFs to the newly inde
 
 Let users select multiple items and apply or remove categories, tags, and notes in one operation. Before saving, show which values will change; support undo or a clear reversal path. Keep metadata changes separate from file names and paths, preserve existing per-file overrides, and never alter file contents. Test mixed existing values, cancellation, and undo.
 
-## 25. Extend shareable list export to more formats
+## 25. Smartly reorganize a selected group or subgroup
+
+Let the user select a group or subgroup and ask Bibliothèque to suggest a better organization of the items in that scope. Use available filenames, metadata, and indexed content to recommend existing subgroups or clearly named new subgroups. Show a warning explaining that suggestions may be wrong, list every affected item with its proposed destination and reason, and require confirmation before changing category metadata. Never move, rename, delete, or change file contents. Keep the operation undoable. Show another warning that doing that may change paths and make some apps unsuable.
+
+Before analyzing, check whether content indexing is complete for the selected items. If it is not, explain that content-based suggestions need indexing and offer a **Temporarily index this group/subgroup** button. On confirmation, index only items in the selected scope into an isolated temporary index, with progress and cancellation. Do not alter the permanent FTS index, `index.json`, or `modifications.json`; remove the temporary index and its temporary OCR data after the operation, including on cancellation or error. Reuse existing indexed data when it is complete. Test warnings, scoped indexing, cancellation/cleanup, suggestion review, and undo.
+
+## 26. Extend shareable list export to more formats
 
 Extend the existing ZIP list export/import, which currently packages PDFs and a list manifest, to supported non-PDF files and richer metadata. Include titles, filenames, tags/categories, and relevant notes in the manifest. Keep old ZIP lists importable. Never move or change originals; prevent accidental overwrite and clearly report files that could not be included. Test old-format compatibility, manifest contents, missing files, and overwrite cancellation.
 
-## 26. Run a cross-feature regression pass
+## 27. Run a cross-feature regression pass
 
-Review the completed file-explorer-helper work as one application. Run the relevant automated tests and build checks; fix only issues caused by these changes. Verify the essential user journeys: existing teacher PDF search/OCR/print, finding a non-PDF by content, previewing and editing a code file in-app, editing Word, spreadsheet, and presentation files without losing supported content, project-root launch, scope switching without data loss, and use of both Teacher and Programmer workspaces.
+Review the completed file-explorer-helper work as one application. Run the relevant automated tests and build checks; fix only issues caused by these changes. Verify the essential user journeys: existing teacher PDF search/OCR/print, finding a non-PDF by content, previewing and editing a code file in-app, editing Word, spreadsheet, and presentation files without losing supported content, reviewing and undoing group-reorganization suggestions, temporary group indexing that cleans up without changing the permanent index, project-root launch, scope switching without data loss, and use of both Teacher and Programmer workspaces.
 
 Report exactly what was tested, any failures that remain, and any optional system dependencies or limitations. Do not claim a feature works unless you exercised or tested it.

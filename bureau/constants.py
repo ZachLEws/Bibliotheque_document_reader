@@ -47,6 +47,10 @@ SETTINGS = [
     ("Affichage", "show_recent", "Afficher « Ouverts récemment »", True, bool),
     ("Affichage", "recent_count", "Nombre de documents récents", 10, (5, 30)),
     ("Bibliothèque", "library", "Dossier (vide = dossier de départ)", "", "folder"),
+    ("Bibliothèque", "scope", "Analyser", "library",
+     [("Le dossier de la bibliothèque", "library"), ("+ Documents, Bureau et Téléchargements", "documents"),
+      ("+ Les dossiers choisis ci-dessous", "custom")]),
+    ("Bibliothèque", "folders", "Dossiers ajoutés", [], "folders"),
     ("Indexation", "ocr", "Reconnaître le texte des PDF numérisés (OCR)", True, bool),
 ]
 

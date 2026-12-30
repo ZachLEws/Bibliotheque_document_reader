@@ -219,8 +219,7 @@ def tools(library, i, parent=None):
             QMessageBox.information(dialog, "Outils PDF", "Enregistré :\n" + "\n".join(p.name for p in made))
             dialog.accept()
         if made:
-            library.scan()
-            library.redraw()
+            library.files_changed()
 
     action.currentIndexChanged.connect(changed)
     run.clicked.connect(lambda _: apply())

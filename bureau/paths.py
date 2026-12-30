@@ -1,6 +1,7 @@
 """Resource, library, cache, and text-normalization helpers."""
 # Path from repository root: bureau/paths.py
 import hashlib
+from functools import lru_cache
 import os
 import re
 import shutil
@@ -57,6 +58,7 @@ nfc = lambda s: unicodedata.normalize("NFC", s)
 def ligatures(s):
     return s.replace("œ", "oe").replace("Œ", "Oe").replace("æ", "ae").replace("Æ", "Ae")
 
+@lru_cache(maxsize=400_000)  # the same names and words come back at every refresh
 def norm(s):
     s = unicodedata.normalize("NFKD", ligatures(s).lower())
     return " ".join(re.findall(r"[a-z0-9]+", "".join(c for c in s if not unicodedata.combining(c))))

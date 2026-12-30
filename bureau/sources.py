@@ -1,0 +1,192 @@
+"""Folders scanned besides the library folder, and the background scan of them."""
+# Path from repository root: bureau/sources.py
+import os
+import shutil
+import sys
+import threading
+from pathlib import Path
+
+from . import filetypes
+
+
+def canonical(path):
+    """The real absolute form of a folder, with links and "~" resolved."""
+    return os.path.realpath(os.path.expanduser(str(path)))
+
+
+def inside(path, folder):
+    """True if path is folder or somewhere under it. Both canonical."""
+    path, folder = os.path.normcase(path), os.path.normcase(folder)
+    return path == folder or path.startswith(os.path.join(folder, ""))
+
+
+def same_folder(a, b):
+    try:
+        return os.path.samefile(a, b)
+    except OSError:  # one of them is missing or unreadable
+        return os.path.normcase(a) == os.path.normcase(b)
+
+
+def standard_folders():
+    """Documents, Desktop and Downloads as this computer defines them."""
+    from ._qt import QStandardPaths
+    home, found = canonical(Path.home()), []
+    for place in (QStandardPaths.DocumentsLocation, QStandardPaths.DesktopLocation, QStandardPaths.DownloadLocation):
+        folder = QStandardPaths.writableLocation(place)
+        if folder and not same_folder(canonical(folder), home):  # not the whole home folder
+            found.append(folder)
+    return found
+
+
+def resolve_roots(scope, extra, data_folder, library):
+    """The canonical folders to scan besides the library, deepest first. Folders already
+    covered by the library are left out. Overlapping folders are all kept: the scan walks
+    each directory once."""
+    chosen = standard_folders() if scope == "documents" else extra if scope == "custom" else []
+    data_folder, library, roots = canonical(data_folder), canonical(library), []
+    for folder in chosen:
+        if not isinstance(folder, str) or not folder.strip():
+            continue
+        root = canonical(folder)
+        if inside(root, library) or same_folder(root, data_folder) or any(same_folder(root, r) for r in roots):
+            continue
+        roots.append(root)
+    return sorted(roots, key=lambda r: (-len(Path(r).parts), os.path.normcase(r)))
+
+
+# Installed software: the folder is a group, but its thousands of files are not listed
+CLOSED_FOLDERS = frozenset(("epic games", "steamapps", "steamlibrary"))
+# Downloaded libraries inside a project: not the user's files
+PROJECT_DEPENDENCIES = frozenset(("vendor", "pods"))
+# Folders Windows and other programs expect under these names
+SYSTEM_FOLDERS = frozenset(("appdata", "desktop", "documents", "downloads", "pictures", "music", "videos", "saved games",
+                            "favorites", "contacts", "links", "searches", "3d objects"))
+
+
+def vscode_command(folder):
+    """The command opening a folder in VS Code, or None if it is not installed.
+    The "code.cmd" script is never run: a folder name could be read as a command."""
+    found = shutil.which("code")
+    if sys.platform == "darwin":
+        if os.path.isdir("/Applications/Visual Studio Code.app"):
+            return ["open", "-a", "Visual Studio Code", str(folder)]
+    elif sys.platform == "win32":
+        places = [Path(os.environ[name]) / part for name, part in (
+            ("LOCALAPPDATA", "Programs/Microsoft VS Code"), ("ProgramFiles", "Microsoft VS Code"),
+            ("ProgramFiles(x86)", "Microsoft VS Code")) if os.environ.get(name)]
+        if found:  # <install>/bin/code.cmd
+            places.append(Path(found).parent.parent)
+        program = next((x / "Code.exe" for x in places if (x / "Code.exe").is_file()), None)
+        return [str(program), str(folder)] if program else None
+    return [found, str(folder)] if found else None
+
+
+class HomeScan:
+    """Every folder and file of the user's home folder, listed on a thread."""
+    def __init__(self, home, skip=()):
+        self.home = canonical(home)
+        self.skip = {os.path.normcase(canonical(folder)) for folder in skip}
+        self.found, self.folders, self.offline, self.errors = {}, set(), set(), []
+        self.within = {}  # the files inside projects, found only by searching
+        self.count, self.cancelled, self.failed = 0, threading.Event(), False
+        self.thread = threading.Thread(target=self.run, daemon=True)
+
+    def start(self):
+        self.thread.start()
+        return self
+
+    @property
+    def running(self):
+        return self.thread.is_alive()
+
+    def cancel(self):
+        self.cancelled.set()
+
+    def tick(self):
+        self.count += 1
+
+    def error(self, path, error):
+        self.errors.append((str(path), str(error)))
+
+    def run(self):
+        try:
+            self.found = filetypes.scan(self.home, self.error, broad=True, skip=self.skip, cancelled=self.cancelled.is_set,
+                                        progress=self.tick, offline=self.offline, folders=self.folders,
+                                        everything=True, closed=CLOSED_FOLDERS, never_project=SYSTEM_FOLDERS)
+            for project, values in list(self.found.items()):
+                if values[3] == filetypes.PROJECT:
+                    self.list_project(project)
+        except Exception as error:
+            self.failed = True
+            self.error(self.home, error)
+
+
+    def list_project(self, project):
+        offline = set()
+        try:
+            inside_ = filetypes.scan(os.path.join(self.home, project), self.error, broad=True, skip=self.skip,
+                                     cancelled=self.cancelled.is_set, progress=self.tick, offline=offline,
+                                     closed=PROJECT_DEPENDENCIES, detect=False)
+        except OSError as error:
+            return self.error(project, error)
+        self.within.update((f"{project}/{key}", values) for key, values in inside_.items())
+        self.offline.update(f"{project}/{key}" for key in offline)
+
+
+class SourceScan:
+    """Scans the roots on a thread. Read the results once `running` is False."""
+    def __init__(self, roots, library, skip=()):
+        self.roots, self.library = list(roots), canonical(library)
+        self.skip = {os.path.normcase(canonical(folder)) for folder in skip}
+        # key (full path): (mtime_ns, size, added, kind, root)
+        self.found, self.offline, self.errors, self.done = {}, set(), [], []
+        self.count, self.cancelled = 0, threading.Event()
+        self.thread = threading.Thread(target=self.run, daemon=True)
+
+    def start(self):
+        self.thread.start()
+        return self
+
+    @property
+    def running(self):
+        return self.thread.is_alive()
+
+    def cancel(self):
+        self.cancelled.set()
+
+    def tick(self):
+        self.count += 1
+
+    def error(self, path, error):
+        self.errors.append((str(path), str(error)))
+
+    def run(self):
+        visited = {os.path.normcase(self.library)}  # listed by the library's own scan
+        for root in self.roots:
+            if self.cancelled.is_set():
+                return
+            offline = set()
+            try:
+                found = filetypes.scan(root, self.error, broad=True, visited=visited, skip=self.skip,
+                                       cancelled=self.cancelled.is_set, progress=self.tick, offline=offline)
+            except Exception as error:  # reported to the user; the other folders are still scanned
+                self.error(root, error)
+                continue
+            base = Path(root)
+            for relative, values in found.items():
+                key = (base / relative).as_posix()
+                self.found[key] = (*values, root)
+                if relative in offline:
+                    self.offline.add(key)
+            if not self.cancelled.is_set():
+                self.done.append(root)
+
+    def unreadable(self, path):
+        """True if something on the way to this path could not be read."""
+        return any(inside(path, bad) for bad, _ in self.errors)
+
+    def confirmed_missing(self, key):
+        """True only if a completed scan covered this file and it is no longer there."""
+        path = os.path.normpath(key)
+        return (any(inside(path, root) for root in self.done) and not self.unreadable(path)
+                and not os.path.exists(path))

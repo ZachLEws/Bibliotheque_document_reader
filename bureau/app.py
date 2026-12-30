@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import time
@@ -25,12 +26,12 @@ from ._qt import (
 )
 from .constants import ACTIONS, BUILTIN, BUTTONS, CMD, COLORS, DOC, HEADER, LEVEL, LEVELS, SETTINGS, SUBJECT_COLORS
 from .paths import cache_path, create_default_library, find_root, nfc, norm, resource_path
-from .config import BASE_LOOK, CFG, DEFAULTS, build_stylesheet, contrast, default_label, keys, label, level_color, load_settings, order, scheme, scheme_names, shortcut_problem, subject_color, SEP, chain
-from .indexing import index_job, pymupdf, tesseract_status, work
+from .config import BASE_LOOK, CFG, DEFAULTS, FOLDERS, build_stylesheet, contrast, default_label, keys, label, level_color, load_settings, order, scheme, scheme_names, shortcut_problem, subject_color, SEP, chain
+from .indexing import TEXT_LIMIT, has_text, index_job, pymupdf, tesseract_status, work
 from .models import Delegate, FlowLayout, read_backup
 from .viewer import Viewer
 from .bookmarks import Bookmarks
-from .windows import PreviewWindow, bring_to_front
+from .windows import PreviewWindow, allow_foreground, bring_to_front, raise_above
 from . import search, similar
 from .planner import Planner
 from .agenda import merge_week, print_schedule
@@ -40,7 +41,7 @@ from .dialogs import ImportDialog
 from .printing import only_pdfs, page_image, print_files, progress
 from .filters import FilterBar, clean_mark, clean_view, doc_marks, marks, marks_title
 from .view import View
-from . import filetypes, lifecycle, trackers
+from . import filetypes, groups, lifecycle, sources, trackers
 
 class Library(QWidget):
     def __init__(self, root):
@@ -49,12 +50,21 @@ class Library(QWidget):
         if not (root / "index.json").exists():
             root = root / "ressources"
         self.root = root
-        self.lib = lib = next(p for p in root.iterdir() if nfc(p.name) == nfc("bibliothèque"))
-        self.cache = cache_path(root)
-        self.cache.mkdir(parents=True, exist_ok=True)
-        self.settings = workspaces.store_for()
-        self.settings.setValue("root", str(root.resolve()))
         workspaces.apply_taxonomy()
+        self.home = workspaces.is_home()  # the files are the user's folder; root only holds our data
+        self.project = workspaces.PROJECT  # a temporary window over one project folder
+        self.project_windows = {}  # path: (process, when it was started)
+        self.lib = lib = Path(os.path.realpath(self.project["folder"] if self.project else Path.home())) if self.home else \
+            next(p for p in root.iterdir() if nfc(p.name) == nfc("bibliothèque"))
+        self.home_found, self.home_folders, self.home_scan, self.home_ready, self.home_at = {}, set(), None, False, 0
+        self.home_within = {}  # files inside projects: only searching shows them
+        self.level_folders = {}  # group: folder
+        self.cache = self.project["data"] / "cache" if self.project else cache_path(root)
+        self.cache.mkdir(parents=True, exist_ok=True)
+        self.settings = workspaces.store_for()  # kept: closing saves into the user and space being left
+        self.settings.setValue("root", str(root.resolve()))
+        # the index of a whole user folder is large: it is only built once you agree
+        self.indexing = not self.home or bool(self.project) or self.settings.value("index_consent", "") == "always"
         self.favs = set(json.loads(self.settings.value("favs", "[]")))
         self.recent = json.loads(self.settings.value("recent", "[]"))
         self.opened = set(json.loads(self.settings.value("opened", "[]")))
@@ -74,6 +84,9 @@ class Library(QWidget):
         self.bookmarks, self.viewers, self.preview_window = Bookmarks(root), {}, None
         self.tracked = trackers.Store(root)
         self.unreadable = set()
+        # entries outside the library folder, filled by a background scan
+        self.external, self.offline, self.roots, self.source_scan = {}, set(), [], None
+        self.last_scan, self.scanned_at, self.auto_sources = None, 0, True
         self.archived = lifecycle.archived(root)
         self.open_database()
 
@@ -135,6 +148,23 @@ class Library(QWidget):
         self.space.setCurrentIndex(max(0, self.space.findData(workspaces.current())))
         self.space.activated.connect(lambda _: QTimer.singleShot(0, self, self.choose_space))
         filters.addWidget(self.space)
+        self.user = QComboBox()
+        self.user.setObjectName("workspaces")  # same look, and names are never reworded
+        self.user.setToolTip("Utilisateur : chacun a sa bibliothèque, ses groupes, ses favoris et ses listes")
+        for name in workspaces.users():
+            self.user.addItem(name, name)
+        self.user.addItem("Ajouter un utilisateur…", "")
+        self.user.setCurrentIndex(self.user.findData(workspaces.current_user()))
+        self.user.activated.connect(lambda _: QTimer.singleShot(0, self, self.choose_user))
+        filters.addWidget(self.user)
+        if self.project:  # one folder only: nothing to switch to
+            self.space.hide()
+            self.user.hide()
+            self.setWindowTitle(f"Projet : {self.lib.name}")
+            code = QPushButton("Ouvrir dans VS Code", autoDefault=False)
+            code.setObjectName("primary")
+            code.clicked.connect(lambda _: self.open_in_vscode(self.lib))
+            filters.addWidget(code)
         filters.addWidget(self.year)
         if workspaces.is_teacher():
             filters.addWidget(self.cycle)
@@ -189,6 +219,23 @@ class Library(QWidget):
         self.bar = QProgressBar(format="Indexation : %v / %m")
         self.bar.hide()
         layout.addWidget(self.bar)
+        self.source_row = QWidget()
+        source_layout = QHBoxLayout(self.source_row)
+        source_layout.setContentsMargins(0, 0, 0, 0)
+        self.source_label = QLabel(textFormat=Qt.PlainText)
+        self.source_button = QPushButton(autoDefault=False)
+        self.source_button.clicked.connect(lambda _: self.toggle_source_scan())
+        source_layout.addWidget(self.source_label, 1)
+        source_layout.addWidget(self.source_button)
+        if self.home and not self.project:
+            for text, action in (("Indexer…", self.build_index), ("Supprimer l’index…", self.delete_index)):
+                button = QPushButton(text, autoDefault=False)
+                button.clicked.connect(lambda _, a=action: a())
+                source_layout.addWidget(button)
+        self.source_row.hide()
+        layout.addWidget(self.source_row)
+        self.source_timer = QTimer(self, interval=200, timeout=self.poll_sources)
+        self.home_timer = QTimer(self, interval=200, timeout=self.poll_home)
         self.empty = QLabel("Aucun résultat. Essaie un autre mot ou efface les filtres.", alignment=Qt.AlignCenter)
         self.empty.setStyleSheet("padding: 24px; font-size: 14px; opacity: 0.85;")
         layout.addWidget(self.empty)
@@ -212,6 +259,8 @@ class Library(QWidget):
         layout.addLayout(tools)
         self.setAcceptDrops(True)
         self.search.setAcceptDrops(False)
+        if self.home:
+            self.start_home_scan()
         self.delay = QTimer(self, singleShot=True, interval=200, timeout=self.refresh)
         self.search.textChanged.connect(lambda: self.delay.start())
         self.scan()
@@ -244,6 +293,7 @@ class Library(QWidget):
         self.collector.start()
         self.watcher = QTimer(self, interval=5000, timeout=self.check_folder)
         self.watcher.start()
+        self.start_source_scan()
         if CFG["restore_search"]:
             self.search.setText(self.settings.value("query", ""))
         self.refresh()
@@ -283,9 +333,402 @@ class Library(QWidget):
         self.saved = time.monotonic()
 
     def signature(self):
-        found = filetypes.scan(self.lib, self.skipped_entry)
-        found[None] = (self.root / "index.json").stat().st_mtime_ns,  # None: never a file name
+        if self.home:  # listed in the background: walking the whole user folder takes seconds
+            folders, found = set(self.home_folders), {**self.home_within, **self.home_found}
+        else:
+            folders = set()
+            found = filetypes.scan(self.lib, self.skipped_entry, folders=folders)
+        found.update((key, values[:4]) for key, values in self.external.items())
+        # None is never a file name; the folders make a new empty group folder count as a change
+        found[None] = (self.root / "index.json").stat().st_mtime_ns, tuple(sorted(folders))
         return found
+
+    # --- the whole user folder ------------------------------------------------
+    def start_home_scan(self):
+        if self.home_scan:
+            self.home_scan.cancel()
+        self.home_scan = sources.HomeScan(self.lib, [self.root]).start()
+        self.source_row.setVisible(True)
+        self.source_button.setText("Annuler")
+        if not self.home_ready:
+            self.source_label.setText("Analyse du dossier…")
+        self.source_timer.stop()
+        self.home_timer.start()
+
+    def poll_home(self):
+        scan = self.home_scan
+        if scan.running:
+            if not self.home_ready:
+                self.source_label.setText(f"Analyse du dossier… {scan.count} élément(s)")
+            return
+        self.home_timer.stop()
+        self.home_scan, self.home_at = None, time.monotonic()
+        self.source_button.setText("Actualiser")
+        if scan.cancelled.is_set() or scan.failed:  # a partial list would look like deleted files
+            return self.source_label.setText("Analyse annulée" if not scan.failed else "Dossier illisible")
+        first, self.home_ready = not self.home_ready, True
+        changed = first or (scan.found, scan.folders, scan.within) != (self.home_found, self.home_folders, self.home_within)
+        self.home_found, self.home_folders, self.home_within = scan.found, scan.folders, scan.within
+        self.offline = {nfc(key) for key in scan.offline}
+        text = f"{self.lib} : {len(scan.found)} élément(s), {len(scan.folders)} dossier(s)"
+        if scan.within:
+            text += f" · {len(scan.within)} fichier(s) dans les projets (visibles par la recherche)"
+        if scan.errors:
+            text += f" · {len(scan.errors)} illisible(s) (survoler pour le détail)"
+        self.source_label.setText(text)
+        self.source_label.setToolTip("\n".join(f"{path} : {error}" for path, error in scan.errors[:20]))
+        if changed:
+            self.scan()
+            self.redraw()
+        if first and not self.indexing:
+            QTimer.singleShot(0, self, self.ask_indexing)
+
+    # --- the text index ---------------------------------------------------------
+    def index_size(self):
+        files = (self.cache / name for name in ("library.db", "library.db-wal"))
+        return sum(x.stat().st_size for x in files if x.exists())
+
+    def index_estimate(self, everything=False):
+        """(number of files to read, rough size of their index in bytes)."""
+        known = {} if everything else dict(self.db.execute("SELECT name, mtime FROM files"))
+        count = size = 0
+        for d in self.docs:
+            if not self.readable(d) or known.get(d["key"]) == d["mtime"]:
+                continue
+            count += 1
+            if d["kind"] == filetypes.PDF:
+                size += 30_000  # a PDF's size says little about its text
+            else:
+                size += int(min(self.seen[d["name_"]][1], TEXT_LIMIT) * 1.6)
+        return count, size
+
+    def readable(self, d):
+        """Files whose text can be indexed. The user folder also gets its other texts."""
+        return d["key"] not in self.offline and (d["kind"] == filetypes.PDF or (  # reading online files would download them
+            self.home and d["kind"] != filetypes.PROJECT and has_text(d["path"])))
+
+    def index_warning(self, count, size):
+        return (f"{count} fichier(s) à lire.\nL’index prendrait environ {megabytes(size)} de plus sur le disque "
+                f"(il occupe {megabytes(self.index_size())} en ce moment).\n"
+                "Il peut devenir très gros, et la première fois prend plusieurs minutes.")
+
+    def ask_indexing(self):
+        count, size = self.index_estimate()
+        if not count:
+            self.indexing = True  # up to date: later changes are small
+            return
+        box = QMessageBox(QMessageBox.Question, "Indexation", self.index_warning(count, size) +
+                          "\n\nSans index, la recherche trouve les noms mais pas le contenu des fichiers.", parent=self)
+        yes = box.addButton("Indexer", QMessageBox.AcceptRole)
+        box.addButton("Pas maintenant", QMessageBox.RejectRole)
+        box.setDefaultButton(yes)
+        always = QCheckBox("Ne plus demander : indexer automatiquement")
+        box.setCheckBox(always)
+        box.exec()
+        if box.clickedButton() is yes:
+            if always.isChecked():
+                self.settings.setValue("index_consent", "always")
+            self.indexing = True
+            self.scan()
+            self.redraw()
+
+    def build_index(self, parent=None):
+        """Index everything again, after saying what it costs."""
+        count, size = self.index_estimate(everything=True)
+        question = self.index_warning(count, max(0, size - self.index_size())) + "\n\nFaire l’indexation au complet ?"
+        if QMessageBox.question(parent or self, "Indexation", question) != QMessageBox.Yes:
+            return
+        self.indexing = True
+        self.reindex()
+
+    def stop_indexing(self):
+        for _, job, *_ in self.jobs.values():
+            job.cancel()
+        self.jobs, self.retry, self.total = {}, {}, 0
+
+    def delete_index(self, parent=None):
+        parent = parent or self
+        question = (f"Supprimer l’index ({megabytes(self.index_size())}) ?\nAucun fichier, favori ou liste n’est touché. "
+                    "La recherche ne trouvera plus le contenu des fichiers avant une nouvelle indexation.")
+        if QMessageBox.question(parent, "Indexation", question) != QMessageBox.Yes:
+            return
+        self.indexing = False
+        self.settings.setValue("index_consent", "")
+        self.stop_indexing()
+        try:
+            for table in ("pages", "files", "ocr"):
+                self.db.execute(f"DELETE FROM {table}")
+            self.db.commit()
+            self.db.execute("VACUUM")  # deleting rows alone does not give the space back
+            self.db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        except sqlite3.OperationalError:
+            self.db.rollback()
+            return QMessageBox.warning(parent, "Indexation", "L’index est occupé. Réessaie dans un instant.")
+        self.similarity = None
+        self.redraw()
+        QMessageBox.information(parent, "Indexation", f"Index supprimé. Il reste {megabytes(self.index_size())}.")
+
+    # --- groups, folders and renaming -----------------------------------------
+    def level_of(self, folder):
+        return groups.level_for(folder, LEVELS) if folder else "autres"
+
+    def folder_of(self, level):
+        """The folder of a group: the one it already has, else the one it would get."""
+        return self.level_folders.get(level) or groups.folder_for(level)
+
+    def protected(self, path):
+        """Why this file or folder must keep its name, or None."""
+        path = os.path.abspath(path)
+        if os.path.isdir(path):
+            top = sources.same_folder(os.path.dirname(path), sources.canonical(Path.home()))
+            name = os.path.basename(path).casefold()
+            if top and (name in sources.SYSTEM_FOLDERS or name.startswith("onedrive")) \
+                    or any(sources.same_folder(path, x) for x in sources.standard_folders()):
+                return "Windows et tes programmes s’attendent à trouver ce dossier sous ce nom."
+        for root in [*workspaces.other_roots(), str(self.root)]:
+            root = sources.canonical(root)
+            if sources.inside(root, path) or self.home and sources.inside(path, root):
+                return "La bibliothèque d’un espace ou d’un utilisateur s’y trouve."
+
+    def follow(self, key):
+        """Apply a renaming of file keys to favorites, lists, planner and the search index."""
+        def swap(values):
+            return [key(x) for x in values]
+
+        def rename(mapping):
+            return {key(k): v for k, v in mapping.items()}
+
+        self.favs = set(swap(self.favs))
+        self.recent = swap(self.recent)
+        self.opens = rename(self.opens)
+        self.lists = {name: swap(values) for name, values in self.lists.items()}
+        self.copies = {name: rename(counts) for name, counts in self.copies.items()}
+        for week in self.planner.values():
+            for day in week:
+                week[day] = swap(week[day])
+        for week in self.agenda.values():
+            if "times" in week:
+                week["times"] = {day: rename(times) for day, times in week["times"].items()}
+        for (name,) in self.db.execute("SELECT name FROM files").fetchall():
+            if key(name) != name:
+                self.forget(key(name))
+                for table in ("files", "pages", "ocr"):
+                    self.db.execute(f"UPDATE {table} SET name=? WHERE name=?", (key(name), name))
+        self.db.commit()
+
+    def renamed_on_disk(self, key):
+        """Keep what is already listed in step, without waiting for the next scan."""
+        self.external = {key(k): v for k, v in self.external.items()}
+        self.home_found = {key(k): v for k, v in self.home_found.items()}
+        self.home_within = {key(k): v for k, v in self.home_within.items()}
+        self.offline = {key(k) for k in self.offline}
+
+    def close_viewers(self, keys):
+        for k in keys:
+            if k in self.viewers:
+                self.viewers[k].done(0)
+
+    def ask_rename(self, key, parent):
+        d = self.docs[self.number[key]]
+        whole = d["kind"] == filetypes.PROJECT or not d["path"].suffix
+        current = d["path"].name if whole else d["path"].stem
+        extension = "" if whole else f"\nL’extension {d['path'].suffix} est conservée."
+        name, ok = QInputDialog.getText(parent, "Renommer",
+                                        f"Nouveau nom sur le disque :{extension}", text=current)
+        if ok:
+            self.rename_entry(key, name.strip(), parent)
+
+    def rename_entry(self, key, name, parent=None):
+        """Rename a file (or project folder) on disk. Returns its new key, or None."""
+        parent = parent or self
+        d = self.docs[self.number[key]]
+        path = d["path"]
+        if d["kind"] != filetypes.PROJECT:
+            name += path.suffix
+        if name == path.name:
+            return None
+        if not groups.valid_name(name):
+            QMessageBox.warning(parent, "Renommer", f"« {name} » n’est pas un nom de fichier valide.")
+            return None
+        problem = self.protected(path)
+        if problem:
+            QMessageBox.warning(parent, "Renommer", problem)
+            return None
+        if d["source"]:  # outside the library: keyed by full path
+            old, new = path.as_posix(), (path.parent / name).as_posix()
+        else:
+            old = path.relative_to(self.lib).as_posix()
+            new = f"{old.rpartition('/')[0]}/{name}" if "/" in old else name
+
+        renamed = groups.under(nfc(old), nfc(new))  # a project also takes the files inside it
+        self.close_viewers([k for k in self.viewers if renamed(k) != k])
+        try:
+            groups.move(self.root, self.lib, old, new, renamed)
+            saved = self.root / "modifications.json"
+            if saved.exists():  # an older custom title would hide the new name
+                edits = json.loads(saved.read_text(encoding="utf-8"))
+                if edits.get(nfc(new), {}).pop("title", None) is not None:
+                    groups.write(saved, json.dumps(edits, ensure_ascii=False, indent=2))
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+            QMessageBox.warning(parent, "Renommer", f"Impossible de renommer (fichier ouvert ?) :\n{error}")
+            return None
+        self.follow(renamed)
+        self.renamed_on_disk(renamed)
+        self.archived = lifecycle.archived(self.root)
+        self.save_state()
+        self.scan()
+        self.redraw()
+        return nfc(new)
+
+    def can_rename_group(self, level):
+        """Groups with a folder, except the built-in school years."""
+        builtin = not FOLDERS["literal"] and level.startswith(("primaire_", "secondaire_"))
+        return level in self.level_folders and not builtin
+
+    def rename_group(self, level, name, parent=None):
+        """Rename the folder of a group on disk, after confirmation. True if it was done."""
+        parent = parent or self
+        name = name.strip()
+        if not self.can_rename_group(level) or not name:
+            return False
+        old = self.level_folders[level]
+        part = name if FOLDERS["literal"] else "_".join(name.split())
+        above = old.rpartition("/")[0]
+        new = f"{above}/{part}" if above else part
+        if new == old:
+            return False
+        if not groups.valid_name(part) or filetypes.ignored_folder(part) or SEP.strip() in part:
+            QMessageBox.warning(parent, "Renommer", f"« {name} » ne peut pas servir de nom de dossier.")
+            return False
+        problem = self.protected(self.lib / old)
+        if problem:
+            QMessageBox.warning(parent, "Renommer", problem)
+            return False
+        if QMessageBox.question(parent, "Renommer", f"Renommer le dossier sur le disque ?\n\n"
+                                f"{self.lib / old}\n  →  {self.lib / new}") != QMessageBox.Yes:
+            return False
+        above_level = level.rpartition(SEP)[0]
+        leaf = name if FOLDERS["literal"] else " ".join(name.split())
+        new_level = above_level + SEP + leaf if above_level else leaf
+        key, group = groups.under(nfc(old), nfc(new)), groups.under(level, new_level, SEP)
+        self.close_viewers([k for k in self.viewers if key(k) != k])
+        try:
+            groups.move(self.root, self.lib, old, new, key, group)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+            QMessageBox.warning(parent, "Renommer", f"Impossible de renommer (fichier ouvert ?) :\n{error}")
+            return False
+        self.follow(key)
+        self.renamed_on_disk(key)
+        self.home_folders = {key(f) for f in self.home_folders}
+        self.rename_levels(group)
+        self.archived = lifecycle.archived(self.root)
+        self.save_state()
+        self.scan()
+        self.redraw()
+        return True
+
+    def rename_levels(self, group):
+        """The group ids everywhere they are saved as settings."""
+        LEVELS[:] = [group(x) for x in LEVELS]
+        self.opened = {group(x) for x in self.opened}
+        self.temp = {group(x) for x in self.temp}
+        for view in self.views.values():
+            if "years" in view:
+                view["years"] = [group(x) for x in view["years"]]
+        if not FOLDERS["literal"]:
+            pack = json.loads(self.settings.value("taxonomy", "{}"))
+            self.settings.setValue("taxonomy", json.dumps({**pack, "levels": list(LEVELS)}))
+        cats = dict(CFG["categories"])
+        for field in ("names", "level_colors"):  # a renamed group drops its old display name
+            if field in cats:
+                cats[field] = {group(k): v for k, v in cats[field].items() if field != "names" or group(k) == k}
+        for field in ("order", "hidden"):
+            if field in cats:
+                cats[field] = [group(x) for x in cats[field]]
+        CFG["categories"] = cats
+        self.settings.setValue("cfg", json.dumps(CFG))
+        self.refill_year(group)
+
+    def refill_year(self, group):
+        """Rebuild the group filter after folders were renamed, keeping what is chosen."""
+        selected = [group(x) for x in self.year.selected]
+        self.year.items = [x for x in self.year.items if not FOLDERS["literal"] and group(x[1]) == x[1]]
+        workspaces.add_missing_groups(self.year)
+        self.year.select(selected)
+
+    # --- folders outside the library -----------------------------------------
+    def start_source_scan(self):
+        """(Re)scan the folders of the chosen scope in the background."""
+        if self.home:  # everything is already listed
+            return
+        if self.source_scan:
+            self.source_scan.cancel()
+            self.source_scan = None
+            self.source_timer.stop()
+        self.roots = sources.resolve_roots(CFG["scope"], CFG["folders"], self.root, self.lib)
+        kept = {key: values for key, values in self.external.items() if values[4] in self.roots}
+        if len(kept) != len(self.external):  # a narrower scope applies at once
+            self.show_sources(kept)
+        if not self.roots:
+            self.last_scan = None
+            return self.source_row.hide()
+        skip = [self.root, *workspaces.other_roots()]  # our own data, other workspaces and users
+        self.source_scan = sources.SourceScan(self.roots, self.lib, skip).start()
+        self.source_row.show()
+        self.source_button.setText("Annuler")
+        self.source_label.setText("Analyse des dossiers…")
+        self.source_label.setToolTip("\n".join(self.roots))
+        self.source_timer.start()
+
+    def toggle_source_scan(self):
+        if self.home:
+            self.auto_sources = not self.home_scan
+            return self.home_scan.cancel() if self.home_scan else self.start_home_scan()
+        if self.source_scan:  # no automatic rescan until asked again
+            self.auto_sources = False
+            self.source_scan.cancel()
+        else:
+            self.auto_sources = True
+            self.start_source_scan()
+
+    def poll_sources(self):
+        scan = self.source_scan
+        if scan.running:
+            return self.source_label.setText(f"Analyse des dossiers… {scan.count} élément(s)")
+        self.source_timer.stop()
+        self.source_scan, self.last_scan, self.scanned_at = None, scan, time.monotonic()
+        stopped = scan.cancelled.is_set()
+        # keep what a stopped scan did not reach, and what is temporarily unreadable
+        found = {key: values for key, values in self.external.items()
+                 if (stopped or scan.unreadable(os.path.normpath(key))) and values[4] in self.roots}
+        found.update(scan.found)
+        self.offline = {nfc(key) for key in scan.offline}
+        self.show_sources(found)
+        self.purge_index()  # also when the list of entries did not change
+        text = f"{len(found)} élément(s) hors de la bibliothèque"
+        if stopped:
+            text += " · analyse annulée"
+        if scan.errors:
+            text += f" · {len(scan.errors)} élément(s) illisible(s) (survoler pour le détail)"
+        self.source_label.setText(text)
+        self.source_label.setToolTip("\n".join(f"{path} : {error}" for path, error in scan.errors[:20])
+                                     or "\n".join(self.roots))
+        self.source_button.setText("Actualiser")
+
+    def show_sources(self, found):
+        if found != self.external:
+            self.external = found
+            self.scan()
+            self.redraw()
+
+    def files_changed(self):
+        """After the app itself added, changed or removed files."""
+        if self.home:
+            self.start_home_scan()
+        if self.roots:
+            self.start_source_scan()
+        self.scan()
+        self.redraw()
 
     def skipped_entry(self, path, error):
         if path not in self.unreadable:
@@ -305,6 +748,10 @@ class Library(QWidget):
             return self.painter_pool.submit(*args)
 
     def check_folder(self):
+        if self.home and self.auto_sources and not self.home_scan and time.monotonic() - self.home_at > 300:
+            self.start_home_scan()
+        if self.roots and self.auto_sources and not self.source_scan and time.monotonic() - self.scanned_at > 300:
+            self.start_source_scan()
         for key in list(self.retry):
             self.submit(self.retry.pop(key), "retry after locked file")
         try:
@@ -326,6 +773,7 @@ class Library(QWidget):
                 return  # index.json is being written
             raise
         self.seen, self.docs, self.words = seen, [], {}
+        folder_levels = self.register_folders(seen[None][1])
         try:
             self.edits = json.loads((self.root / "modifications.json").read_text(encoding="utf-8"))
         except FileNotFoundError:
@@ -339,19 +787,28 @@ class Library(QWidget):
             corrected_pages = {page for page in saved_corrections if type(page) is int} if isinstance(saved_corrections, list) else set()
             info = {**meta.get(nfc(filename), {}), **mine}
             stem = path.name if kind == filetypes.PROJECT else path.stem
-            title = stem if kind == filetypes.PROJECT else re.sub(r"_\d+$", "", nfc(stem)).replace("_", " ").replace("-", " ")
+            title = stem if kind == filetypes.PROJECT or self.home else \
+                re.sub(r"_\d+$", "", nfc(stem)).replace("_", " ").replace("-", " ")
             title = nfc(title)
             title = mine.get("title") or title
             levels, subjects = info.get("niveaux") or ["autres"], info.get("matieres") or ["autres"]
+            folder = "" if filename in self.external else filename.rpartition("/")[0]
+            if folder:  # the folder is its group; other saved groups stay
+                group = folder_levels.get(folder) or self.level_of(folder)  # also folders inside projects
+                levels = [group, *(x for x in levels if x not in ("autres", group))]
             years = [f"{n}{'re 1ere' if n == '1' else 'e'} annee" for n in (l.rsplit("_", 1)[-1] for l in levels) if n.isdigit()]
             years += norm(" ".join([title, *mine.get("tags", []), mine.get("notes", "")])).split()
+            source = self.external[filename][4] if filename in self.external else None
             cached = path.stem
             if kind != filetypes.PDF or "/" in filename:  # two entries may share a name without extension
                 cached += "-" + hashlib.sha1(nfc(filename).encode("utf-8")).hexdigest()[:8]
             if kind != filetypes.PDF:  # searchable by type: "xlsx", "image", "projet"
                 label_ = "projet" if kind == filetypes.PROJECT else f"{filetypes.KINDS[kind][0]} {path.suffix}"
                 years += norm(label_).split()
-            self.docs.append(dict(path=path, key=nfc(filename), kind=kind, mtime=mtime, png=self.cache / f"{cached}.{mtime}.png",
+            # covers of outside files end in ".ext.png": they are kept when the scope narrows
+            png = self.cache / f"{cached}.{mtime}{'.ext' if source else ''}.png"
+            self.docs.append(dict(path=path, name_=filename, key=nfc(filename), kind=kind, inner=filename in self.home_within, mtime=mtime, png=png,
+                                  source=Path(source).name or source if source else None,
                                   added=seen[filename][2], meta=set(norm(" ".join([*levels, *subjects, *years])).split()), title=title, levels=levels, subjects=subjects, name=set(norm(title).split()),
                                   corrige_pages=corrected_pages if kind == filetypes.PDF else set(), tags=[str(t) for t in mine.get("tags", [])],
                                   about=[norm(title), norm(stem), *(norm(str(t)) for t in mine.get("tags", [])),
@@ -361,18 +818,18 @@ class Library(QWidget):
         trackers.badge(self, self.tracked_button)
 
         valid = {d["png"].name for d in self.docs}
-        for png in self.cache.glob("*.png"):
+        for png in self.cache.glob("*.png") if not self.home or self.home_ready else ():
             if re.fullmatch(r".*\.\d{12,}\.png", png.name) and png.name not in valid:
                 png.unlink(missing_ok=True)
+        self.purge_index()
         known = {r[0]: r[1:] for r in self.db.execute("SELECT name, mtime, hash, failed FROM files")}
-        gone = [n for n in known if n not in self.number]  # only PDFs are ever indexed
-        for name in gone:
-            self.forget(name)
-        if gone:
-            self.db.execute("INSERT INTO pages(pages) VALUES ('optimize')")  # purge vocabulary
-        self.db.commit()
+        for key in [k for k in self.jobs if k not in self.number]:  # no longer in scope
+            _, job, reason, _ = self.jobs.pop(key)
+            job.cancel()
+            self.total -= bool(reason)
+        self.retry = {k: d for k, d in self.retry.items() if k in self.number}
         for d in self.docs:
-            if d["kind"] != filetypes.PDF:
+            if not self.indexing or not self.readable(d):
                 continue
             row = known.get(d["key"])
             if row is None:
@@ -385,6 +842,115 @@ class Library(QWidget):
         self.filters.rebuild()
         if self.planner_window:
             self.planner_window.fill()
+
+    def register_folders(self, folders):
+        """{folder: group}, adding the groups that only exist as folders so far."""
+        if FOLDERS["literal"]:  # the folders are the groups, nothing else
+            found = {folder: nfc(folder).replace("/", SEP) for folder in folders}
+            self.level_folders = {level: folder for folder, level in found.items()}
+            levels = [*sorted(self.level_folders, key=str.casefold), "autres"]
+            if levels != LEVELS:
+                LEVELS[:] = levels
+                self.refill_year(lambda x: x)
+            return found
+        found, known = {}, len(LEVELS)
+        for folder in sorted(folders, key=len):  # parents first
+            level = groups.level_for(folder, LEVELS)
+            if level not in LEVELS:
+                parent, _, leaf = level.rpartition(SEP)
+                workspaces.add_group(leaf, parent)
+            found[folder] = level
+        self.level_folders = {level: folder for folder, level in found.items()}
+        if len(LEVELS) != known:
+            workspaces.add_missing_groups(self.year)
+        return found
+
+    def move_to_group(self, keys, level, parent=None):
+        """Move files into the folder of a group, after confirmation. Their information follows."""
+        parent = parent or self
+        docs = [self.docs[self.number[k]] for k in keys if k in self.number]
+        try:
+            folder = self.folder_of(level)
+        except ValueError as error:
+            return QMessageBox.warning(parent, "Ranger", str(error))
+        moves = []
+        for d in docs:
+            if d["source"]:
+                continue  # files of scanned folders stay where they are
+            old = d["path"].relative_to(self.lib).as_posix()
+            new = f"{folder}/{d['path'].name}" if folder else d["path"].name
+            if nfc(new) != nfc(old):
+                problem = self.protected(d["path"])
+                if problem:
+                    return QMessageBox.warning(parent, "Ranger", f"{old} : {problem}")
+                moves.append((d, old, new))
+        outside = sum(bool(d["source"]) for d in docs)
+        if not moves:
+            if outside:
+                QMessageBox.information(parent, "Ranger", "Les fichiers hors de la bibliothèque ne sont pas déplacés.")
+            return
+        lines = "\n".join(f"{old}  →  {new}" for _, old, new in moves[:10]) + ("\n…" if len(moves) > 10 else "")
+        note = f"\n\n{outside} fichier(s) hors de la bibliothèque resteront en place." if outside else ""
+        if QMessageBox.question(parent, "Ranger", f"Déplacer dans « {label(level)} » ?\n\n{lines}{note}") != QMessageBox.Yes:
+            return
+        failed = []
+        for d, old, new in moves:
+            viewer = self.viewers.get(d["key"])
+            if viewer:
+                viewer.done(0)
+            try:
+                groups.move(self.root, self.lib, old, new)
+            except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+                failed.append(f"{old} : {error}")
+                continue
+            self.follow_move(d["key"], nfc(new), old.rpartition("/")[0], level)
+            if folder:
+                self.home_folders.update("/".join(folder.split("/")[:n]) for n in range(1, folder.count("/") + 2))
+        self.archived = lifecycle.archived(self.root)
+        self.save_state()
+        self.scan()
+        self.redraw()
+        if failed:
+            QMessageBox.warning(parent, "Ranger", "Non déplacé :\n" + "\n".join(failed))
+
+    def follow_move(self, old, new, old_folder, level):
+        """Favorites, lists, planner, search index and saved groups of a moved file."""
+        def renamed(k):
+            return new if k == old else k
+        self.follow(renamed)
+        self.renamed_on_disk(renamed)
+        # saved groups: the new one replaces that of the folder it left
+        try:
+            path = self.root / "modifications.json"
+            edits = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+            saved = edits.get(new, {}).get("niveaux")
+            if saved:
+                left = self.level_of(old_folder)
+                others = [x for x in saved if x not in (left, level, "autres")]
+                edits[new]["niveaux"] = others if level == "autres" and others else [level, *others]
+                groups.write(path, json.dumps(edits, ensure_ascii=False, indent=2))
+        except (OSError, ValueError) as error:
+            QMessageBox.warning(self, "Ranger", f"Groupes non enregistrés : {error}")
+
+    def choose_group(self, chosen, parent):
+        levels = [x for x in sorted(LEVELS, key=order) if x != "autres"] + ["autres"]
+        names = ["Aucun groupe (racine de la bibliothèque)" if x == "autres" else label(x) for x in levels]
+        name, ok = QInputDialog.getItem(parent, "Ranger", "Déplacer dans le dossier du groupe :", names, 0, False)
+        if ok:
+            self.move_to_group(list(dict.fromkeys(self.docs[i]["key"] for i in chosen)), levels[names.index(name)], parent)
+
+    def purge_index(self):
+        """Drop the index rows of files that are gone."""
+        if self.home and not self.home_ready:
+            return  # nothing is listed yet: that does not mean the files are gone
+        # rows of outside files stay unless a finished scan shows the file is gone
+        gone = [n for (n,) in self.db.execute("SELECT name FROM files").fetchall() if n not in self.number and (
+            not os.path.isabs(n) or self.last_scan is not None and self.last_scan.confirmed_missing(n))]
+        for name in gone:
+            self.forget(name)
+        if gone:
+            self.db.execute("INSERT INTO pages(pages) VALUES ('optimize')")  # purge vocabulary
+        self.db.commit()
 
     def forget(self, name):
         row = self.db.execute("SELECT first, last FROM files WHERE name = ?", (name,)).fetchone()
@@ -409,12 +975,14 @@ class Library(QWidget):
             self.total += 1
 
     def collect(self):
-        finished = False
+        finished = 0
         for key, (d, job, reason, old_hash) in list(self.jobs.items()):
+            if finished >= 200:  # the rest at the next tick, so the window stays responsive
+                break
             if not job.done():
                 continue
             del self.jobs[key]
-            finished = True
+            finished += 1
             try:
                 digest, pages, warned = job.result()
             except Exception:  # the worker died, not necessarily because of this file
@@ -425,7 +993,9 @@ class Library(QWidget):
             if key not in self.number:
                 continue
             if digest is None:
-                self.retry[key] = d
+                self.tries[key] = self.tries.get(key, 0) + 1
+                if not (d["source"] or self.home) or self.tries[key] < 3:  # some may never become readable
+                    self.retry[key] = d
                 continue
             if warned:
                 self.report(d["path"])
@@ -442,7 +1012,8 @@ class Library(QWidget):
                 self.db.execute("INSERT INTO files VALUES (?,?,?,?,?,?)",
                                 (key, d["mtime"], first, last, digest, int(pages is None)))
                 self.db.execute("DELETE FROM ocr WHERE name=?", (key,))
-            self.db.commit()  # saved as soon as it is done
+        if finished:
+            self.db.commit()
         if finished and "ocr" in self.filters.status:
             self.redraw()
         left = sum(1 for j in self.jobs.values() if j[2])
@@ -621,7 +1192,7 @@ class Library(QWidget):
             ids |= self.phrase(words, False, record)
         if not ids and term.plain and len(term.words) == 1 and len(term.text) > 3 and CFG["typos"]:
             vocab = set(self.words)
-            if CFG["content"]:
+            if CFG["content"] and not self.home:  # too many words in a whole user folder
                 vocab |= {r[0] for r in self.db.execute("SELECT term FROM vocab")}
             for close, *_ in process.extract(term.text, vocab, scorer=fuzz.ratio, score_cutoff=75, limit=10):
                 ids |= self.lookup(close)
@@ -675,11 +1246,12 @@ class Library(QWidget):
         """[(key, score, shared words)] from the text already indexed."""
         groups = self.synonyms.load() if CFG["synonyms"] else []
         # rebuilt only after the index, the documents or the synonyms change
-        state = (self.db.total_changes, tuple((d["key"], d["mtime"], d["title"]) for d in self.docs), repr(groups))
+        state = (key if self.home else None, self.db.total_changes, tuple((d["key"], d["mtime"], d["title"]) for d in self.docs), repr(groups))
         if not self.similarity or self.similarity[0] != state:
             texts = {}
             for name, body in self.db.execute("SELECT name, body FROM pages"):
-                if name in self.number:
+                # thousands of source files would take too long to compare
+                if name in self.number and (name == key or self.docs[self.number[name]]["kind"] != "code"):
                     texts.setdefault(name, []).append(body)
             titles = {d["key"]: d["title"] for d in self.docs}
             self.similarity = state, similar.Index({k: " ".join(v) for k, v in texts.items()}, titles, groups)
@@ -816,10 +1388,17 @@ class Library(QWidget):
                     if d["key"] in keys:
                         groups.setdefault(group, []).append(i)
                         shown.add(i)
+                if d["inner"]:  # inside a project: listed when searched, or where you put it
+                    continue
             if levels:
                 shown.add(i)
             for level in levels:
                 groups.setdefault(level, []).append(i)
+        if self.home and not (clauses or years or subjects or chosen_marks or status or self.archive_button.isChecked()):
+            hidden = set(CFG["categories"].get("hidden", []))
+            for level in self.level_folders:  # empty folders are groups too
+                if not set(chain(level)) & hidden:
+                    groups.setdefault(level, [])
         for name, keys in self.lists.items():
             if "*list:" + name in groups:
                 groups["*list:" + name].sort(key=lambda i: keys.index(self.docs[i]["key"]))
@@ -868,7 +1447,9 @@ class Library(QWidget):
                     hit = self.hits.get(i)
                     tagged = doc_marks(self.docs[i])
                     item.setToolTip(self.docs[i]["title"] + (f"\n{', '.join(tagged)}" if tagged else "")
-                                    + (f"\np. {hit[0] + 1} : {hit[1]}" if hit else ""))
+                                    + f"\n{os.path.abspath(self.docs[i]['path'])}"
+                                    + ("" if not hit else f"\np. {hit[0] + 1} : {hit[1]}"
+                                       if self.docs[i]["kind"] == filetypes.PDF else f"\n{hit[1]}"))
                     model.appendRow(item)
         self.view.setModel(model)
         self.view.selectionModel().currentChanged.connect(self.current_changed)
@@ -915,6 +1496,9 @@ class Library(QWidget):
         self.recent = [key] + [k for k in self.recent if k != key][:29]
         self.opens[key] = self.opens.get(key, 0) + 1
         self.save_state()
+        if self.docs[i]["kind"] == filetypes.PROJECT:
+            self.open_project(self.docs[i]["path"])
+            return self.redraw()
         if self.docs[i]["kind"] != filetypes.PDF:
             self.open_with_system(self.docs[i])
             return self.redraw()
@@ -934,6 +1518,37 @@ class Library(QWidget):
             self.viewers[key] = viewer
         bring_to_front(viewer)
         QTimer.singleShot(0, self, self.redraw)  # "recent" and "most opened"
+
+    def open_project(self, path):
+        """A temporary workspace over the project, in a window of its own. It runs as its own
+        program, because groups and settings are shared by everything in one."""
+        path = path.resolve()
+        process, started = self.project_windows.get(path, (None, 0))
+        if process and process.poll() is None:
+            if time.monotonic() - started > 3:  # not the second half of a double click
+                QMessageBox.information(self, "Projet", f"La fenêtre de « {path.name} » est déjà ouverte.")
+            return
+        program = [sys.executable] if getattr(sys, "frozen", False) else \
+            [sys.executable, str(Path(__file__).resolve().parent.parent / "main.py")]
+        try:
+            if not path.is_dir():
+                raise OSError("Ce dossier n’existe plus.")
+            allow_foreground()  # Windows otherwise opens another program's window behind this one
+            self.project_windows[path] = subprocess.Popen([*program, "--project", str(path)]), time.monotonic()
+        except OSError as error:
+            QMessageBox.warning(self, "Projet", f"Impossible d’ouvrir le projet :\n{error}")
+
+    def open_in_vscode(self, folder, parent=None):
+        command = sources.vscode_command(folder.resolve())
+        if not command:
+            return QMessageBox.warning(parent or self, "VS Code", "VS Code est introuvable sur cet ordinateur.")
+        # set when this app was started from VS Code itself: Code would then not open a window
+        environment = {k: v for k, v in os.environ.items() if k != "ELECTRON_RUN_AS_NODE"}
+        try:
+            allow_foreground()
+            subprocess.Popen(command, env=environment)
+        except OSError as error:
+            QMessageBox.warning(parent or self, "VS Code", f"Impossible d’ouvrir VS Code :\n{error}")
 
     def open_with_system(self, doc):
         """Everything that is not a PDF: the computer's own application, or its file manager."""
@@ -975,6 +1590,11 @@ class Library(QWidget):
         level = index.data(HEADER)
         if level and level.startswith("*list:"):
             self.list_menu(level[6:], self.view.viewport().mapToGlobal(point + QPoint(4, 4)))
+        elif level and self.can_rename_group(level):
+            menu = QMenu(self)
+            menu.addAction("Renommer le dossier…", lambda: self.ask_rename_group(level))
+            menu.exec(self.view.viewport().mapToGlobal(point + QPoint(4, 4)))
+            menu.deleteLater()
         elif index.isValid() and not level:
             menu = QMenu(self)
             self.document_menu(menu, index.data(DOC), [x.data(DOC) for x in self.targets(index)],
@@ -986,6 +1606,14 @@ class Library(QWidget):
                 menu.addAction("Retirer de cette liste", lambda: (self.lists[group[6:]].remove(key), self.save_state(), self.redraw()))
             menu.exec(self.view.viewport().mapToGlobal(point + QPoint(4, 4)))
             menu.deleteLater()
+
+    def ask_rename_group(self, level):
+        current = self.level_folders[level].rpartition("/")[2]
+        if not FOLDERS["literal"]:
+            current = current.replace("_", " ")
+        name, ok = QInputDialog.getText(self, "Renommer le dossier", "Nouveau nom sur le disque :", text=current)
+        if ok:
+            self.rename_group(level, name)
 
     def list_menu(self, name, position):
         menu = QMenu(self)
@@ -1010,6 +1638,13 @@ class Library(QWidget):
                        lambda: self.print_paths([self.docs[x]["path"] for x in chosen], parent))
         menu.addAction("Documents similaires", lambda key=self.docs[i]["key"]: self.show_similar(key, parent))
         menu.addAction("Ajouter à une liste…", lambda: self.add_to_list(chosen, parent))
+        if self.docs[i]["kind"] == filetypes.PROJECT:
+            menu.addAction("Ouvrir dans VS Code", lambda p=self.docs[i]["path"]: self.open_in_vscode(p, parent))
+            menu.addAction("Ouvrir le dossier dans l’Explorateur", lambda d=self.docs[i]: self.open_with_system(d))
+        if len(chosen) == 1:
+            menu.addAction("Renommer le fichier…", lambda key=self.docs[i]["key"]: self.ask_rename(key, parent))
+        if any(not self.docs[x]["source"] for x in chosen):
+            menu.addAction("Ranger dans un groupe (déplacer)…", lambda: self.choose_group(chosen, parent))
         tag_menu = menu.addMenu(marks_title())
         for mark in marks():
             action = tag_menu.addAction(mark.replace("&", "&&"))
@@ -1355,8 +1990,14 @@ class Library(QWidget):
 
         def changed(*_):
             rows = items.rows()
+            for level, text, _ in rows:  # an edited group that has a folder renames it
+                if text and text != label(level).split(SEP)[-1] and self.can_rename_group(level):
+                    self.rename_group(level, text, dialog)
+                    return fill()
             names = {level: text for level, text, _ in rows
                      if text not in ("", default_label(level.split(SEP)[-1]))}
+            if FOLDERS["literal"]:
+                names = {}
             self.set_setting("categories", {**CFG["categories"], "names": names,
                              "order": [level for level, _, _ in rows],
                              "hidden": [level for level, _, shown in rows if not shown]})
@@ -1422,9 +2063,16 @@ class Library(QWidget):
             name, ok = QInputDialog.getText(dialog, title, "Nom (ou un chemin, ex. : Document/PowerPoint) :")
             if not ok:
                 return
+            before = set(LEVELS)
             problem = workspaces.add_group(name, parent)
             if problem:
                 return QMessageBox.warning(dialog, "Nouveau groupe", problem)
+            new = [x for x in LEVELS if x not in before]
+            workspaces.make_folders(dialog, self.lib, new)
+            if self.home:
+                self.home_folders.update(groups.folder_for(x) for x in new if (self.lib / groups.folder_for(x)).is_dir())
+            self.scan()
+            self.redraw()
             workspaces.add_missing_groups(self.year)
             fill()
             if CFG["categories"].get("order"):  # keep a custom order, with the new group in it
@@ -1611,6 +2259,9 @@ class Library(QWidget):
         elif key == "library":
             QTimer.singleShot(0, self, self.switch_library)
             return
+        elif key in ("scope", "folders"):
+            self.auto_sources = True
+            self.start_source_scan()
         elif key == "ocr" and value:  # redo documents that had no text
             names = [r[0] for r in self.db.execute(
                 "SELECT name FROM files WHERE failed = 0 AND name NOT IN (SELECT name FROM pages WHERE trim(body) <> '')")]
@@ -1621,6 +2272,8 @@ class Library(QWidget):
         self.redraw()
 
     def switch_library(self):
+        if self.home:
+            return  # this workspace is always the user folder
         folder = Path(CFG["library"]) if CFG["library"] else self.start_folder
         if find_root(folder) is None:
             QMessageBox.warning(self, "Bibliothèque", "Ce dossier n’a pas index.json et bibliothèque.")
@@ -1644,10 +2297,29 @@ class Library(QWidget):
             return
         if key:
             workspaces.registry().setValue("current", key)
+        self.reopen()
+
+    def choose_user(self):
+        name = self.user.currentData()
+        if name:
+            if name == workspaces.current_user():
+                return
+            workspaces.registry().setValue("user", name)
+        else:
+            name, ok = QInputDialog.getText(self, "Nouvel utilisateur", "Nom :")
+            problem = workspaces.add_user(name) if ok else None
+            if problem:
+                QMessageBox.warning(self, "Nouvel utilisateur", problem)
+            if not ok or problem:
+                return self.user.setCurrentIndex(self.user.findData(workspaces.current_user()))
+        self.reopen()
+
+    def reopen(self):
+        """Replace the window with the one of the current user and workspace."""
         for widget in QApplication.topLevelWidgets():
             if isinstance(widget, QDialog):
                 widget.close()
-        self.close()  # saves into the workspace being left
+        self.close()  # saves where the window was opened from
         QApplication.instance().window = window = open_window(Path("."))
         window.show()
 
@@ -1656,9 +2328,7 @@ class Library(QWidget):
         QTimer.singleShot(0, self, self.choose_space)
 
     def reindex(self):
-        for d, job, *_ in self.jobs.values():
-            job.cancel()
-        self.jobs, self.total = {}, 0
+        self.stop_indexing()
         try:
             for table in ("pages", "files", "ocr"):
                 self.db.execute(f"DELETE FROM {table}")
@@ -1674,7 +2344,7 @@ class Library(QWidget):
         if QMessageBox.question(self, "Vider le cache", question) != QMessageBox.Yes:
             return
         for png in self.cache.glob("*.png"):
-            if re.fullmatch(r".*\.\d{12,}\.png", png.name):
+            if re.fullmatch(r".*\.\d{12,}(\.ext)?\.png", png.name):
                 png.unlink(missing_ok=True)
         self.pixmaps.clear()
         self.reindex()
@@ -1718,6 +2388,34 @@ class Library(QWidget):
                 loaders.append(lambda w=widget, k=key: w.setValue(CFG[k]))
                 loaders[-1]()
                 widget.valueChanged.connect(lambda v, k=key: self.set_setting(k, v))
+            elif choices == "folders":
+                widget = QWidget()
+                column, listed = QVBoxLayout(widget), QListWidget()
+                column.setContentsMargins(0, 0, 0, 0)
+                column.addWidget(listed)
+                row = QHBoxLayout()
+                column.addLayout(row)
+
+                def fill(w=listed):
+                    w.clear()
+                    w.addItems(CFG["folders"])
+
+                def add(_, f=fill):
+                    folder = QFileDialog.getExistingDirectory(dialog, "Ajouter un dossier à analyser")
+                    if folder and sources.canonical(folder) not in CFG["folders"]:
+                        self.set_setting("folders", [*CFG["folders"], sources.canonical(folder)])
+                        f()
+
+                def remove(_, w=listed, f=fill):
+                    if w.currentItem():  # only the list changes: no file is touched
+                        self.set_setting("folders", [x for x in CFG["folders"] if x != w.currentItem().text()])
+                        f()
+                for name, action in (("Ajouter un dossier…", add), ("Retirer de la liste", remove)):
+                    button = QPushButton(name, autoDefault=False)
+                    button.clicked.connect(action)
+                    row.addWidget(button)
+                fill()
+                loaders.append(fill)
             elif choices == "editor":
                 widget = QPushButton("Modifier les couleurs…", autoDefault=False)
 
@@ -1803,14 +2501,17 @@ class Library(QWidget):
                 widget.currentIndexChanged.connect(lambda _, w=widget, k=key: self.set_setting(k, w.currentData()))
             widget.setObjectName(key)
             forms[tab].addRow(text, widget)
-        for text, action in (("Chercher les doublons…", self.show_duplicates), ("Réindexer", self.reindex), ("Synonymes de recherche…", self.edit_synonyms), ("Espaces de travail…", self.manage_spaces), ("Vider le cache…", self.clear_cache)):
+        for text, action in (("Chercher les doublons…", self.show_duplicates), ("Faire / refaire l’indexation…", self.build_index), ("Supprimer l’index…", self.delete_index), ("Synonymes de recherche…", self.edit_synonyms), *([] if self.project else [("Espaces de travail…", self.manage_spaces)]), ("Vider le cache…", self.clear_cache)):
             button = QPushButton(text, autoDefault=False)
             button.clicked.connect(action)
             forms["Bibliothèque"].addRow(button)
         forms["Indexation"].addRow(QLabel(tesseract_status(), wordWrap=True))
+        forms["Indexation"].addRow(QLabel(f"Index actuel : {megabytes(self.index_size())}"))
 
         def reset():
             for key, value in DEFAULTS.items():
+                if key == "folders":  # keep the list; the default scope ignores it
+                    continue
                 if key == "schemes":  # keep personal schemes, restore built-in colours
                     value = {k: v for k, v in CFG[key].items() if k not in BUILTIN}
                 elif key == "categories":
@@ -1889,6 +2590,8 @@ class Library(QWidget):
             related = QPushButton("Documents similaires", autoDefault=False)
             related.clicked.connect(lambda _, key=doc["key"]: self.show_similar(key, related.window()))
             layout.addWidget(related)
+            if doc["source"]:
+                layout.addWidget(QLabel(f"Source : {doc['path'].parent}", wordWrap=True, textFormat=Qt.PlainText))
             if doc["kind"] != filetypes.PDF:
                 kind = "Projet" if doc["kind"] == filetypes.PROJECT else filetypes.KINDS[doc["kind"]][0]
                 layout.addWidget(QLabel(f"{kind}\n{doc['path']}", wordWrap=True, textFormat=Qt.PlainText))
@@ -1986,15 +2689,21 @@ class Library(QWidget):
                         if not pdf.is_pdf or not len(pdf):
                             raise ValueError("PDF vide ou invalide")
                 extension = ".pdf" if kind == filetypes.PDF else source.suffix
-                name, n = source.stem + extension, 2
-                while nfc(name).casefold() in taken:
-                    name, n = f"{source.stem} ({n}){extension}", n + 1
+                niveaux, matieres = (per_file or {}).get(source, (levels, subjects))
+                try:  # one group: copy into its folder
+                    folder = groups.folder_for(niveaux[0]) if len(niveaux) == 1 else ""
+                except ValueError:
+                    folder = ""
+                prefix = folder + "/" if folder else ""
+                (self.lib / folder).mkdir(parents=True, exist_ok=True)
+                name, n = prefix + source.stem + extension, 2
+                while nfc(name).casefold() in taken or (self.lib / name).exists():
+                    name, n = f"{prefix}{source.stem} ({n}){extension}", n + 1
                 with open(source, "rb") as original, open(self.lib / name, "xb") as copy:  # "x": never overwrite
                     target = self.lib / name
                     shutil.copyfileobj(original, copy)
                 taken.add(nfc(name).casefold())
                 added.append(name)
-                niveaux, matieres = (per_file or {}).get(source, (levels, subjects))
                 data["local:" + name] = {"fichiers": [name], "niveaux": niveaux, "matieres": matieres}
                 if placed is not None:
                     placed[source] = name
@@ -2003,6 +2712,12 @@ class Library(QWidget):
                     target.unlink(missing_ok=True)
                 skipped.append(f"{source.name} : {error}")
         if added:
+            if self.home:  # listed at once, without waiting for the next scan
+                for name in added:
+                    info = (self.lib / name).stat()
+                    self.home_found[name] = info.st_mtime_ns, info.st_size, info.st_ctime, filetypes.kind_of(name) or "other"
+                    if "/" in name:
+                        self.home_folders.add(name.rpartition("/")[0])
             try:
                 temp = self.root / "index.json.tmp"
                 temp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -2047,8 +2762,15 @@ class Library(QWidget):
         if not docs:
             return QMessageBox.warning(parent, "Partager", "Le ZIP ne prend que des PDF : aucun dans cette sélection.")
         mine = self.edits or {}
+        names, taken = {}, {d["key"].casefold() for d in docs if not d["source"]}
+        for d in docs:  # outside files are keyed by full path: share the file name only
+            shared, n = d["path"].name if d["source"] else d["key"], 2
+            while d["source"] and shared.casefold() in taken:
+                shared, n = f"{d['path'].stem} ({n}).pdf", n + 1
+            taken.add(shared.casefold())
+            names[d["key"]] = shared
         manifest = {"format": "bureau-liste", "version": 1, "name": name, "documents": [
-            {"file": d["key"], "title": d["title"], "niveaux": d["levels"], "matieres": d["subjects"],
+            {"file": names[d["key"]], "title": d["title"], "niveaux": d["levels"], "matieres": d["subjects"],
              "tags": mine.get(d["key"], {}).get("tags", []), "corrige_pages": sorted(d["corrige_pages"]),
              "copies": counts.get(d["key"], 1)} for d in docs]}  # personal notes are not shared
         box, temp = progress(parent, "Création du ZIP…", len(docs)), Path(target + ".tmp")
@@ -2059,7 +2781,7 @@ class Library(QWidget):
                     QApplication.processEvents()
                     if box.wasCanceled():
                         return
-                    archive.write(d["path"], "pdf/" + d["key"])
+                    archive.write(d["path"], "pdf/" + names[d["key"]])
                     box.setValue(n + 1)
             os.replace(temp, target)
         except (OSError, ValueError) as error:
@@ -2102,7 +2824,7 @@ class Library(QWidget):
             if sum(x.file_size for x in archive.infolist()) > 2 * 1024 ** 3:
                 raise ValueError("le contenu dépasse 2 Go")
             sizes = {}
-            for path in (d["path"] for d in self.docs if d["kind"] == filetypes.PDF):
+            for path in (d["path"] for d in self.docs if d["kind"] == filetypes.PDF and not d["source"]):
                 if path.is_file():
                     sizes.setdefault(path.stat().st_size, []).append(path)
             for n, doc in enumerate(manifest["documents"]):
@@ -2259,34 +2981,51 @@ class Library(QWidget):
                 os.replace(temp, self.root / "modifications.json")
                 self.scan()
                 self.redraw()
+                new_title = title.text().strip()
+                if new_title and new_title != doc["title"] and groups.valid_name(new_title) and QMessageBox.question(
+                        parent, "Renommer", f"Renommer aussi le fichier sur le disque en « {new_title} » ?") == QMessageBox.Yes:
+                    key = self.rename_entry(key, new_title, parent) or key
+                added = sorted((x for x in levels if x not in doc["levels"]), key=order)
+                folder = "" if doc["source"] else key.rpartition("/")[0]
+                if added or folder and self.level_of(folder) not in levels:
+                    self.move_to_group([key], (added or sorted(levels, key=order))[0], parent)
             except OSError as error:
                 QMessageBox.warning(parent, "Modifier", f"Non enregistré : {error}")
         dialog.deleteLater()
 
     def trash(self, paths, parent=None):
         parent = parent or self
-        names = "\n".join(p.name for p in paths[:10]) + ("\n…" if len(paths) > 10 else "")
+        names = "\n".join(p.name if self.lib in p.parents else str(p) for p in paths[:10]) + ("\n…" if len(paths) > 10 else "")
         if any(p.is_dir() for p in paths):
             names += "\nAttention : un projet est envoyé avec tout son dossier."
         if QMessageBox.question(parent, "Corbeille", f"Envoyer {len(paths)} élément(s) à la corbeille ?\n{names}") != QMessageBox.Yes:
             return
+        for path in paths:
+            problem = self.protected(path) if path.is_dir() else None
+            if problem:
+                return QMessageBox.warning(parent, "Corbeille", f"{path}\n{problem}")
         failed = []
         for path in paths:
             file = QFile(str(path))
             if file.moveToTrash():  # the file object then holds the place in the trash, if known
                 lifecycle.record_trash(self, path.name, file.fileName())
+                self.external.pop(path.as_posix(), None)
+                if self.lib in path.parents:
+                    gone = path.relative_to(self.lib).as_posix()
+                    self.home_found.pop(gone, None)
+                    self.home_within = {k: v for k, v in self.home_within.items()
+                                        if k != gone and not k.startswith(gone + "/")}
             else:
                 failed.append(path.name)
         if failed:
             QMessageBox.warning(parent, "Corbeille", "Impossible de déplacer (fichier ouvert ?) :\n" + "\n".join(failed))
-        self.scan()
-        self.redraw()
+        self.files_changed()
 
     def duplicate_groups(self):
-        """Byte-identical PDFs, from the hashes saved while indexing."""
+        """Byte-identical PDFs, from the hashes saved while indexing."""  # not the other texts
         groups = {}
         for name, digest in self.db.execute("SELECT name, hash FROM files WHERE hash IS NOT NULL"):
-            if name in self.number:
+            if name in self.number and self.docs[self.number[name]]["kind"] == filetypes.PDF:
                 groups.setdefault(digest, []).append(name)
         return [sorted(g) for g in groups.values() if len(g) > 1]
 
@@ -2439,7 +3178,7 @@ class Library(QWidget):
         self.view.viewport().update()
 
     def thumbnail(self, doc):
-        if doc["kind"] != filetypes.PDF:
+        if doc["kind"] != filetypes.PDF or doc["key"] in self.offline:
             return None  # the card shows the file type instead
         path = doc["png"]
         if path not in self.pixmaps and path not in self.running:
@@ -2485,6 +3224,12 @@ class Library(QWidget):
                             ("geometry", self.saveGeometry()), ("query", self.search.text()), ("panel", "1" if panel_shown else "0"), ("opens", json.dumps(self.opens)), ("filters", json.dumps(self.filters.state()))):
             self.settings.setValue(name, value)
         self.watcher.stop()
+        self.source_timer.stop()
+        if self.source_scan:
+            self.source_scan.cancel()
+        self.home_timer.stop()
+        if self.home_scan:
+            self.home_scan.cancel()
         self.collector.stop()
         self.collect()  # keep results that are already finished
         self.thumbs.stop()
@@ -2497,22 +3242,51 @@ class Library(QWidget):
         event.accept()
 
 
+def megabytes(size):
+    return f"{size / 1e6:.0f} Mo" if size >= 1e6 else "moins de 1 Mo"
+
+
 def open_window(start):
     """The library of the current workspace."""
     store = workspaces.store_for()
     load_settings(store)
-    chosen = Path(CFG["library"]) if CFG["library"] else None
+    if workspaces.PROJECT:
+        window = Library(start)
+        window.start_folder = start
+        return window
+    chosen = Path(CFG["library"]) if CFG["library"] and not workspaces.is_home() else None
     root = chosen and chosen.is_dir() and find_root(chosen)
     if not root:
         space = workspaces.current()
-        root = (find_root(start) or create_default_library()) if space == "enseignant" else workspaces.other_library_root(space)
+        original = space == "enseignant" and workspaces.current_user() == workspaces.primary_user()
+        root = (find_root(start) or create_default_library()) if original else workspaces.other_library_root(space)
     window = Library(root)
     window.start_folder = root
     return window
 
 
+def run_project(app, folder):
+    """The temporary window of one project. Everything it records is deleted with it."""
+    with tempfile.TemporaryDirectory(prefix="bibliotheque-projet-", ignore_cleanup_errors=True) as temp:
+        data = Path(temp)
+        (data / "bibliothèque").mkdir()
+        (data / "index.json").write_text("{}", encoding="utf-8")
+        workspaces.enter_project(folder, data)
+        app.window = window = open_window(data)
+        window.resize(1000, 700)
+        window.show()
+        QTimer.singleShot(0, window, lambda: raise_above(window))
+        code = app.exec()
+        app.window.db.close()
+        app.window.settings.sync()  # an unsaved value would recreate the folder later
+    return code
+
+
 def run():
     multiprocessing.freeze_support()
+    for stream in (sys.stdout, sys.stderr):  # a file name the log cannot show must not stop the app
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="replace")
     app = QApplication(sys.argv)
     app.setOrganizationName("bibliotheque")
     app.setApplicationName("bureau")
@@ -2525,6 +3299,8 @@ def run():
     try:
         app.wording = workspaces.Wording()
         app.installEventFilter(app.wording)
+        if len(sys.argv) > 2 and sys.argv[1] == "--project":
+            sys.exit(run_project(app, Path(sys.argv[2])))
         workspaces.first_launch()
         app.window = window = open_window(Path(sys.argv[1] if len(sys.argv) > 1 else "."))
         store = window.settings
@@ -2534,7 +3310,7 @@ def run():
     if not window.settings.value("geometry"):
         window.resize(1150, 800)
     window.show()
-    if (not window.docs
+    if (not window.docs and not window.home
             and not store.value("pdf_setup_prompted", False, type=bool)):
         pdf_folder = window.lib
         answer = QMessageBox.question(
