@@ -38,10 +38,10 @@ from .agenda import merge_week, print_schedule
 from .categories import PALETTES, CategoryTree, palette_colors, tree_html
 from . import workspaces
 from .dialogs import ImportDialog
-from .printing import page_image, print_files, printable, progress
+from .printing import page_image, print_files, progress
 from .filters import FilterBar, clean_mark, clean_view, doc_marks, marks, marks_title
 from .view import View
-from . import actions, cards, filetypes, groups, lifecycle, quickview, route_dialogs, sources, trackers
+from . import actions, cards, exports, filetypes, groups, lifecycle, quickview, route_dialogs, sources, trackers
 
 class Library(QWidget):
     def __init__(self, root):
@@ -1647,6 +1647,9 @@ class Library(QWidget):
         menu.addAction("Renommer la liste…", lambda: self.rename_list(name))
         menu.addAction("Réorganiser la liste…", lambda: self.reorder_list(name))
         menu.addAction("Partager la liste (ZIP)…", lambda: self.share_list(name))
+        menu.addAction("Exporter la liste en un PDF…", lambda: self.export_list_pdf(name))
+        menu.addAction("Exporter le sommaire (CSV, Markdown, HTML)…",
+                       lambda: exports.export_syllabus(self, self, name, self.list_entries(name)))
         menu.addAction("Supprimer la liste", lambda: self.delete_list(name))
         menu.exec(position)
         menu.deleteLater()
@@ -3157,34 +3160,20 @@ class Library(QWidget):
 
     def export(self):
         paths = self.selection()
-        if not paths:
-            return
-        target = QFileDialog.getSaveFileName(self, "Exporter", "selection.pdf", "PDF (*.pdf)")[0]
-        if not target:
-            return
-        if Path(target).resolve().parent == self.lib.resolve():
-            return QMessageBox.warning(self, "Exporter", "Choisis un dossier hors de la bibliothèque.")
-        if Path(target).resolve() in {p.resolve() for p in paths}:
-            return QMessageBox.warning(self, "Exporter", "Ce fichier fait partie de la sélection : choisis un autre nom.")
-        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
-            pdfs = printable(self, paths, self.office, folder, "Exporter")
-            if not pdfs:
-                return
-            box = progress(self, "Exportation…", len(pdfs))
-            try:
-                with pymupdf.open() as out:
-                    for n, path in enumerate(pdfs):
-                        QApplication.processEvents()
-                        if box.wasCanceled():
-                            return
-                        with pymupdf.open(path) as source:
-                            out.insert_pdf(source)
-                        box.setValue(n + 1)
-                    out.save(target)
-            except Exception as error:
-                QMessageBox.warning(self, "Exporter", f"Échec de l’exportation.\n{error}")
-            finally:
-                box.close()
+        if paths:
+            exports.export_pdf(self, self, paths)
+
+    def list_entries(self, name):
+        counts = self.copies.get(name, {})
+        return [{"key": k, "copies": counts.get(k, 1)} for k in self.lists[name]]
+
+    def export_list_pdf(self, name):
+        found = [self.docs[self.number[k]]["path"] for k in self.lists[name] if k in self.number]
+        missing = len(self.lists[name]) - len(found)
+        if missing:
+            QMessageBox.warning(self, "Liste", f"{missing} document(s) introuvable(s) seront ignorés.")
+        if found:
+            exports.export_pdf(self, self, found, name)
 
     def clear(self):
         self.search.clear()

@@ -125,6 +125,27 @@ Printing and PDF export take PDFs as they are and convert images, and, with
 LibreOffice, office documents and spreadsheets, into temporary copies. Projects,
 text and code, and other formats are listed as left out.
 
+### Print layouts, stamps and exports
+
+The print preview offers 1 or 2 pages per side, a booklet, a three-panel
+leaflet, an 8-page mini-zine (one side of one sheet; fold, and cut the middle of
+the long fold) and contact sheets (16 thumbnails per side). « Pages » keeps
+some pages of each document (`1-3, 5, 8-`), and combines with the choice of
+exercises or answers (annexes). « En-tête et pied » adds a class or project
+name, today's date, « Page X / Y » and a draft or corrected mark in the page
+margins, over anything already there. Contact sheets are not stamped. Source
+files are never changed.
+
+« Exporter en PDF », also on a list's menu, applies the same filters and stamps
+and can add a cover page and a table of contents with links.
+
+A list (right-click its title), a saved view (« Vues enregistrées ») and a
+Planner week can be exported as a syllabus: CSV (semicolon-separated), a
+Markdown table or a standalone HTML page, chosen by the file type. It gives
+titles, groups, subjects, page and copy counts, tags and notes. Page counts are
+for PDFs only: other entries show `n/d`, and missing, unreadable or protected
+files are named as such. An export never overwrites a listed document.
+
 ## Groups are folders
 
 A folder inside `bibliothèque\` is a group and its subfolders are sub-groups:

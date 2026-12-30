@@ -14,6 +14,7 @@ from . import workspaces
 from .constants import MONTHS
 from .filetypes import is_pdf
 from .paths import norm
+from .pdfout import replacing, target_problem
 from ._qt import Qt
 
 SOON = 30  # days
@@ -284,8 +285,9 @@ def overview(library):
         if not target:
             return
         sources = [library.docs[library.number[k]] for k in keys]
-        if any(os.path.abspath(target) == os.path.abspath(d["path"]) for d in sources):
-            return QMessageBox.warning(dialog, "Export", "Choisis un autre nom que celui d’un document.")
+        problem = target_problem(target, [d["path"] for d in library.docs], library.lib, library.home)
+        if problem:
+            return QMessageBox.warning(dialog, "Export", problem)
         failed, toc = [], []
         with pymupdf.open() as out:
             for d in sources:
@@ -303,7 +305,8 @@ def overview(library):
                 return QMessageBox.warning(dialog, "Export", "Aucun PDF à réunir dans cette liste.")
             try:
                 out.set_toc(toc)
-                out.save(target)
+                with replacing(target) as temp:
+                    out.save(temp)
             except Exception as error:
                 return QMessageBox.warning(dialog, "Export", str(error))
         QMessageBox.information(dialog, "Export", f"{len(toc)} document(s) réunis."

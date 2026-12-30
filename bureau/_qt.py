@@ -2,7 +2,7 @@
 # Path from repository root: bureau/_qt.py
 from PySide6.QtCore import Qt, QMimeData, QFile, QBuffer, QByteArray, QIODevice, QPoint, QEvent, QItemSelectionModel, QPointF, QRect, QRectF, QSettings, QSize, QStandardPaths, QTimer, QUrl
 from PySide6.QtGui import (QDrag, QColor, QDesktopServices, QFont, QFontDatabase, QFontMetrics, QIcon, QImage, QImageReader, QPageLayout, QPageRanges, QPalette, QKeySequence, QPainter, QTextDocument,
-                           QPainterPath, QPixmap, QShortcut, QStandardItem, QStandardItemModel)
+                           QPainterPath, QPixmap, QShortcut, QStandardItem, QStandardItemModel, QTransform)
 from PySide6.QtPdf import QPdfDocument
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtPdfWidgets import QPdfView

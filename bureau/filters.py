@@ -3,7 +3,7 @@
 from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import QInputDialog, QMenu, QMessageBox, QPushButton
 
-from . import workspaces
+from . import exports, workspaces
 from .config import CFG, default_label, subject_color
 from .models import FlowLayout
 from .paths import nfc, norm
@@ -236,7 +236,8 @@ class FilterBar:
             menu.addSeparator()
         menu.addAction("Enregistrer la vue actuelle…", self.save_view)
         if views:
-            for title, action in (("Renommer", self.rename_view), ("Supprimer", self.delete_view)):
+            for title, action in (("Exporter le sommaire", self.export_view), ("Renommer", self.rename_view),
+                                  ("Supprimer", self.delete_view)):
                 sub = menu.addMenu(title)
                 for name in sorted(views, key=norm):
                     sub.addAction(name.replace("&", "&&"), lambda n=name, a=action: a(n))
@@ -246,6 +247,12 @@ class FilterBar:
         self.library.search.setText(view["query"])
         self.set_state(view)
         self.library.refresh()
+
+    def export_view(self, name):
+        """Show the view, then export what it shows."""
+        self.apply_view(name)
+        library = self.library
+        exports.export_syllabus(library, library, name, [{"key": library.docs[i]["key"]} for i in library.shown_ids])
 
     def save_view(self):
         library = self.library

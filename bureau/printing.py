@@ -1,17 +1,19 @@
 """PDF print setup, preview, page layout, and output helpers."""
 # Path from repository root: bureau/printing.py
+import json
 import os
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import cards
+from . import cards, workspaces
 from .config import CFG, keys
 from .filetypes import ONLINE_ONLY, is_pdf
 from .indexing import font_trouble
+from .pdfout import PAPER, filter_print_pages, number_pages, parse_pages, same_copy, same_file, stamp, stamped
 import pymupdf
 
-from ._qt import QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QImage, QImageReader, QLabel, QMessageBox, QPageLayout, QPageRanges, QPainter, QPixmap, QPrintDialog, QPrinter, QPrinterInfo, QProgressDialog, QPushButton, QRect, QScrollArea, QShortcut, QSpinBox, QVBoxLayout, Qt
+from ._qt import QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QImage, QImageReader, QLabel, QLineEdit, QMessageBox, QPageLayout, QPageRanges, QPainter, QPixmap, QPrintDialog, QPrinter, QPrinterInfo, QProgressDialog, QPushButton, QRect, QScrollArea, QShortcut, QSpinBox, QTransform, QVBoxLayout, Qt
 
 def app_print_dialog(parent, printer, total):
     """Our own print options, without the Windows 11 dialog."""
@@ -70,8 +72,9 @@ def progress(parent, text, total):
     box.setValue(0)
     return box
 
-def page_image(path, n, dpi, gray):
+def page_image(path, n, dpi, gray, stamps=None, number=None, total=None):
     with pymupdf.open(path) as pdf:
+        stamp(pdf[n], stamps, number, total)  # in memory only: the file is never saved
         pix = pdf[n].get_pixmap(dpi=dpi, alpha=False, colorspace=pymupdf.csGRAY if gray else pymupdf.csRGB)
     fmt = QImage.Format_Grayscale8 if gray else QImage.Format_RGB888
     return QImage(pix.samples, pix.width, pix.height, pix.stride, fmt).copy()
@@ -80,42 +83,114 @@ def fitted(image, area):
     size = image.size().scaled(area.size(), Qt.KeepAspectRatio)
     return QRect(area.topLeft(), size)
 
+GRIDS = {"one": (1, 1), "two": (2, 1), "book": (2, 1), "trifold": (3, 1), "zine": (4, 2), "contact": (4, 4)}
+PORTRAIT = ("one", "contact")
+FOLDED = ("zine", "trifold")  # the grid must follow the paper, not the printer's margins
+# Reading order of the pages on each side of one folded sheet
+FOLDS = {"trifold": ([1, 5, 0], [2, 3, 4]), "zine": ([4, 3, 2, 1, 5, 6, 7, 0],)}
+
 def impose(pages, mode):
-    """Printed sides, each a list of cells. mode: "one", "two" or "book"."""
+    """Printed sides, each a list of cells, row by row. mode: a key of GRIDS."""
     if mode == "one":
         return [[p] for p in pages]
+    if mode == "contact":
+        pages = list(dict.fromkeys(pages))  # an overview shows each page once
+        return [(pages[i:i + 16] + [None] * 16)[:16] for i in range(0, len(pages), 16)]
     units = []
-    for page in pages:  # "two" keeps copies of a document together; "book" keeps each copy apart
-        if not units or page[0] != units[-1][-1][0] or (mode == "book" and page[1] == 0):
+    for page in pages:  # "two" keeps copies of a document together; the folded layouts keep each copy apart
+        before = units[-1][-1] if units else None
+        if not before or page[0] != before[0] or (mode != "two" and not same_copy(before, page)):
             units.append([])
         units[-1].append(page)
     sides = []
     for unit in units:
         if mode == "two":
             sides += [(unit[i:i + 2] + [None])[:2] for i in range(0, len(unit), 2)]
-        else:
+        elif mode == "book":
             unit = unit + [None] * (-len(unit) % 4)
             n = len(unit)
             for i in range(n // 4):
                 sides += [[unit[n - 1 - 2 * i], unit[2 * i]], [unit[2 * i + 1], unit[n - 2 - 2 * i]]]
+        else:
+            size = sum(map(len, FOLDS[mode]))
+            unit = unit + [None] * (-len(unit) % size)
+            for start in range(0, len(unit), size):
+                sides += [[unit[start + i] for i in order] for order in FOLDS[mode]]
     return sides
 
-def filter_print_pages(pages, corrected_pages, content):
-    if content == "all":
-        return pages
-    if content == "answers":
-        return [page for page in pages if page[1] + 1 in corrected_pages.get(str(page[0]), set())]
-    return [page for page in pages if page[1] + 1 not in corrected_pages.get(str(page[0]), set())]
-
-def draw_side(painter, area, cells, dpi, gray):
-    width = area.width() // len(cells)
+def draw_side(painter, area, cells, dpi, gray, mode=None, stamps=None):
+    """cells hold (path, page) or (path, page, number, total)."""
+    columns, rows = GRIDS.get(mode, (len(cells), 1))
+    width, height = area.width() // columns, area.height() // rows
+    if mode in ("zine", "contact"):
+        dpi = max(30, dpi // columns)
     for i, item in enumerate(cells):
-        if item:
-            image = page_image(*item, dpi, gray)
-            cell = QRect(area.x() + i * width, area.y(), width, area.height())
-            target = fitted(image, cell)
-            target.moveCenter(cell.center())
-            painter.drawImage(target, image)
+        if not item:
+            continue
+        cell = QRect(area.x() + i % columns * width, area.y() + i // columns * height, width, height)
+        if mode in FOLDED or mode == "contact":
+            pad = max(1, width // 25)
+            cell = cell.adjusted(pad, pad, -pad, -pad)
+        caption = None
+        if mode == "contact":
+            line = max(8, cell.height() // 12)
+            caption = QRect(cell.x(), cell.bottom() - line, cell.width(), line)
+            cell = cell.adjusted(0, 0, 0, -line)
+        image = page_image(item[0], item[1], dpi, gray, None if caption else stamps, *item[2:])
+        if mode == "zine" and i < columns:  # the top row reads upside down until the sheet is folded
+            image = image.transformed(QTransform().rotate(180))
+        target = fitted(image, cell)
+        target.moveCenter(cell.center())
+        painter.drawImage(target, image)
+        if caption:
+            painter.save()
+            painter.drawRect(target)
+            font = painter.font()
+            font.setPixelSize(max(6, caption.height() * 2 // 3))
+            painter.setFont(font)
+            number = f" · p. {item[1] + 1}"
+            metrics = painter.fontMetrics()
+            name = metrics.elidedText(Path(item[0]).stem, Qt.ElideMiddle, caption.width() - metrics.horizontalAdvance(number))
+            painter.drawText(caption, Qt.AlignCenter, name + number)
+            painter.restore()
+
+def load_stamps():
+    """The header and footer chosen last in this workspace. The draft or corrected mark is never remembered."""
+    try:
+        saved = json.loads(workspaces.store_for().value("stamps", "{}"))
+        return {"label": str(saved.get("label", "")), "date": bool(saved.get("date")),
+                "numbers": bool(saved.get("numbers")), "status": ""}
+    except (ValueError, TypeError, AttributeError):
+        return {"label": "", "date": False, "numbers": False, "status": ""}
+
+def ask_stamps(parent, current):
+    """The new header and footer choices, or None if cancelled."""
+    dialog = QDialog(parent)
+    dialog.setWindowTitle("En-tête et pied de page")
+    form = QFormLayout(dialog)
+    label = QLineEdit(current["label"], placeholderText="Classe, projet… (facultatif)")
+    day, numbers = QCheckBox(), QCheckBox()
+    day.setChecked(current["date"])
+    numbers.setChecked(current["numbers"])
+    status = QComboBox()
+    for text, value in (("Aucune", ""), ("Brouillon", "draft"), ("Version corrigée", "corrected")):
+        status.addItem(text, value)
+    status.setCurrentIndex(max(0, status.findData(current["status"])))
+    for text, widget in (("En-tête", label), ("Date du jour", day), ("Page X / Y", numbers), ("Mention", status)):
+        form.addRow(text, widget)
+    form.addRow(QLabel("Écrit dans la marge des pages. Les fichiers d’origine ne sont pas modifiés.", wordWrap=True))
+    buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+    buttons.accepted.connect(dialog.accept)
+    buttons.rejected.connect(dialog.reject)
+    form.addRow(buttons)
+    accepted = dialog.exec() == QDialog.Accepted
+    chosen = {"label": label.text().strip(), "date": day.isChecked(), "numbers": numbers.isChecked(),
+              "status": status.currentData()}
+    dialog.deleteLater()
+    if not accepted:
+        return None
+    workspaces.store_for().setValue("stamps", json.dumps({k: v for k, v in chosen.items() if k != "status"}))
+    return chosen
 
 class Preview(QDialog):
     """Renders only the sheet on screen."""
@@ -124,16 +199,27 @@ class Preview(QDialog):
         self.setWindowTitle("Aperçu avant impression")
         self.resize(800, 900)
         self.corrected_pages = corrected_pages or {}
-        self.pages = []
+        self.pages, self.unreadable = [], {}
         for path in paths:
-            with pymupdf.open(path) as pdf:
-                self.pages += [(path, n) for n in range(len(pdf))]
+            try:
+                with pymupdf.open(path) as pdf:
+                    if pdf.needs_pass:
+                        self.unreadable[path] = "protégé par mot de passe"
+                        continue
+                    self.pages += [(path, n) for n in range(len(pdf))]
+            except Exception:
+                self.unreadable[path] = "PDF illisible"
+        self.stamps = load_stamps()
+        if self.unreadable:  # only an original PDF can be: converted copies were just made
+            QMessageBox.warning(parent, "Impression", "Documents laissés de côté :\n" + "\n".join(
+                f"- {Path(path).name} : {why}" for path, why in list(self.unreadable.items())[:15]))
         self.printer = QPrinter(QPrinter.HighResolution)  # native format
         self.sheet = QSpinBox(minimum=1, prefix="Page ")
         self.zoom = QSpinBox(minimum=50, maximum=300, value=100, singleStep=25, suffix=" %")
         self.count = QLabel()
         self.mode = QComboBox()
-        for text, value in (("1 page par face", "one"), ("2 pages par face", "two"), ("Livret", "book")):
+        for text, value in (("1 page par face", "one"), ("2 pages par face", "two"), ("Livret", "book"),
+                            ("Dépliant 3 volets", "trifold"), ("Mini-zine 8 pages", "zine"), ("Planche contact", "contact")):
             self.mode.addItem(text, value)
         self.content = QComboBox()
         for text, value in (("Tout", "all"), ("Exercices", "exercises"), ("Corrigé", "answers")):
@@ -157,6 +243,18 @@ class Preview(QDialog):
         bar.addWidget(QLabel("Copies :"))
         bar.addWidget(self.copies)
         layout.addLayout(bar)
+        second = QHBoxLayout()
+        second.setSpacing(8)
+        self.page_spec = QLineEdit(placeholderText="Toutes (ex. : 1-3, 5, 8-)")
+        self.page_spec.setToolTip("Pages gardées dans chaque document")
+        self.page_spec.setMaximumWidth(220)
+        self.stamp_button = QPushButton(autoDefault=False)
+        self.stamp_button.clicked.connect(lambda _: self.edit_stamps())
+        second.addWidget(QLabel("Pages :"))
+        second.addWidget(self.page_spec)
+        second.addWidget(self.stamp_button)
+        second.addStretch()
+        layout.addLayout(second)
         layout.addWidget(scroll)
         nav = QHBoxLayout()
         nav.setSpacing(10)
@@ -175,6 +273,7 @@ class Preview(QDialog):
             box.valueChanged.connect(self.show_sheet)
         self.mode.currentIndexChanged.connect(self.show_sheet)
         self.content.currentIndexChanged.connect(self.show_sheet)
+        self.page_spec.textChanged.connect(self.show_sheet)
         QShortcut(keys("print"), self, self.start)
         QShortcut(keys("close"), self, self.reject)
         self.show_sheet()
@@ -185,7 +284,19 @@ class Preview(QDialog):
         self.copies.setValue(CFG["students"] if per_student else 1)
 
     def selected_pages(self):
-        return filter_print_pages(self.pages, self.corrected_pages, self.content.currentData())
+        """[(path, page, X, Y)] after the content and page filters."""
+        try:
+            keep = parse_pages(self.page_spec.text())
+        except ValueError:
+            return []
+        found = filter_print_pages(self.pages, self.corrected_pages, self.content.currentData())
+        return number_pages([page for page in found if keep(page[1] + 1)])
+
+    def edit_stamps(self):
+        chosen = ask_stamps(self, self.stamps)
+        if chosen:
+            self.stamps = chosen
+            self.show_sheet()
 
     def parent_report(self, path):
         widget = self.parent()
@@ -196,13 +307,20 @@ class Preview(QDialog):
 
     def show_sheet(self):
         mode = self.mode.currentData()
-        self.printer.setPageOrientation(QPageLayout.Portrait if mode == "one" else QPageLayout.Landscape)
+        self.printer.setPageOrientation(QPageLayout.Portrait if mode in PORTRAIT else QPageLayout.Landscape)
+        self.stamp_button.setEnabled(mode != "contact")
+        self.stamp_button.setText("En-tête et pied (actifs)…" if stamped(self.stamps) else "En-tête et pied…")
         pages = self.selected_pages()
         plan = impose(pages, mode)
         self.sheet.setMaximum(max(1, len(plan)))
         self.count.setText(f"sur {len(plan)}")
+        try:
+            parse_pages(self.page_spec.text())
+        except ValueError as error:
+            self.count.setText(str(error))
         layout = self.printer.pageLayout()
-        full, paint = layout.fullRectPoints(), layout.paintRectPoints()
+        full = layout.fullRectPoints()
+        paint = full if mode in FOLDED else layout.paintRectPoints()
         scale = 550 * self.zoom.value() / 100 / full.width()
         paper = QPixmap(int(full.width() * scale), int(full.height() * scale))
         paper.fill(Qt.white)
@@ -211,8 +329,10 @@ class Preview(QDialog):
             try:
                 area = QRect(int(paint.x() * scale), int(paint.y() * scale), int(paint.width() * scale), int(paint.height() * scale))
                 painter = QPainter(paper)
-                draw_side(painter, area, item, int(72 * scale) + 1, False)
-                painter.end()
+                try:
+                    draw_side(painter, area, item, int(72 * scale) + 1, False, mode, self.stamps)
+                finally:
+                    painter.end()
                 if font_trouble():
                     self.parent_report(next(c for c in item if c)[0])
             except Exception as error:
@@ -242,7 +362,7 @@ class Preview(QDialog):
         out, before = [], None
         for side in impose(chosen, self.mode.currentData()):
             first = next((c for c in side if c), None)
-            new = first and before and (first[0] != before[0] or (first[1] == 0 and self.mode.currentData() == "one"))
+            new = first and before and (first[0] != before[0] or (self.mode.currentData() == "one" and not same_copy(before, first)))
             if duplex and new and len(out) % 2:
                 out.append(None)
             out.append(side)
@@ -258,10 +378,17 @@ class Preview(QDialog):
 
     def send(self, printer):
         gray = printer.colorMode() == QPrinter.GrayScale
-        if self.mode.currentData() != "one":
-            printer.setPageOrientation(QPageLayout.Landscape)
-        if self.mode.currentData() == "book":
+        mode = self.mode.currentData()
+        if printer.outputFileName() and any(same_file(printer.outputFileName(), path) for path, _ in self.pages):
+            QMessageBox.warning(self, "Impression", "Ce nom est celui d’un document imprimé : choisis-en un autre.")
+            return False
+        if mode != "one":
+            printer.setPageOrientation(QPageLayout.Portrait if mode == "contact" else QPageLayout.Landscape)
+        printer.setFullPage(mode in FOLDED)
+        if mode in ("book", "trifold"):
             printer.setDuplex(QPrinter.DuplexShortSide)
+        elif mode == "zine":
+            printer.setDuplex(QPrinter.DuplexNone)
         sheets = self.sheets(printer)
         if not sheets:
             QMessageBox.warning(self, "Impression", "Aucune page dans l’intervalle choisi.")
@@ -278,7 +405,7 @@ class Preview(QDialog):
                 if done and not printer.newPage():
                     raise RuntimeError("Impossible d’ajouter une page.")
                 if item:
-                    draw_side(painter, painter.viewport(), item, 200, gray)
+                    draw_side(painter, painter.viewport(), item, 200, gray, mode, self.stamps)
                     if font_trouble():
                         self.parent_report(next(c for c in item if c)[0])
                 box.setValue(done + 1)
@@ -293,7 +420,7 @@ class Preview(QDialog):
 
 PICTURES = frozenset(".png .jpg .jpeg .gif .bmp .webp .tif .tiff .svg".split())
 SHEETS = frozenset(".xls .xlsx .xlsm .ods .csv".split())
-PAPER, MARGIN = pymupdf.paper_size("letter"), 36
+MARGIN = 36
 
 
 def image_pdf(path, folder):
@@ -341,7 +468,13 @@ def converted_pdf(path, folder, office):
 
 
 def printable(parent, paths, office, folder, title):
-    """The paths as PDFs, repeats included: PDFs as they are, the rest converted into folder.
+    """The PDFs of printable_pairs alone. None if cancelled."""
+    pairs = printable_pairs(parent, paths, office, folder, title)
+    return None if pairs is None else [pdf for _, pdf in pairs]
+
+
+def printable_pairs(parent, paths, office, folder, title):
+    """[(path, its PDF)], repeats included: PDFs as they are, the rest converted into folder.
     Says which entries are left out. None if cancelled."""
     others = [p for p in dict.fromkeys(paths) if not is_pdf(p)]
     made, skipped = {}, []
@@ -365,7 +498,7 @@ def printable(parent, paths, office, folder, title):
     if skipped:
         more = f"\n… et {len(skipped) - 15} autre(s)" if len(skipped) > 15 else ""
         QMessageBox.information(parent, title, f"{len(skipped)} élément(s) ignoré(s) :\n" + "\n".join(skipped[:15]) + more)
-    return [p if is_pdf(p) else made[p] for p in paths if is_pdf(p) or p in made]
+    return [(p, p if is_pdf(p) else made[p]) for p in paths if is_pdf(p) or p in made]
 
 
 def print_files(parent, paths, corrected_pages=None, office=None):

@@ -6,7 +6,7 @@ from datetime import date, timedelta
 from .constants import DAYS, DOCUMENTS, MONTHS
 from .config import keys, scheme, title_lines
 from .agenda import ask_copy, copy_week, print_schedule, schedule_html, time_order
-from . import actions
+from . import actions, exports
 from .printing import print_files
 from .windows import restore_geometry, save_geometry
 
@@ -184,6 +184,7 @@ class Planner(QDialog):
         second = QHBoxLayout()
         second.addWidget(button("Copier la semaine…", self.copy))
         second.addWidget(button("Imprimer l’horaire", self.print_schedule))
+        second.addWidget(button("Exporter le sommaire…", self.export_week))
         self.hide_times = QCheckBox("Masquer les heures")
         self.hide_times.setChecked(library.settings.value("hide_times", "0") == "1")
         self.hide_times.toggled.connect(self.toggle_times)
@@ -353,6 +354,21 @@ class Planner(QDialog):
                 entries.append((times.get(key, ""), self.library.docs[i]["title"] if i is not None else f"⚠ introuvable : {key}"))
             days.append((f"{name} {when.day} {MONTHS[when.month - 1]}", extra.get("notes", {}).get(str(day), ""), entries))
         print_schedule(self, schedule_html(self.week_label.text(), days))
+
+    def week_entries(self):
+        """The week in order, for a syllabus. Hidden times stay hidden."""
+        week, extra, entries = self.week(), self.extra(), []
+        for day, name in enumerate(DAYS):
+            when = self.monday + timedelta(day)
+            times = {} if self.hide_times.isChecked() else extra.get("times", {}).get(str(day), {})
+            note = extra.get("notes", {}).get(str(day), "")
+            found = week.get(str(day), []) or ([None] if note else [])
+            entries += [{"key": key, "day": f"{name} {when.day} {MONTHS[when.month - 1]}", "time": times.get(key, ""),
+                         "day_note": note if n == 0 else ""} for n, key in enumerate(found)]
+        return entries
+
+    def export_week(self):
+        exports.export_syllabus(self, self.library, self.week_label.text(), self.week_entries(), planner=True)
 
     def report(self, path):
         self.library.report(path)

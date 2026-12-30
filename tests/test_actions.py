@@ -14,7 +14,7 @@ from PySide6.QtCore import QSettings
 from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QApplication, QMenu, QPlainTextEdit, QTableWidget, QTextBrowser
 
-from bureau import actions, app, printing, quickview, route_dialogs, routes, workspaces
+from bureau import actions, app, exports, printing, quickview, route_dialogs, routes, workspaces
 from dispose import dispose
 
 
@@ -166,7 +166,8 @@ class LibraryTests(unittest.TestCase):
     def test_export_writes_converted_pages_outside_the_library(self):
         target = self.folder / "out.pdf"
         with mock.patch.object(self.window, "selection", return_value=[self.doc(k)["path"] for k in ("lesson.pdf", "photo.png")]), \
-                mock.patch.object(app.QFileDialog, "getSaveFileName", return_value=(str(target), "")):
+                mock.patch.object(exports, "ask_pdf_options", return_value={}), \
+                mock.patch.object(exports.QFileDialog, "getSaveFileName", return_value=(str(target), "")):
             self.window.export()
         with pymupdf.open(target) as pdf:
             self.assertEqual(len(pdf), 2)
