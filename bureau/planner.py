@@ -7,6 +7,7 @@ from .constants import DAYS, DOCUMENTS, MONTHS
 from .config import keys, scheme, title_lines
 from .agenda import ask_copy, copy_week, print_schedule, schedule_html, time_order
 from .printing import print_files
+from .windows import restore_geometry, save_geometry
 
 from ._qt import QCheckBox, QInputDialog, QPlainTextEdit, QAbstractItemView, QApplication, QByteArray, QDialog, QDrag, QHBoxLayout, QKeySequence, QLabel, QListWidget, QListWidgetItem, QMenu, QMessageBox, QMimeData, QPalette, QPoint, QPushButton, QRect, QScrollArea, QShortcut, QSize, QSplitter, QStyle, QStyledItemDelegate, QTimer, QVBoxLayout, QWidget, Qt
 
@@ -140,10 +141,10 @@ class DayList(QListWidget):
 class Planner(QDialog):
     """Stays open next to the library, so documents can be dragged onto a day."""
     def __init__(self, library):
-        super().__init__(library)
+        super().__init__(None)  # not owned by the library, so it can go behind it or on another screen
         self.library = library
         self.setWindowTitle("Planificateur de la semaine")
-        self.setWindowFlag(Qt.WindowMaximizeButtonHint)
+        self.setWindowFlags(Qt.Window)
         screen = QApplication.primaryScreen().availableGeometry()
         self.resize(min(1400, screen.width() - 40), min(620, screen.height() - 60))
         self.previewed = None
@@ -204,6 +205,7 @@ class Planner(QDialog):
             items.itemSelectionChanged.connect(lambda d=day: self.selected(d))
         layout.addLayout(columns, 1)
         QShortcut(keys("close"), self, self.reject)
+        restore_geometry(library.settings, self, "planner_geometry")
         self.go(None)
 
     def go(self, days):
@@ -346,7 +348,12 @@ class Planner(QDialog):
             days.append((f"{name} {when.day} {MONTHS[when.month - 1]}", extra.get("notes", {}).get(str(day), ""), entries))
         print_schedule(self, schedule_html(self.week_label.text(), days))
 
+    def report(self, path):
+        self.library.report(path)
+
     def done(self, result):
+        if self.isVisible():
+            save_geometry(self.library.settings, self, "planner_geometry")
         if self.save_delay.isActive():
             self.save_delay.stop()
             self.library.save_state()

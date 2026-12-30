@@ -29,6 +29,8 @@ from .config import BASE_LOOK, CFG, DEFAULTS, build_stylesheet, contrast, defaul
 from .indexing import index_job, pymupdf, tesseract_status, work
 from .models import Delegate, FlowLayout, read_backup
 from .viewer import Viewer
+from .bookmarks import Bookmarks
+from .windows import PreviewWindow, bring_to_front
 from . import search, similar
 from .planner import Planner
 from .agenda import merge_week, print_schedule
@@ -68,6 +70,7 @@ class Library(QWidget):
         self.views = json.loads(self.settings.value("views", "{}"))
         self.ocr_checked, self.shown_ids = {}, []
         self.synonyms, self.similarity = search.Synonyms(root), None
+        self.bookmarks, self.viewers, self.preview_window = Bookmarks(root), {}, None
         self.open_database()
 
         self.search = QLineEdit(placeholderText="Chercher un titre, un mot, une matière…", clearButtonEnabled=True)
@@ -172,11 +175,18 @@ class Library(QWidget):
         self.empty = QLabel("Aucun résultat. Essaie un autre mot ou efface les filtres.", alignment=Qt.AlignCenter)
         self.empty.setStyleSheet("padding: 24px; font-size: 14px; opacity: 0.85;")
         layout.addWidget(self.empty)
-        self.panel = QScrollArea(widgetResizable=True, minimumWidth=280)
+        self.panel = QWidget(minimumWidth=280)
+        panel_layout = QVBoxLayout(self.panel)
+        panel_layout.setContentsMargins(0, 0, 0, 0)
+        self.detach_button = QPushButton("Détacher ↗", autoDefault=False)
+        self.detach_button.clicked.connect(lambda _: self.attach_preview() if self.preview_window else self.detach_preview())
+        panel_layout.addWidget(self.detach_button, alignment=Qt.AlignRight)
+        self.panel_scroll = QScrollArea(widgetResizable=True)
+        panel_layout.addWidget(self.panel_scroll)
         self.panel.setVisible(self.settings.value("panel", "0") == "1")
-        self.previewed = None
+        self.previewed, self.preview_key = None, None
         self.preview_delay = QTimer(self, singleShot=True, interval=150, timeout=self.show_preview)
-        split = QSplitter()
+        split = self.main_split = QSplitter()
         split.setHandleWidth(8)
         split.addWidget(self.view)
         split.addWidget(self.panel)
@@ -227,6 +237,8 @@ class Library(QWidget):
             hints.colorSchemeChanged.connect(self.apply_theme_auto)
         if self.settings.value("geometry"):
             self.restoreGeometry(self.settings.value("geometry"))
+        if self.settings.value("panel_detached", "0") == "1" and not self.panel.isHidden():
+            QTimer.singleShot(0, self, self.detach_preview)
 
     def add_words(self, i, text):
         for w in text.split():
@@ -525,6 +537,7 @@ class Library(QWidget):
         if record:
             self.terms.add(word)
             self.current.add(word)
+            self.needles.append(([word], False))
         ids = set()
         if self.page_wanted is None and not content_only:
             ids = set().union(*(v for k, v in self.words.items()
@@ -537,6 +550,7 @@ class Library(QWidget):
         if record:
             self.current.add(" ".join(words))
             self.terms.update(w for w in words if len(w) > 2)
+            self.needles.append((list(words), exact))
         ids = set()
         if self.page_wanted is None and not content_only:
             ids = {i for i, d in enumerate(self.docs) if any(search.phrase_in(words, t, exact) for t in d["about"])}
@@ -583,7 +597,7 @@ class Library(QWidget):
 
     def matches(self, clauses):
         """Every clause must match, and no excluded term. None when there is nothing to search."""
-        self.hits, self.terms, self.variants, self.scored = {}, set(), {}, []
+        self.hits, self.terms, self.variants, self.scored, self.needles = {}, set(), {}, [], []
         if not clauses:
             return None
         # "page:3 mot" looks for the other words on that page
@@ -653,6 +667,7 @@ class Library(QWidget):
             return QMessageBox.information(parent, "Documents similaires",
                                            "Aucun document assez proche. Un PDF sans texte est comparé par son titre." + later)
         dialog = QDialog(parent)
+        dialog.setAttribute(Qt.WA_DeleteOnClose)
         dialog.setWindowTitle("Documents similaires")
         dialog.resize(620, 480)
         layout = QVBoxLayout(dialog)
@@ -685,8 +700,7 @@ class Library(QWidget):
             row.addWidget(button)
         layout.addWidget(QLabel("Sans sélection, les boutons prennent tous les documents affichés.", wordWrap=True))
         layout.addLayout(row)
-        dialog.exec()
-        dialog.deleteLater()
+        dialog.show()
 
     def edit_synonyms(self):
         parent = QApplication.activeModalWidget() or self
@@ -823,7 +837,7 @@ class Library(QWidget):
                                     + (f"\np. {hit[0] + 1} : {hit[1]}" if hit else ""))
                     model.appendRow(item)
         self.view.setModel(model)
-        self.view.selectionModel().currentChanged.connect(lambda *_: self.preview_delay.start())
+        self.view.selectionModel().currentChanged.connect(self.current_changed)
         for row in range(model.rowCount()):
             index = model.index(row, 0)
             if not index.data(HEADER) and self.pair(index) in self.picked:
@@ -860,9 +874,9 @@ class Library(QWidget):
             self.toggle(level)
         elif index.isValid():
             i = index.data(DOC)
-            self.open_document(i, self.hits.get(i), self.terms if self.filter_key[0] else ())
+            self.open_document(i, self.hits.get(i), self.needles if self.filter_key[0] else ())
 
-    def open_document(self, i, hit=None, terms=()):
+    def open_document(self, i, hit=None, needles=()):
         key = self.docs[i]["key"]
         self.recent = [key] + [k for k in self.recent if k != key][:29]
         self.opens[key] = self.opens.get(key, 0) + 1
@@ -871,8 +885,18 @@ class Library(QWidget):
             if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.docs[i]["path"].resolve()))):
                 QMessageBox.warning(self, "Ouverture", "Impossible d’ouvrir le fichier.")
             return self.redraw()
-        Viewer(self, self.docs[i], hit, terms).exec()
-        self.redraw()
+        viewer = self.viewers.get(key)
+        if viewer:  # already open: bring it forward, with the new search if there is one
+            if needles:
+                viewer.set_search(needles, hit)
+        else:
+            try:
+                viewer = Viewer(self, self.docs[i], hit, needles)
+            except OSError as error:
+                return QMessageBox.warning(self, "Ouverture", f"Impossible d’ouvrir le fichier.\n{error}")
+            self.viewers[key] = viewer
+        bring_to_front(viewer)
+        QTimer.singleShot(0, self, self.redraw)  # "recent" and "most opened"
 
     def star(self, index):
         """Toggle a favourite while keeping the clicked cover where it is."""
@@ -1744,24 +1768,57 @@ class Library(QWidget):
         dialog.exec()
         dialog.deleteLater()
 
+    def detach_preview(self):
+        if self.preview_window:
+            return bring_to_front(self.preview_window)
+        self.preview_window = window = PreviewWindow(self)
+        window.layout().addWidget(self.panel)
+        self.panel.show()
+        self.detach_button.setText("Rattacher ↙")
+        self.previewed = None
+        bring_to_front(window)
+
+    def attach_preview(self):
+        window, self.preview_window = self.preview_window, None
+        if not window:
+            return
+        self.main_split.addWidget(self.panel)
+        self.panel.show()
+        self.detach_button.setText("Détacher ↗")
+        self.previewed = None
+        self.preview_delay.start()
+        window.close()
+        window.deleteLater()
+
     def toggle_panel(self):
+        if self.preview_window:  # hiding a detached preview also brings it home
+            self.preview_window.close()
         self.panel.setVisible(self.panel.isHidden())
         self.previewed = None
         self.preview_delay.start()
 
+    def current_changed(self, index, _=None):
+        i = index.data(DOC) if index.isValid() else None
+        if i is not None and i < len(self.docs):
+            self.preview_key = self.docs[i]["key"]
+        self.preview_delay.start()
+
     def show_preview(self):
-        index = self.view.currentIndex()
         if self.panel.isHidden():
             return
-        i = index.data(DOC) if index.isValid() else None
+        # by key, not by current item: rebuilding the grid drops the current item
+        i = self.number.get(self.preview_key)
         doc = self.docs[i] if i is not None and i < len(self.docs) else None
         if doc and doc["png"] == self.previewed:
             return
-        content, ok = self.preview_widget(doc, "Clique sur un document. Double-clic pour l’ouvrir.")
+        width = 240
+        if self.preview_window:  # larger pages in a window of its own
+            width = max(240, min(800, self.panel_scroll.viewport().width() - 50))
+        content, ok = self.preview_widget(doc, "Clique sur un document. Double-clic pour l’ouvrir.", width)
         self.previewed = doc["png"] if doc and ok else None
-        self.panel.setWidget(content)
+        self.panel_scroll.setWidget(content)
 
-    def preview_widget(self, doc, empty):
+    def preview_widget(self, doc, empty, page_width=240):
         """Title and first pages of a document. Returns (widget, False if the PDF couldn't be read)."""
         content, ok = QWidget(), True
         layout = QVBoxLayout(content)
@@ -1778,9 +1835,9 @@ class Library(QWidget):
                 with pymupdf.open(doc["path"]) as pdf:
                     widths = [pdf[n].rect.width for n in range(min(3, len(pdf)))]
                 for n, width in enumerate(widths):
-                    image = page_image(doc["path"], n, int(72 * 500 / width), False)
+                    image = page_image(doc["path"], n, int(72 * max(500, page_width) / width), False)
                     page = QLabel(alignment=Qt.AlignCenter)
-                    page.setPixmap(QPixmap.fromImage(image).scaledToWidth(240, Qt.SmoothTransformation))
+                    page.setPixmap(QPixmap.fromImage(image).scaledToWidth(page_width, Qt.SmoothTransformation))
                     page.setStyleSheet("border: 1px solid rgba(128,128,128,0.25); border-radius: 6px; padding: 4px;")
                     layout.addWidget(page)
             except Exception:
@@ -1890,9 +1947,7 @@ class Library(QWidget):
         if self.planner_window is None:
             self.planner_window = Planner(self)
         self.planner_window.fill()
-        self.planner_window.show()
-        self.planner_window.raise_()
-        self.planner_window.activateWindow()
+        bring_to_front(self.planner_window)
 
     def share_list(self, name):
         found = [k for k in self.lists[name] if k in self.number]
@@ -2310,11 +2365,21 @@ class Library(QWidget):
             self.thumbs.stop()
 
     def closeEvent(self, event):
+        self.settings.setValue("panel_detached", "1" if self.preview_window else "0")
+        panel_shown = not self.panel.isHidden()
+        if self.preview_window:
+            self.preview_window.close()
+        for viewer in list(self.viewers.values()):
+            viewer.close()
+            viewer.done(0)  # also when it was never shown
         if self.planner_window:
             self.planner_window.close()
+        for window in QApplication.topLevelWidgets():  # e.g. a list of similar documents left open
+            if isinstance(window, QDialog) and window is not self and window.isVisible():
+                window.close()
         for name, value in (("favs", json.dumps(sorted(self.favs))), ("recent", json.dumps(self.recent)),
                             ("opened", json.dumps(sorted(self.opened))), ("lists", json.dumps(self.lists)),
-                            ("geometry", self.saveGeometry()), ("query", self.search.text()), ("panel", "0" if self.panel.isHidden() else "1"), ("opens", json.dumps(self.opens)), ("filters", json.dumps(self.filters.state()))):
+                            ("geometry", self.saveGeometry()), ("query", self.search.text()), ("panel", "1" if panel_shown else "0"), ("opens", json.dumps(self.opens)), ("filters", json.dumps(self.filters.state()))):
             self.settings.setValue(name, value)
         self.watcher.stop()
         self.collector.stop()

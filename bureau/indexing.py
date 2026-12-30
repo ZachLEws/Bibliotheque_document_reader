@@ -77,14 +77,52 @@ def index_job(path, database, name, old_hash, hash_only=False, ocr=True):
     except Exception:
         return digest, None, font_trouble()
 
-def highlighted(path, terms):
-    """Bytes of a copy with matching words painted yellow, or None."""
+def needle_spans(tokens, needles):
+    """Positions of the tokens matched by any (words, exact) search."""
+    hit = set()
+    for words, exact in needles:
+        size = len(words)
+        for n in range(len(tokens) - size + 1):
+            part = tokens[n:n + size]
+            if exact:
+                found = part == words
+            elif size == 1:
+                found = part[0] == words[0] or (len(words[0]) > 2 and part[0].startswith(words[0]))
+            else:
+                found = all(a.rstrip("sx") == b.rstrip("sx") for a, b in zip(part[:-1], words[:-1])) \
+                    and part[-1].startswith(words[-1].rstrip("sx"))
+            if found:
+                hit.update(range(n, n + size))
+    return hit
+
+def find_occurrences(path, needles, scanned=(), ocr=True):
+    """Worker: (highlighted copy or None, occurrences). One occurrence per matching line:
+    {"page", "x", "y" (as displayed, in points), "text", "rects"}. Pages listed in
+    `scanned` have no text layer and are read again with OCR to locate the words."""
+    occurrences = []
     try:
         with pymupdf.open(path) as pdf:
-            for page in pdf:
-                for x0, y0, x1, y1, word, *_ in page.get_text("words"):
-                    if any(w == t or (len(t) > 2 and w.startswith(t)) for w in norm(word).split() for t in terms if len(t) > 1):
-                        page.draw_rect((x0, y0, x1, y1), color=None, fill=(1, 0.9, 0), fill_opacity=0.4)
-            return pdf.tobytes()
+            for number, page in enumerate(pdf):
+                words = page.get_text("words")
+                if not words and ocr and number in scanned:
+                    try:  # needs Tesseract
+                        words = page.get_text("words", textpage=page.get_textpage_ocr(language="fra+eng", full=True))
+                    except Exception:
+                        pass
+                tokens, owner = [], []
+                for n, word in enumerate(words):
+                    for token in norm(word[4]).split():
+                        tokens.append(token)
+                        owner.append(n)
+                lines = {}
+                for n in sorted({owner[t] for t in needle_spans(tokens, needles)}):
+                    lines.setdefault(tuple(words[n][5:7]), []).append(words[n][:4])
+                for line, rects in lines.items():
+                    shown = pymupdf.Rect(rects[0]) * page.rotation_matrix
+                    occurrences.append({"page": number, "x": shown.x0, "y": shown.y0, "rects": rects,
+                                        "text": " ".join(w[4] for w in words if tuple(w[5:7]) == line)})
+                    for rect in rects:
+                        page.draw_rect(rect, color=None, fill=(1, 0.9, 0), fill_opacity=0.4)
+            return (pdf.tobytes() if occurrences else None), occurrences
     except Exception:
-        return None
+        return None, []
