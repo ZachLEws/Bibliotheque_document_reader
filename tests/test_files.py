@@ -116,13 +116,13 @@ class LibraryTests(unittest.TestCase):
         self.assertEqual(d["png"].name, f"lesson.{d['mtime']}.png")
         self.assertEqual(len({d["png"] for d in self.window.docs}), len(self.window.docs))
 
-    def test_only_pdfs_are_indexed_and_painted(self):
+    def test_only_pdfs_are_indexed_and_converted_as_pdfs(self):
         self.assertEqual(sorted(self.window.jobs.keys() | {r[0] for r in self.window.db.execute("SELECT name FROM files")}),
                          ["lesson.pdf", "sub/lesson.pdf"])
         for d in self.window.docs:
             if d["kind"] != "pdf":
-                self.assertIsNone(self.window.thumbnail(d))
-                self.assertNotIn(d["png"], self.window.queue)
+                self.window.thumbnail(d)
+                self.assertNotEqual(self.window.queue.get(d["png"], (None, None))[1], "pdf")
 
     def test_non_pdf_open_and_preview_avoid_pdf_code(self):
         with mock.patch.object(app, "Viewer") as viewer, mock.patch.object(app.pymupdf, "open") as opened, \

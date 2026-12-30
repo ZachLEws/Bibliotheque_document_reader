@@ -6,7 +6,8 @@ import re
 from .constants import DOC, HEADER, LEVEL, LEVELS
 from .config import CFG, default_label, level_color, order, scheme, subject_color, title_lines
 from .paths import norm
-from .filetypes import KINDS, PDF, PROJECT
+from .filetypes import PDF, PROJECT
+from . import cards
 from .agenda import clean_agenda
 
 from ._qt import QColor, QFont, QLayout, QPainter, QPainterPath, QPoint, QRect, QSize, QStyle, QStyledItemDelegate, Qt
@@ -63,6 +64,16 @@ class Delegate(QStyledItemDelegate):
         text = line * CFG["lines"] + 10 if CFG["titles"] else 0
         return QSize(self.window.size_px + 20, int(self.window.size_px * 1.3) + 20 + text)
 
+    def extension_chip(self, painter, box, doc, colors):
+        """Tells a converted document or a picture apart from a PDF."""
+        shown = doc["path"].suffix[1:].upper()
+        metrics = painter.fontMetrics()
+        chip = QRect(0, box.y() + 4, metrics.horizontalAdvance(shown) + 8, metrics.height())
+        chip.moveRight(box.right() - 4)
+        painter.fillRect(chip, QColor(cards.COLORS.get(doc["kind"], cards.COLORS["other"])))
+        painter.setPen(QColor("white"))
+        painter.drawText(chip, Qt.AlignCenter, shown)
+
     def paint(self, painter, option, index):
         painter.save()
         painter.setRenderHint(QPainter.Antialiasing, True)
@@ -112,21 +123,17 @@ class Delegate(QStyledItemDelegate):
             painter.save()
             painter.setClipPath(clip_path)
             if pix and not pix.isNull():
-                painter.drawPixmap(box.x() + (box.width() - pix.width()) // 2, box.y(), pix)
-            else:
                 painter.fillRect(box, QColor(colors["field"]))
-            if doc["kind"] != PDF:
-                project = doc["kind"] == PROJECT
-                tag = "PROJET" if project else doc["path"].suffix[1:].upper()
-                big = QFont(font)
-                big.setBold(True)
-                big.setPixelSize(max(14, box.width() // (7 if project else 6)))
-                painter.setFont(big)
-                painter.setPen(QColor(colors["accent"] if project else colors["text"]))
-                painter.drawText(box, Qt.AlignCenter, tag)
-                if not project:
-                    painter.setFont(font)
-                    painter.drawText(box.adjusted(4, 0, -4, -30), Qt.AlignHCenter | Qt.AlignBottom, KINDS[doc["kind"]][0])
+                # pages start at the top; a wide picture sits in the middle
+                top = 0 if doc["kind"] == PDF else (box.height() - pix.height()) // 2
+                painter.drawPixmap(box.x() + (box.width() - pix.width()) // 2, box.y() + top, pix)
+                if doc["kind"] != PDF:
+                    self.extension_chip(painter, box, doc, colors)
+            elif doc["kind"] == PDF and doc["png"] not in self.window.no_picture and doc["key"] not in self.window.offline:
+                painter.fillRect(box, QColor(colors["field"]))  # being made
+            else:
+                info = self.window.project_cards.get(doc["png"]) if doc["kind"] == PROJECT else None
+                cards.draw(painter, box, doc, colors, info, self.window.card_note(doc))
             if doc["source"]:  # which scanned folder it comes from
                 metrics = painter.fontMetrics()
                 shown = metrics.elidedText(doc["source"], Qt.ElideRight, box.width() - 16)

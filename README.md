@@ -76,6 +76,19 @@ Text indexing, OCR, the built-in viewer, printing, PDF export, PDF tools and ZIP
 sharing apply to PDFs only. Other entries open with the computer's default
 application (a project opens its folder).
 
+### Cards
+
+PDFs and images show a picture, cached with the other thumbnails. A project
+card shows its folder name, main language or framework and the start of its
+README. Code files show the logo of their language (from
+[Devicon](https://devicon.dev), MIT) and common file types such as Word, Excel or
+PDF show a picture (from
+[Material Icon Theme](https://github.com/material-extensions/vscode-material-icon-theme),
+MIT). Other entries show a drawn symbol, with their type and extension. If
+[LibreOffice](https://www.libreoffice.org/) is installed, Word, PowerPoint,
+OpenDocument and RTF files under 50 MB also show their first page; it is
+optional and is looked for when the app starts.
+
 ## Groups are folders
 
 A folder inside `bibliothèque\` is a group and its subfolders are sub-groups:

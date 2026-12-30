@@ -1,9 +1,10 @@
 """Shared PySide6 imports for the application UI."""
 # Path from repository root: bureau/_qt.py
-from PySide6.QtCore import Qt, QMimeData, QFile, QBuffer, QByteArray, QIODevice, QPoint, QEvent, QItemSelectionModel, QPointF, QRect, QSettings, QSize, QStandardPaths, QTimer, QUrl
-from PySide6.QtGui import (QDrag, QColor, QDesktopServices, QFont, QFontDatabase, QFontMetrics, QIcon, QImage, QPageLayout, QPageRanges, QPalette, QKeySequence, QPainter,
+from PySide6.QtCore import Qt, QMimeData, QFile, QBuffer, QByteArray, QIODevice, QPoint, QEvent, QItemSelectionModel, QPointF, QRect, QRectF, QSettings, QSize, QStandardPaths, QTimer, QUrl
+from PySide6.QtGui import (QDrag, QColor, QDesktopServices, QFont, QFontDatabase, QFontMetrics, QIcon, QImage, QImageReader, QPageLayout, QPageRanges, QPalette, QKeySequence, QPainter,
                            QPainterPath, QPixmap, QShortcut, QStandardItem, QStandardItemModel)
 from PySide6.QtPdf import QPdfDocument
+from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtPdfWidgets import QPdfView
 from PySide6.QtPrintSupport import QPrintDialog, QPrinter, QPrinterInfo
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QPlainTextEdit, QKeySequenceEdit, QColorDialog, QListWidgetItem, QTreeWidget, QTreeWidgetItem, QHeaderView, QGridLayout, QCheckBox, QFormLayout, QTabWidget, QLayout, QListWidget, QSplitter, QScrollArea, QSpinBox, QHBoxLayout, QInputDialog, QProgressBar, QProgressDialog, QLineEdit, QListView,

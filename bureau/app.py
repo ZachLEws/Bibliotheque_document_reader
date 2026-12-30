@@ -41,7 +41,7 @@ from .dialogs import ImportDialog
 from .printing import only_pdfs, page_image, print_files, progress
 from .filters import FilterBar, clean_mark, clean_view, doc_marks, marks, marks_title
 from .view import View
-from . import filetypes, groups, lifecycle, sources, trackers
+from . import cards, filetypes, groups, lifecycle, sources, trackers
 
 class Library(QWidget):
     def __init__(self, root):
@@ -328,6 +328,9 @@ class Library(QWidget):
             if column.split()[0] not in columns:
                 self.db.execute("ALTER TABLE files ADD COLUMN " + column)
         self.pool, self.painter_pool = ProcessPoolExecutor(2), ProcessPoolExecutor(2)
+        # conversions are slow: their own worker, so they do not delay the other covers
+        self.office, self.office_pool = cards.find_office(), None
+        self.project_cards, self.no_picture = {}, set()
         self.jobs, self.tries, self.total = {}, {}, 0
         self.retry, self.reported = {}, set()
         self.saved = time.monotonic()
@@ -757,6 +760,8 @@ class Library(QWidget):
         try:
             if self.signature() != self.seen:
                 self.tries.clear()
+                self.no_picture.clear()
+                self.project_cards.clear()
                 self.scan()
                 self.redraw()
         except OSError:
@@ -2347,6 +2352,8 @@ class Library(QWidget):
             if re.fullmatch(r".*\.\d{12,}(\.ext)?\.png", png.name):
                 png.unlink(missing_ok=True)
         self.pixmaps.clear()
+        self.project_cards.clear()
+        self.no_picture.clear()
         self.reindex()
 
     def open_settings(self):
@@ -3178,31 +3185,86 @@ class Library(QWidget):
         self.view.viewport().update()
 
     def thumbnail(self, doc):
-        if doc["kind"] != filetypes.PDF or doc["key"] in self.offline:
-            return None  # the card shows the file type instead
+        """The picture of an entry, or None while it is made or if its card is a badge."""
         path = doc["png"]
-        if path not in self.pixmaps and path not in self.running:
-            self.queue[path] = doc
+        how = cards.picture_of(doc, self.office)
+        if how is None and doc["kind"] in ("document", "presentation") and path.exists():
+            how = "office"  # made while LibreOffice was installed
+        if doc["kind"] == filetypes.PROJECT:
+            if path not in self.project_cards:
+                self.enqueue(doc, filetypes.PROJECT)
+        elif how and doc["key"] not in self.offline and path not in self.no_picture:
+            if path not in self.pixmaps:
+                self.enqueue(doc, how)
+            return self.pixmaps.get(path)
+
+    def enqueue(self, doc, how):
+        path = doc["png"]
+        if path not in self.running:
+            self.queue[path] = doc, how
             self.thumbs.start()
-        return self.pixmaps.get(path)
+
+    def card_note(self, doc):
+        """Why an entry that could have a picture shows a badge instead."""
+        if doc["key"] in self.offline:
+            return "En ligne seulement"
+        if doc["png"] in self.no_picture:
+            return "Aperçu impossible"
+        if not self.office and doc["kind"] in ("document", "presentation") \
+                and doc["path"].suffix.lower() in cards.OFFICE and not doc["png"].exists():
+            return "Aperçu : LibreOffice requis"
+        return ""
+
+    def submit_card(self, doc, how):
+        source, png = str(doc["path"]), str(doc["png"])
+        if how == filetypes.PDF:
+            return self.paint_submit(work, source, png, False)
+        if how == "image":
+            return self.paint_submit(cards.make_image, source, png)
+        if how == filetypes.PROJECT:
+            return self.paint_submit(cards.project_info, source)
+        try:
+            self.office_pool = self.office_pool or ProcessPoolExecutor(1)
+            return self.office_pool.submit(cards.make_office, source, png, self.office)
+        except RuntimeError:  # its worker crashed: start a new one
+            self.office_pool = ProcessPoolExecutor(1)
+            return self.office_pool.submit(cards.make_office, source, png, self.office)
 
     def render(self):
-        for path, (doc, job) in list(self.running.items()):
-            if job.done():
-                del self.running[path]
-                if job.exception() or not doc["png"].exists():
-                    self.tries[path] = self.tries.get(path, 0) + 1
-                    if self.tries[path] < 3:
-                        continue  # asked again at the next repaint
-                elif job.result():
-                    self.report(doc["path"])
-                box = QSize(self.size_px, int(self.size_px * 1.3))
-                pix = QPixmap(str(doc["png"]))
-                self.pixmaps[path] = pix if pix.isNull() else pix.scaled(box, Qt.KeepAspectRatio, Qt.SmoothTransformation)
-                self.view.viewport().update()
-        while self.queue and len(self.running) < 4:
-            path, doc = self.queue.popitem()  # newest first: what is on screen now
-            self.running[path] = doc, self.paint_submit(work, str(doc["path"]), str(doc["png"]), False)
+        for path, (doc, how, job) in list(self.running.items()):
+            if not job.done():
+                continue
+            del self.running[path]
+            self.view.viewport().update()
+            if how == filetypes.PROJECT:
+                self.project_cards[path] = {} if job.exception() else job.result()
+                continue
+            if job.exception() or not path.exists():
+                self.tries[path] = self.tries.get(path, 0) + 1
+                if how == filetypes.PDF and self.tries[path] < 3:
+                    continue  # asked again at the next repaint
+                self.no_picture.add(path)  # the card shows a badge
+                continue
+            if how == filetypes.PDF and job.result():
+                self.report(doc["path"])
+            box = QSize(self.size_px, int(self.size_px * 1.3))
+            pix = QPixmap(str(path))
+            if pix.isNull():
+                self.no_picture.add(path)
+            else:
+                self.pixmaps[path] = pix.scaled(box, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        # newest first: what is on screen now; only one conversion at a time
+        converting = any(how == "office" for _, how, _ in self.running.values())
+        for path in list(reversed(self.queue)):
+            if len(self.running) >= 4:
+                break
+            doc, how = self.queue[path]
+            if how == "office":
+                if converting:
+                    continue
+                converting = True
+            del self.queue[path]
+            self.running[path] = doc, how, self.submit_card(doc, how)
         if not self.running and not self.queue:
             self.thumbs.stop()
 
@@ -3233,7 +3295,7 @@ class Library(QWidget):
         self.collector.stop()
         self.collect()  # keep results that are already finished
         self.thumbs.stop()
-        for pool in (self.pool, self.painter_pool):
+        for pool in filter(None, (self.pool, self.painter_pool, self.office_pool)):
             # kill workers so a long OCR job cannot block closing
             for process_ in list((pool._processes or {}).values()):
                 process_.terminate()

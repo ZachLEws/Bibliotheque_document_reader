@@ -13,13 +13,13 @@ Keep existing `index.json`, `modifications.json`, PDF keys, and metadata backwar
 Add a Settings control for scanning the designated library folder (the unchanged default), common user document folders, or a user-managed list of extra folders. Resolve standard folders portably on Windows, macOS, and Linux. Canonicalize roots and avoid duplicate results when roots overlap. For broad scans, skip hidden/system/cache/dependency folders and temporary files; handle permission and I/O errors without crashing.
 
 Show a source-root indicator when useful. Broad scans must run incrementally/asynchronously or provide clear progress and cancellation. Switching scope must never delete files or erase metadata, indexes, or overrides. Keep project-root searches bounded by the active root or home directory. Add focused tests for root normalization, overlap, and safe scan failures.
-~~
 
 ## 3. Index and search file contents
 
 Extend indexing and search to non-PDF files and Project entries while preserving current PDF text extraction, Tesseract OCR, and FTS5 behavior. Index plain text, Markdown, code, CSV, JSON, and XML. Support DOCX/PPTX/XLSX only when suitable optional packages are installed, with an explicit, safe fallback when unavailable. For Project entries, index README files and key manifests. Store kind, extension, and applicable project root/language metadata so entries can be filtered.
 
 Users must be able to find a file by words inside it (for example, searching `cucumber` should find a code or document file even if its filename lacks that word). Show the matching passage as a result snippet, with useful filters for kind, folder/project, and date. Integrate these new filters into the existing saved views, which already preserve queries and filters; do not build a separate saved-search system. Use the active roots and exclusions configured in Prompt 2. Keep indexing local and incremental, and do not silently upload file contents. Preserve existing search syntax and test content matches, unsupported/unreadable files, and unchanged PDF/OCR search.
+~~
 
 ## 4. Create format-aware thumbnails and cards
 
@@ -29,7 +29,7 @@ Use existing UI drawing and cache patterns where possible. Do not require option
 
 ## 5. Add per-extension app routing
 
-Add a Settings editor for opening files by extension/language (for example `.py` in VS Code, `.md` in Obsidian, `.xlsx` in Excel), including a system-default option and executable/argument configuration. Support safe `{file}`, `{project_root}`, and `{line}` placeholders. For code files, walk upward for a project marker, bounded by the library root or home; offer opening the project or only the selected file. Preserve the existing PDF `CFG["open"]` behavior.
+Add a Settings editor for opening files by extension/language (for example `.py` in VS Code, `.md` in Obsidian or vscode or ask the person and save so you ask do you to open md in notepad, vscode or ... and save what the user answers do that for every file type (if able before asking look at what available app the person can use for that file format also add option for default system app that the person already uses), `.xlsx` in Excel), including a system-default option and executable/argument configuration. Support safe `{file}`, `{project_root}`, and `{line}` placeholders. For code files, walk upward for a project marker, bounded by the library root or home; offer opening the project or only the selected file. Preserve the existing PDF `CFG["open"]` behavior.
 
 Launch through safe argument handling (not shell-string execution), and show a useful error if a configured program is missing or fails. Keep unconfigured formats on the OS default route. Test placeholder handling, project-root bounds, and launch errors.
 
