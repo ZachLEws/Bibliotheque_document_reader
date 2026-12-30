@@ -111,6 +111,8 @@ optional and is looked for when the app starts.
 
 ## Previews and actions
 
+A click selects a document; a double-click or Enter opens it.
+
 A document's menu (grid and Planner), and the preview panel, attached or not,
 offer « Ouvrir », « Aperçu rapide », « Ouvrir avec… » (once, or remembered for
 the format), « Copier le chemin » and, for a code file in a project, opening the
@@ -120,6 +122,35 @@ simple JSON as tables, Markdown and a project's README formatted, and the text
 of Word, PowerPoint, Excel, OpenDocument and EPUB files. It shows the location,
 modified date, size, tags and notes, and never changes a file. Links and pictures
 in Markdown are not loaded.
+
+### Small edits
+
+« Nouveau groupe » sits beside « Nouveau fichier » in the toolbar. Right-click a
+group's title, or the empty space under an open group, to add a file or a
+sub-group there. Empty folders show as empty groups.
+
+« Nouveau fichier » in the toolbar, or « Nouveau fichier ici… » in that menu,
+creates an empty text or code file in a group or sub-group and opens it in
+the editor. An existing file is never replaced: the new one gets a number.
+
+« Modifier le texte », beside the preview and « Ouvrir », edits code, plain text,
+Markdown, CSV, TSV and JSON files, including any such file of a project
+(« Autre fichier du projet… » opens its folder), in a
+small editor with highlighting, Ctrl+F, undo and redo, and automatic
+indentation (Tab and Shift+Tab move the selected lines). PDFs, images, office
+documents and other formats are preview-only: « Ouvrir » uses the external
+application, which stays available for every file.
+
+- The encoding (UTF-8 with or without BOM, UTF-16, Windows-1252) and the line
+  endings are kept. Files over 2 MB, binary files and files the editor could not
+  write back exactly are not opened.
+- Saving replaces the file in one step, after keeping a copy of the previous
+  version (the last 10). If another program changed or removed the file, it asks
+  before overwriting, and offers « Recharger » and « Enregistrer sous… ».
+- Closing with unsaved text asks first. The text being typed is also kept every
+  few seconds and offered again after a crash. « Copies de sauvegarde » opens the
+  folder of these copies, which is in the application data of the computer
+  account, outside the library.
 
 Printing and PDF export take PDFs as they are and convert images, and, with
 LibreOffice, office documents and spreadsheets, into temporary copies. Projects,

@@ -70,13 +70,13 @@ Upgrade the internal code/text preview with VS Code-like syntax highlighting. Pr
 
 Keep large files responsive: cap immediate preview size and show a clear message plus an editor-launch action for oversized files. Respect UI mode, global font/scale settings, and project-root routing. Add tests for language selection, missing optional dependencies, and large-file handling.
 
-~~
-
 ## 13. Add safe in-app text and code editing
 
 Let users make small changes to code, plain text, Markdown, CSV, and JSON inside Bibliothèque without launching an external editor. Add an **Edit** action beside preview and opening. Reuse the syntax-highlighting preview as a lightweight editor with find, undo/redo, and appropriate indentation. Clearly identify formats that remain preview-only or require an external app.
 
 Protect edits: preserve encoding and line endings where possible, save atomically, detect when a file changed externally, and ask before overwriting. Warn about unsaved changes and offer Save As and a safe recovery/backup path. Keep editing optional; files should still open in their configured external app. Test a one-line code edit, cancel/unsaved flows, external-change conflicts, and reopening the saved file.
+
+~~
 
 ## 14. Add in-app editing for word-processing documents
 

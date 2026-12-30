@@ -3,8 +3,8 @@ the Planner: open, quick preview, open with, project or file only, copy the path
 # Path from repository root: bureau/actions.py
 from pathlib import Path
 
-from . import filetypes, modes, programmer, quickview, route_dialogs, routes
-from ._qt import QApplication, QDesktopServices, QHBoxLayout, QMenu, QMessageBox, QPushButton, QUrl, QWidget
+from . import editor, filetypes, indexing, modes, programmer, quickview, route_dialogs, routes, textfile
+from ._qt import QApplication, QDesktopServices, QFileDialog, QHBoxLayout, QMenu, QMessageBox, QPushButton, QUrl, QWidget
 from .windows import bring_to_front
 
 
@@ -57,6 +57,79 @@ def editor_opener(library, doc, parent=None):
     """edit(path, line) for the preview of this entry."""
     key = doc["key"]
     return lambda path, line=1: open_in_editor(library, key, path, line, parent)
+
+
+def editable_files(doc):
+    """What « Modifier le texte » can edit: the file of the entry, or the text files at the top of a project."""
+    files = filetypes.key_files(doc["path"]) if doc["kind"] == filetypes.PROJECT else [Path(doc["path"])]
+    if doc["kind"] in (filetypes.PDF, "image"):
+        return []
+    return [path for path in files if textfile.editable(path)]
+
+
+def edit_file(library, key, path, parent=None):
+    """The editor of one file, the same window if it is already open."""
+    i = library.number.get(key)
+    if i is None:
+        return
+    path = Path(path).resolve()
+    for window in library.editors:
+        if window.path == path:
+            bring_to_front(window)
+            return window
+
+    def saved(_):
+        library.previewed = None
+        library.check_folder()  # the card, the search and the preview follow the new content
+        library.preview_delay.start()
+    try:
+        window = editor.Editor(path, saved)
+    except textfile.NotEditable as reason:
+        QMessageBox.information(parent or library, "Modifier",
+                                f"{reason}\n\nUtilise « Ouvrir » pour l’ouvrir avec une application externe.")
+        return
+    library.record_open(library.docs[i]["key"])
+    library.editors.append(window)
+    window.finished.connect(lambda _: window in library.editors and library.editors.remove(window))
+    window.destroyed.connect(lambda *_: window in library.editors and library.editors.remove(window))
+    bring_to_front(window)
+    window.recover()
+    return window
+
+
+def close_editors(library):
+    """Close every editor. False if the user kept one open, so nothing else should close."""
+    for window in list(library.editors):
+        bring_to_front(window)
+        if not window.close():
+            return False
+        if window in library.editors:
+            library.editors.remove(window)
+    return True
+
+
+def choose_file(library, key, parent=None):
+    """Edit any code or text file of a project, picked in its folder."""
+    i = library.number.get(key)
+    if i is None:
+        return
+    patterns = " ".join("*" + suffix for suffix in sorted(indexing.PLAIN))
+    name, _ = QFileDialog.getOpenFileName(parent or library, "Modifier un fichier du projet", str(library.docs[i]["path"]),
+                                          f"Code et texte ({patterns});;Tous les fichiers (*)")
+    if not name:
+        return
+    if not textfile.editable(name):
+        return QMessageBox.information(parent or library, "Modifier", "Ce format n’est pas un fichier de code ou de texte.")
+    return edit_file(library, key, name, parent)
+
+
+def file_menu(menu, run, choose, files):
+    """The files at the top of a project, then any other of its files."""
+    for path in files:
+        menu.addAction(path.name.replace("&", "&&"), lambda *_, p=path: run(p))
+    if files:
+        menu.addSeparator()
+    menu.addAction("Autre fichier du projet…", lambda *_: choose())
 
 
 def can_open_with(doc):
@@ -150,6 +223,14 @@ def add_actions(menu, library, i, chosen, parent):
         return lambda *_: key in library.number and run(library.number[key])
     menu.addAction("Ouvrir", act(lambda n: open_entry(library, n)))
     menu.addAction("Aperçu rapide\tEspace", act(lambda n: quick_preview(library, key, parent)))
+    files = editable_files(doc)
+    if doc["kind"] == filetypes.PROJECT:
+        file_menu(menu.addMenu("Modifier un fichier"), lambda path: edit_file(library, key, path, parent),
+                  lambda: choose_file(library, key, parent), files)
+    elif files:
+        menu.addAction("Modifier le texte", act(lambda n: edit_file(library, key, files[0], parent)))
+    else:
+        menu.addAction("Modifier le texte (aperçu seulement)").setEnabled(False)
     if modes.visible("routing") and can_open_with(doc):
         menu.addAction("Ouvrir avec…", act(lambda n: open_with(library, n, parent)))
     projects = modes.visible("projects")
@@ -182,6 +263,7 @@ def buttons(library, doc):
         button = QPushButton(text, autoDefault=False)
         button.clicked.connect(lambda _, r=run: key in library.number and r(library.number[key]))
         row.addWidget(button)
+    row.addWidget(edit_button(library, doc, row_widget))
     more = QPushButton("Actions", autoDefault=False)
     menu = QMenu(more)
 
@@ -195,3 +277,30 @@ def buttons(library, doc):
     row.addWidget(more)
     row.addStretch()
     return row_widget
+
+
+def edit_button(library, doc, holder, before=None):
+    """« Modifier le texte » beside the preview and opening. It stays visible, disabled, for the
+    formats that are only previewed. before() runs first, to close the window holding it."""
+    key, files = doc["key"], editable_files(doc)
+    project = doc["kind"] == filetypes.PROJECT
+    button = QPushButton("Modifier le texte", autoDefault=False)
+    button.setEnabled(project or bool(files))
+    if not (project or files):
+        button.setToolTip("Aperçu seulement : ce format se modifie avec une application externe.")
+
+    def leave():
+        parent = None if before else holder.window()
+        if before:
+            before()
+        return parent
+
+    def run(path):
+        edit_file(library, key, path, leave())
+    if project:
+        menu = QMenu(button)
+        file_menu(menu, run, lambda: choose_file(library, key, leave()), files)
+        button.setMenu(menu)
+    elif files:
+        button.clicked.connect(lambda _: run(files[0]))
+    return button

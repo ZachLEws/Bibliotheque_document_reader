@@ -1,5 +1,5 @@
-"""The read-only code and text viewer of the previews: highlighting, line numbers, the
-current line, selection and copy, and Ctrl+F."""
+"""The code and text viewer of the previews and of the editor: highlighting, line numbers,
+the current line, selection and copy, and Ctrl+F. Read-only unless a subclass says otherwise."""
 # Path from repository root: bureau/codeview.py
 from bisect import bisect_right
 
@@ -97,6 +97,13 @@ class CodeEdit(QPlainTextEdit):
         self.cursorPositionChanged.connect(self.mark)
         self.apply_theme()
         self.apply_font()
+
+    def recolor(self):
+        """Colour the text again, after it was changed."""
+        text = self.toPlainText()
+        self.partly = len(text) > COLORED
+        self.highlighter.lines = by_line(text, highlight.spans(text[:COLORED], self.language))
+        self.highlighter.rehighlight()
 
     def apply_theme(self):
         """Dark+ or Light+, whichever matches the theme of the application."""
@@ -235,12 +242,12 @@ class FindField(QLineEdit):
 
 class CodeView(QWidget):
     """The text with its find bar. name is shown as the language."""
-    def __init__(self, text, language=highlight.TEXT):
+    def __init__(self, text, language=highlight.TEXT, edit_class=CodeEdit):
         super().__init__()
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(6)
-        options = QHBoxLayout()
+        options = self.options = QHBoxLayout()
         if language != highlight.TEXT:
             options.addWidget(QLabel(language))
         options.addStretch()
@@ -252,7 +259,7 @@ class CodeView(QWidget):
         options.addWidget(find)
         layout.addLayout(options)
 
-        self.editor = CodeEdit(text, language)
+        self.editor = edit_class(text, language)
         layout.addWidget(self.editor, 1)
         if self.editor.partly:
             options.insertWidget(1, QLabel("(couleurs au début seulement)"))

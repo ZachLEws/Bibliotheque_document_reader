@@ -253,6 +253,20 @@ def load_settings(store):
         if "buttons" in saved:
             store.setValue("cfg", json.dumps(CFG))
         store.setValue("restore_buttons", True)
+    if not store.value("newfile_button", False, type=bool):
+        if "newfile" not in CFG["buttons"]:
+            at = CFG["buttons"].index("addpdf") + 1 if "addpdf" in CFG["buttons"] else 0
+            CFG["buttons"] = CFG["buttons"][:at] + ["newfile"] + CFG["buttons"][at:]
+            if "buttons" in saved:
+                store.setValue("cfg", json.dumps(CFG))
+        store.setValue("newfile_button", True)
+    if not store.value("newgroup_button", False, type=bool):
+        if "newgroup" not in CFG["buttons"]:
+            at = CFG["buttons"].index("newfile") + 1 if "newfile" in CFG["buttons"] else 0
+            CFG["buttons"] = CFG["buttons"][:at] + ["newgroup"] + CFG["buttons"][at:]
+            if "buttons" in saved:
+                store.setValue("cfg", json.dumps(CFG))
+        store.setValue("newgroup_button", True)
 
 SEP = " › "  # between a category and its sub-category
 # "literal": groups are the folders of the user's home, shown and sorted under their real names

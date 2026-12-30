@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pymupdf
 
-from . import codeview, filetypes, highlight, programmer
+from . import codeview, filetypes, highlight, programmer, textfile
 from .config import keys, style_font
 from .indexing import PACKED, TEXT_LIMIT, file_text, has_text
 from .printing import page_image
@@ -35,6 +35,8 @@ def details(doc):
             lines[-1] += " · " + (f"{size / 1024 ** 2:.1f} Mo" if size >= 1024 ** 2 else f"{max(1, round(size / 1024))} Ko")
     except OSError:
         lines.append("Fichier introuvable")
+    if doc["kind"] != filetypes.PROJECT and (doc["kind"] in (filetypes.PDF, "image") or not textfile.editable(path)):
+        lines.append("Aperçu seulement : pour modifier ce format, utilise une application externe.")
     if doc.get("language"):
         lines.append("Langage : " + " · ".join(x for x in (doc["language"], doc["framework"]) if x))
     if doc.get("tags"):
@@ -309,6 +311,7 @@ class QuickView(QDialog):
         layout.addWidget(body(doc, 760, actions.editor_opener(library, doc, self)), 1)
         row = QHBoxLayout()
         row.addStretch()
+        row.addWidget(actions.edit_button(library, doc, self, before=self.close))
         for text, action in (("Ouvrir", self.open), ("Fermer", self.close)):
             button = QPushButton(text, autoDefault=False)
             button.clicked.connect(lambda _, a=action: a())

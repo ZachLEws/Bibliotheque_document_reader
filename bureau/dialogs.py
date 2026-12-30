@@ -4,12 +4,65 @@ from pathlib import Path
 
 from .constants import LEVELS, MAC
 from .config import default_label, label, order
-from .filetypes import is_pdf
+from .filetypes import is_pdf, kind_of
+from .groups import valid_name
 from .models import guess_categories
 from .paths import norm
 from .printing import page_image
+from .textfile import editable
 
-from ._qt import QAbstractItemView, QDialog, QDialogButtonBox, QHBoxLayout, QHeaderView, QKeySequence, QLabel, QListWidget, QListWidgetItem, QPixmap, QPushButton, QShortcut, QTreeWidget, QTreeWidgetItem, QVBoxLayout, Qt
+from ._qt import QAbstractItemView, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QHeaderView, QKeySequence, QLabel, QListWidget, QLineEdit, QListWidgetItem, QPixmap, QPushButton, QShortcut, QTreeWidget, QTreeWidgetItem, QVBoxLayout, Qt
+
+NEW_TYPES = (("Texte", ".txt"), ("Markdown", ".md"), ("Python", ".py"), ("JavaScript", ".js"), ("HTML", ".html"),
+             ("CSS", ".css"), ("JSON", ".json"), ("CSV", ".csv"), ("Autre (extension dans le nom)", ""))
+
+
+class NewFileDialog(QDialog):
+    """The name, type and group of a file that does not exist yet."""
+    def __init__(self, parent, level="autres"):
+        super().__init__(parent)
+        self.setWindowTitle("Nouveau fichier")
+        self.resize(460, 0)
+        form = QFormLayout(self)
+        self.name = QLineEdit(placeholderText="Nom du fichier")
+        self.type = QComboBox()
+        for text, suffix in NEW_TYPES:
+            self.type.addItem(f"{text} ({suffix})" if suffix else text, suffix)
+        self.group = QComboBox()
+        self.group.addItem("Aucun groupe (racine de la bibliothèque)", "autres")
+        for value in sorted((x for x in LEVELS if x != "autres"), key=order):
+            self.group.addItem(label(value), value)
+        self.group.setCurrentIndex(max(0, self.group.findData(level)))
+        self.problem = QLabel(wordWrap=True, textFormat=Qt.PlainText)
+        form.addRow("Nom :", self.name)
+        form.addRow("Type :", self.type)
+        form.addRow("Groupe :", self.group)
+        form.addRow(self.problem)
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        self.create = buttons.button(QDialogButtonBox.Ok)
+        self.create.setText("Créer")
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        form.addRow(buttons)
+        self.name.textChanged.connect(lambda _: self.check())
+        self.type.currentIndexChanged.connect(lambda _: self.check())
+        self.check()
+
+    def filename(self):
+        """The name typed, with the extension of the type unless the name has a known one."""
+        name, suffix = self.name.text().strip(), self.type.currentData()
+        return name if not name or kind_of(name) else name + suffix
+
+    def check(self):
+        name = self.filename()
+        problem = ""
+        if name and not valid_name(name):
+            problem = "Ce nom n’est pas permis."
+        elif name and not (kind_of(name) and editable(name)):
+            problem = "Ajoute au nom une extension de code ou de texte, par exemple .sql ou .yaml."
+        self.problem.setText(problem or (f"Fichier créé : {name}" if name else ""))
+        self.create.setEnabled(bool(name) and not problem)
+
 
 class ImportDialog(QDialog):
     """One row per file. A box checked on the right applies to every selected row."""

@@ -89,6 +89,8 @@ class View(QListView):
         level = self.model().index(self.pinned_row, 0).data(HEADER)
         if level.startswith("*list:"):
             self.window().list_menu(level[6:], self.pinned.mapToGlobal(point))
+        else:
+            self.window().group_menu(level, self.pinned.mapToGlobal(point))
 
     def startDrag(self, actions):
         window = self.window()
@@ -142,7 +144,7 @@ class View(QListView):
         self.mousePressEvent(event)
         window, point = self.window(), event.position().toPoint()
         index = self.indexAt(point)
-        if (not window.panel.isHidden() and event.button() == Qt.LeftButton and index.isValid() and not index.data(HEADER)
+        if (event.button() == Qt.LeftButton and index.isValid() and not index.data(HEADER)
                 and not self.subject_at(index, point)
                 and not star_rect(self.visualRect(index)).contains(point) and not dots_rect(self.visualRect(index)).contains(point)):
             QTimer.singleShot(0, self, lambda: window.open(self.currentIndex()))

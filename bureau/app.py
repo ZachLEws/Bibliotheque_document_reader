@@ -37,7 +37,7 @@ from .planner import Planner
 from .agenda import merge_week, print_schedule
 from .categories import PALETTES, CategoryTree, palette_colors, tree_html
 from . import workspaces
-from .dialogs import ImportDialog
+from .dialogs import ImportDialog, NewFileDialog
 from .printing import page_image, print_files, progress
 from .filters import FilterBar, clean_mark, clean_view, doc_marks, marks, marks_title
 from .view import View
@@ -127,7 +127,6 @@ class Library(QWidget):
         self.view.setMouseTracking(True)
         self.view.setEditTriggers(QListView.NoEditTriggers)
         self.view.setItemDelegate(Delegate(self))
-        self.view.clicked.connect(self.clicked)
         self.view.setSelectionMode(QListView.ExtendedSelection)
         self.view.setContextMenuPolicy(Qt.CustomContextMenu)
         self.view.customContextMenuRequested.connect(self.menu)
@@ -209,6 +208,8 @@ class Library(QWidget):
                             ("collapse", lambda: self.expand(False)), ("print", self.print_selection),
                             ("export", self.export), ("plist", self.choose_list), ("planner", self.show_planner),
                             ("importzip", self.import_zip), ("backup", self.backup), ("addpdf", self.add_pdfs),
+                            ("newfile", self.new_file),
+                            ("newgroup", self.new_group),
                             ("restore", self.restore),
                             ("dark", self.toggle_dark), ("settings", self.open_settings)):
             self.controls[key] = button = QPushButton(BUTTONS[key], self)
@@ -294,6 +295,7 @@ class Library(QWidget):
             self.filters.set_state(state)
         QShortcut(QKeySequence(Qt.Key_Escape), self, self.search.clear)
         self.quick = None  # the quick preview window
+        self.editors = []  # windows of the files being edited
         QShortcut(QKeySequence(Qt.Key_Space), self.view, self.quick_preview, context=Qt.WidgetShortcut)
         for key in (Qt.Key_Return, Qt.Key_Enter):
             QShortcut(QKeySequence(key), self.view, lambda: self.open(self.view.currentIndex()), context=Qt.WidgetShortcut)
@@ -1480,7 +1482,7 @@ class Library(QWidget):
                 shown.add(i)
             for level in levels:
                 groups.setdefault(level, []).append(i)
-        if self.home and not (clauses or years or subjects or chosen_marks or status or smart or self.archive_button.isChecked()):
+        if not (clauses or years or subjects or chosen_marks or status or smart or self.archive_button.isChecked()):
             hidden = set(CFG["categories"].get("hidden", []))
             for level in self.level_folders:  # empty folders are groups too
                 if not set(chain(level)) & hidden:
@@ -1564,10 +1566,6 @@ class Library(QWidget):
         self.refresh()
         self.view.doItemsLayout()
         self.view.verticalScrollBar().setValue(position)
-
-    def clicked(self, index):
-        if self.panel.isHidden() and not QApplication.keyboardModifiers() & (Qt.ControlModifier | Qt.ShiftModifier):
-            self.open(index)
 
     def open(self, index):
         level = index.data(HEADER)
@@ -1685,12 +1683,9 @@ class Library(QWidget):
         level = index.data(HEADER)
         if level and level.startswith("*list:"):
             self.list_menu(level[6:], self.view.viewport().mapToGlobal(point + QPoint(4, 4)))
-        elif level and modes.visible("organize") and self.can_rename_group(level):
-            menu = QMenu(self)
-            menu.addAction("Renommer le dossier…", lambda: self.ask_rename_group(level))
-            menu.exec(self.view.viewport().mapToGlobal(point + QPoint(4, 4)))
-            menu.deleteLater()
-        elif index.isValid() and not level:
+        elif level or not index.isValid():  # a group's title, or empty space
+            self.group_menu(level or self.group_at(point), self.view.viewport().mapToGlobal(point + QPoint(4, 4)))
+        else:
             menu = QMenu(self)
             self.document_menu(menu, index.data(DOC), [x.data(DOC) for x in self.targets(index)],
                                index in self.view.selectedIndexes(), self)
@@ -1701,6 +1696,57 @@ class Library(QWidget):
                 menu.addAction("Retirer de cette liste", lambda: (self.lists[group[6:]].remove(key), self.save_state(), self.redraw()))
             menu.exec(self.view.viewport().mapToGlobal(point + QPoint(4, 4)))
             menu.deleteLater()
+
+    def group_at(self, point):
+        """The open group whose content covers this point of the grid, "autres" if none."""
+        model, level = self.view.model(), "autres"
+        for row in self.view.headers:
+            index = model.index(row, 0)
+            if self.view.visualRect(index).top() > point.y():
+                break
+            level = index.data(HEADER)
+        if level.startswith("*"):
+            return "autres"
+        return next((x for x in reversed(chain(level)) if x in self.active), "autres")
+
+    def group_actions(self, menu, level):
+        """What can be added to a group, or to the library itself for "autres" and "*…"."""
+        inside = level != "autres" and not level.startswith("*")
+        menu.addAction("Nouveau fichier ici…" if inside else "Nouveau fichier…",
+                       lambda: self.new_file(level if inside else "autres"))
+        menu.addAction("Nouveau sous-groupe ici…" if inside else "Nouveau groupe…",
+                       lambda: self.new_group(level if inside else ""))
+        if inside and modes.visible("organize") and self.can_rename_group(level):
+            menu.addAction("Renommer le dossier…", lambda: self.ask_rename_group(level))
+
+    def group_menu(self, level, position):
+        menu = QMenu(self)
+        self.group_actions(menu, level)
+        menu.exec(position)
+        menu.deleteLater()
+
+    def new_group(self, parent="", over=None):
+        """Ask for a name, then add the group and its folder. True if it was added."""
+        over = over or self
+        title = f"Sous-catégorie de « {label(parent)} »" if parent else "Nouveau groupe"
+        name, ok = QInputDialog.getText(over, title, "Nom (ou un chemin, ex. : Document/PowerPoint) :")
+        if not ok:
+            return False
+        before = set(LEVELS)
+        problem = workspaces.add_group(name, parent)
+        if problem:
+            QMessageBox.warning(over, "Nouveau groupe", problem)
+            return False
+        new = [x for x in LEVELS if x not in before]
+        workspaces.make_folders(over, self.lib, new)
+        if self.home:
+            self.home_folders.update(groups.folder_for(x) for x in new if (self.lib / groups.folder_for(x)).is_dir())
+        for level in new:  # open what holds it, so that it can be seen
+            self.active.update(chain(level)[:-1])
+        self.scan()
+        self.redraw()
+        workspaces.add_missing_groups(self.year)
+        return True
 
     def ask_rename_group(self, level):
         current = self.level_folders[level].rpartition("/")[2]
@@ -2204,21 +2250,8 @@ class Library(QWidget):
         add_child = QPushButton("Ajouter une sous-catégorie…", autoDefault=False)
 
         def add_group(parent=""):
-            title = f"Sous-catégorie de « {label(parent)} »" if parent else "Nouveau groupe"
-            name, ok = QInputDialog.getText(dialog, title, "Nom (ou un chemin, ex. : Document/PowerPoint) :")
-            if not ok:
+            if not self.new_group(parent, dialog):
                 return
-            before = set(LEVELS)
-            problem = workspaces.add_group(name, parent)
-            if problem:
-                return QMessageBox.warning(dialog, "Nouveau groupe", problem)
-            new = [x for x in LEVELS if x not in before]
-            workspaces.make_folders(dialog, self.lib, new)
-            if self.home:
-                self.home_folders.update(groups.folder_for(x) for x in new if (self.lib / groups.folder_for(x)).is_dir())
-            self.scan()
-            self.redraw()
-            workspaces.add_missing_groups(self.year)
             fill()
             if CFG["categories"].get("order"):  # keep a custom order, with the new group in it
                 changed()
@@ -2429,6 +2462,8 @@ class Library(QWidget):
             QMessageBox.warning(self, "Bibliothèque", "Un autre espace utilise déjà ce dossier.")
             self.set_setting("library", "")
             return
+        if not actions.close_editors(self):
+            return
         for widget in QApplication.topLevelWidgets():
             if isinstance(widget, QDialog):
                 widget.close()
@@ -2439,6 +2474,8 @@ class Library(QWidget):
 
     def choose_space(self):
         key = self.space.currentData()
+        if not actions.close_editors(self):
+            return self.space.setCurrentIndex(max(0, self.space.findData(workspaces.current())))
         if not key and not workspaces.manage(self):
             self.space.setCurrentIndex(max(0, self.space.findData(workspaces.current())))
             return
@@ -2448,6 +2485,8 @@ class Library(QWidget):
 
     def choose_user(self):
         name = self.user.currentData()
+        if name != workspaces.current_user() and not actions.close_editors(self):
+            return self.user.setCurrentIndex(self.user.findData(workspaces.current_user()))
         if name:
             if name == workspaces.current_user():
                 return
@@ -2901,6 +2940,27 @@ class Library(QWidget):
         event.accept()
         QTimer.singleShot(0, self, lambda: self.ask_import(paths))  # let Explorer finish the drop
 
+    def new_file(self, level="autres"):
+        """Create an empty file in a group, then edit it."""
+        dialog = NewFileDialog(self, level)
+        if dialog.exec() == QDialog.Accepted:
+            self.create_file(dialog.filename(), dialog.group.currentData())
+        dialog.deleteLater()
+
+    def create_file(self, name, level="autres"):
+        """Returns the editor of the new file, None if it could not be created. A name
+        already taken gets a number, as for an added file."""
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / name
+            try:
+                source.write_bytes(f"{{}}{os.linesep}".encode() if source.suffix.lower() == ".json" else b"")
+            except OSError as error:
+                return QMessageBox.warning(self, "Nouveau fichier", str(error))
+            added, skipped = self.import_files([source], [level], ["autres"], new=True)
+        if not added:
+            return QMessageBox.warning(self, "Nouveau fichier", "\n".join(skipped))
+        return actions.edit_file(self, nfc(added[0]), self.lib / added[0])
+
     def add_pdfs(self):
         patterns = " ".join("*" + extension for extension in filetypes.EXTENSIONS)
         files = QFileDialog.getOpenFileNames(self, "Ajouter des fichiers", "",
@@ -2917,7 +2977,7 @@ class Library(QWidget):
             QMessageBox.information(self, "Ajout", f"{len(added)} fichier(s) ajouté(s)." + ("\nNon ajoutés :\n" + "\n".join(skipped) if skipped else ""))
         dialog.deleteLater()
 
-    def import_files(self, paths, levels, subjects, per_file=None, placed=None):
+    def import_files(self, paths, levels, subjects, per_file=None, placed=None, new=False):
         """Copy files into the library and record them. Returns (added names, problems)."""
         index, added, skipped = self.root / "index.json", [], []
         try:
@@ -2930,7 +2990,7 @@ class Library(QWidget):
         for source in paths:
             target = None
             try:
-                if self.lib.resolve() in source.resolve().parents:
+                if not new and self.lib.resolve() in source.resolve().parents:  # a new file may start anywhere
                     raise ValueError("déjà dans la bibliothèque")
                 kind = filetypes.kind_of(source.name)
                 if kind is None or not source.is_file():
@@ -3508,6 +3568,8 @@ class Library(QWidget):
             self.thumbs.stop()
 
     def closeEvent(self, event):
+        if not actions.close_editors(self):  # unsaved text the user wants to keep
+            return event.ignore()
         if modes.visible("windows"):  # hidden: the choice made before is kept
             self.settings.setValue("panel_detached", "1" if self.preview_window else "0")
         panel_shown = not self.panel.isHidden()

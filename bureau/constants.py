@@ -21,7 +21,7 @@ SETTINGS = [
     ("Apparence", "bold", "Catégories en gras", True, bool),
     ("Apparence", "dots", "Afficher les matières sur les vignettes", True, bool),
     ("Barre d’outils", "buttons", "Boutons (cocher et glisser)",
-     ["panel", "addpdf", "clear", "expand", "collapse", "print", "export", "plist", "planner", "importzip", "backup",
+     ["panel", "addpdf", "newfile", "newgroup", "clear", "expand", "collapse", "print", "export", "plist", "planner", "importzip", "backup",
       "restore", "dark", "settings", "size"], "buttons"),
     ("Catégories", "categories", "Catégories et matières", {}, "categories"),
     ("Raccourcis", "shortcuts", "Raccourcis", {}, "shortcuts"),
@@ -59,7 +59,7 @@ SETTINGS = [
 BUTTONS = {"panel": "Panneau d’aperçu", "clear": "Effacer les filtres", "expand": "Tout déplier",
            "collapse": "Tout replier", "print": "Imprimer la sélection", "export": "Exporter en PDF",
            "plist": "Imprimer une liste", "planner": "Planificateur", "importzip": "Importer une liste (ZIP)",
-           "backup": "Sauvegarder mes listes", "addpdf": "Ajouter des fichiers", "restore": "Restaurer une sauvegarde", "dark": "Mode sombre",
+           "backup": "Sauvegarder mes listes", "addpdf": "Ajouter des fichiers", "newfile": "Nouveau fichier", "newgroup": "Nouveau groupe", "restore": "Restaurer une sauvegarde", "dark": "Mode sombre",
            "settings": "Paramètres", "size": "Taille des vignettes"}
 
 COLORS = {"window": "Fond", "text": "Texte", "buttons": "Boutons", "field": "Champ de recherche",

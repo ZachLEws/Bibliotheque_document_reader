@@ -10,10 +10,11 @@ from unittest import mock
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pymupdf
-from PySide6.QtCore import QSettings
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtCore import QPoint, QSettings, Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QMenu, QMessageBox
 
-from bureau import app, filetypes, lifecycle, printing, route_dialogs, workspaces
+from bureau import actions, app, editor, filetypes, lifecycle, printing, route_dialogs, workspaces
 from dispose import dispose
 
 
@@ -140,6 +141,131 @@ class LibraryTests(unittest.TestCase):
         opened.assert_not_called()
         self.assertEqual(url.call_count, 2)
         window.assert_called_once()  # the project opens in a window of its own
+
+    def test_edit_from_the_library_and_closing_with_unsaved_text(self):
+        window, key = self.window, "script.py"
+        path = window.docs[window.number[key]]["path"]
+        self.addCleanup(path.write_bytes, path.read_bytes())
+        with mock.patch.object(editor, "backup_root", return_value=self.root.parent / "copies"):
+            opened = actions.edit_file(window, key, path)
+            self.assertIs(actions.edit_file(window, key, path), opened)  # one window per file
+            opened.text.insertPlainText("y")
+            with mock.patch.object(editor, "ask", return_value="cancel"):
+                self.assertFalse(window.close())
+            self.assertEqual(window.editors, [opened])
+            self.assertTrue(opened.save())
+            self.assertEqual(path.read_text(encoding="utf-8"), "yx")
+            self.assertTrue(actions.close_editors(window))
+            self.assertEqual(window.editors, [])
+        for name, enabled in (("script.py", True), ("lesson.docx", False), ("lesson.pdf", False)):
+            self.assertEqual(actions.edit_button(window, self.doc(name), window).isEnabled(), enabled, name)
+
+    def test_edit_any_source_file_of_a_project(self):
+        source = self.window.lib / "tool" / "src" / "main.py"
+        touch(source, "a = 1")
+        self.addCleanup(lambda: (source.unlink(), source.parent.rmdir()))
+        self.assertTrue(actions.edit_button(self.window, self.doc("tool"), self.window).isEnabled())
+        with mock.patch.object(editor, "backup_root", return_value=self.root.parent / "copies"), \
+                mock.patch.object(actions.QFileDialog, "getOpenFileName", return_value=(str(source), "")):
+            opened = actions.choose_file(self.window, "tool")
+            self.assertEqual((opened.path, opened.text.raw()), (source.resolve(), "a = 1"))
+            opened.text.insertPlainText("b")
+            self.assertTrue(opened.save())
+            self.assertTrue(actions.close_editors(self.window))
+        self.assertEqual(source.read_text(encoding="utf-8"), "ba = 1")
+
+    def test_new_file_in_a_group(self):
+        index = self.root / "index.json"
+        self.addCleanup(index.write_bytes, index.read_bytes())
+        dialog = app.NewFileDialog(self.window, "primaire_1")
+        for typed, name in (("notes", "notes.txt"), ("q.sql", "q.sql")):
+            dialog.name.setText(typed)
+            self.assertEqual((dialog.filename(), dialog.create.isEnabled()), (name, True))
+        for typed in ("", "a/b", "..x"):
+            dialog.name.setText(typed)
+            self.assertFalse(dialog.create.isEnabled(), typed)
+        self.assertEqual(dialog.group.currentData(), "primaire_1")
+        with mock.patch.object(editor, "backup_root", return_value=self.root.parent / "copies"):
+            first = self.window.create_file("data.json", "primaire_1")
+            second = self.window.create_file("data.json", "primaire_1")
+            self.addCleanup(self.window.scan)
+            for opened in (first, second):
+                self.addCleanup(opened.path.unlink, missing_ok=True)
+            self.assertEqual([x.path.name for x in (first, second)], ["data.json", "data (2).json"])
+            self.assertEqual(first.text.raw(), "{}\n")
+            key = first.path.relative_to(self.window.lib).as_posix()
+            self.assertIn("/", key)  # in the folder of the group
+            self.assertEqual(self.doc(key)["levels"], ["primaire_1"])
+            self.assertTrue(actions.close_editors(self.window))
+
+    def test_click_selects_and_double_click_opens(self):
+        window, view = self.window, self.window.view
+        window.show()
+        self.addCleanup(window.hide)
+        self.addCleanup(window.panel.setVisible, not window.panel.isHidden())
+        window.active.add("autres")
+        for hidden in (False, True):
+            window.panel.setVisible(not hidden)
+            window.redraw()
+            self.qt.processEvents()
+            index = next(x for x in (view.model().index(n, 0) for n in range(view.model().rowCount()))
+                         if x.data(app.DOC) is not None and not x.data(app.HEADER))
+            view.scrollTo(index)
+            point = view.visualRect(index).center()
+            view.clearSelection()
+            with mock.patch.object(window, "open_document") as opened:
+                QTest.mouseClick(view.viewport(), Qt.LeftButton, Qt.NoModifier, point)
+                self.qt.processEvents()
+                opened.assert_not_called()
+                self.assertEqual(view.selectedIndexes(), [index], hidden)
+                QTest.mouseDClick(view.viewport(), Qt.LeftButton, Qt.NoModifier, point)
+                self.qt.processEvents()
+                opened.assert_called_once()
+
+    def test_new_groups_and_the_menu_of_empty_space(self):
+        window, view = self.window, self.window.view
+        window.show()
+        self.addCleanup(window.hide)
+        with mock.patch.object(app.QInputDialog, "getText", return_value=("Essai", True)):
+            self.assertTrue(window.new_group())
+        with mock.patch.object(app.QInputDialog, "getText", return_value=("Dedans", True)):
+            self.assertTrue(window.new_group("Essai"))
+        outer, inner = window.lib / "Essai", window.lib / "Essai" / "Dedans"
+        self.addCleanup(lambda: (inner.rmdir(), outer.rmdir(), window.scan(), window.redraw()))
+        self.assertTrue(inner.is_dir())
+
+        sub = "Essai › Dedans"
+
+        def header(level):
+            model = view.model()
+            return next(model.index(n, 0) for n in range(model.rowCount()) if model.index(n, 0).data(app.HEADER) == level)
+
+        touch(inner / "n.txt")
+        self.addCleanup((inner / "n.txt").unlink)  # before the folders are removed
+        window.scan()
+
+        def beside():
+            """Empty space to the right of the only file of the sub-group."""
+            window.redraw()
+            self.qt.processEvents()
+            model = view.model()
+            item = next(model.index(n, 0) for n in range(model.rowCount()) if model.index(n, 0).data(app.LEVEL) == sub)
+            view.scrollTo(item)
+            self.qt.processEvents()
+            point = QPoint(view.viewport().width() - 5, view.visualRect(item).center().y())
+            self.assertFalse(view.indexAt(point).isValid())
+            return point
+        window.active.add(sub)
+        point = beside()
+        self.assertEqual(window.group_at(point), sub)
+        with mock.patch.object(window, "group_menu") as shown:
+            window.menu(point)
+        self.assertEqual(shown.call_args[0][0], sub)
+        for level, labels in ((sub, ["Nouveau fichier ici…", "Nouveau sous-groupe ici…"]),
+                              ("autres", ["Nouveau fichier…", "Nouveau groupe…"])):
+            menu = QMenu()
+            window.group_actions(menu, level)
+            self.assertEqual([x.text() for x in menu.actions()][:2], labels)
 
     def test_script_is_not_run(self):
         with mock.patch.object(app.QMessageBox, "question", return_value=QMessageBox.Yes), \
