@@ -1,8 +1,8 @@
 """Cover-grid view with pinned category headers."""
 # Path from repository root: bureau/view.py
 from .constants import DOC, HEADER
-from .config import CFG, scheme
-from .models import dots_rect, star_rect
+from .config import CFG, level_color, scheme
+from .models import cover_box, dot_rect, dots_rect, star_rect
 from .planner import drag_documents
 
 from ._qt import QEvent, QListView, QPushButton, QTimer, Qt
@@ -57,7 +57,9 @@ class View(QListView):
         if index is None or index.data(HEADER) not in window.active:
             return self.pinned.hide()
         colors = scheme(window.scheme_name)
-        style = (f"QPushButton {{ text-align: left; padding-left: 10px; border: none; border-radius: 0;"
+        color = level_color(index.data(HEADER))
+        stripe = f" border-left: 6px solid {color};" if color else ""
+        style = (f"QPushButton {{ text-align: left; padding-left: 10px; border: none; border-radius: 0;{stripe}"
                  f" border-bottom: 1px solid {colors['accent']}; background: {colors['window']};"
                  f" font-weight: {700 if CFG['bold'] else 400}; }}"
                  f"QPushButton:hover {{ background: {colors['hover']}; }}")
@@ -93,6 +95,15 @@ class View(QListView):
         rows = sorted(self.selectedIndexes(), key=lambda x: x.row())
         drag_documents(self, list(dict.fromkeys(window.docs[x.data(DOC)]["key"] for x in rows)))
 
+    def subject_at(self, index, point):
+        """The subject whose dot is under the pointer, or None."""
+        if not CFG["dots"]:
+            return None
+        window = self.window()
+        box = cover_box(self.visualRect(index), window.size_px)
+        return next((s for n, s in enumerate(window.docs[index.data(DOC)]["subjects"])
+                     if dot_rect(box, n).adjusted(-2, -3, 2, 3).contains(point)), None)
+
     def mousePressEvent(self, event):
         point = event.position().toPoint()
         index = self.indexAt(point)
@@ -106,6 +117,12 @@ class View(QListView):
             self.header_press = True  # swallow the release: no opening, no selection
             if event.type() != QEvent.MouseButtonDblClick:
                 self.window().star(index)
+            return
+        subject = self.subject_at(index, point) if cover else None
+        if subject:
+            self.header_press = True
+            if event.type() != QEvent.MouseButtonDblClick:
+                QTimer.singleShot(0, self, lambda: self.window().filters.toggle_subject(subject))
             return
         self.header_press = bool(index.data(HEADER)) and event.button() == Qt.LeftButton
         if self.header_press:
@@ -126,5 +143,6 @@ class View(QListView):
         window, point = self.window(), event.position().toPoint()
         index = self.indexAt(point)
         if (not window.panel.isHidden() and event.button() == Qt.LeftButton and index.isValid() and not index.data(HEADER)
+                and not self.subject_at(index, point)
                 and not star_rect(self.visualRect(index)).contains(point) and not dots_rect(self.visualRect(index)).contains(point)):
             QTimer.singleShot(0, self, lambda: window.open(self.currentIndex()))

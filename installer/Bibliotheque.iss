@@ -1,4 +1,4 @@
-#define MyAppName "Bibliotheque"
+﻿#define MyAppName "Bibliotheque"
 #ifndef AppVersion
   #define AppVersion "0.0.0"
 #endif
@@ -33,3 +33,34 @@ Name: "{autodesktop}\Bibliotheque"; Filename: "{app}\Bibliotheque.exe"; Tasks: d
 
 [Run]
 Filename: "{app}\Bibliotheque.exe"; Description: "Launch Bibliotheque"; Flags: postinstall nowait skipifsilent
+
+[Code]
+var
+  Spaces: TInputOptionWizardPage;
+
+procedure InitializeWizard;
+begin
+  Spaces := CreateInputOptionPage(wpSelectTasks, 'Espaces de travail', 'Quels espaces voulez-vous ?',
+    'Vous pourrez toujours ajouter ou retirer un espace plus tard dans l''application.', False, False);
+  Spaces.Add('Enseignant');
+  Spaces.Add('Personnel / Maison');
+  Spaces.Add('Études / Recherche');
+  Spaces.Add('Créatif / Design');
+  Spaces.Add('Admin / Juridique');
+  Spaces.Values[0] := True;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Ids: TArrayOfString;
+  Chosen: String;
+  I: Integer;
+begin
+  if CurStep <> ssPostInstall then exit;
+  SetArrayLength(Ids, 5);
+  Ids[0] := 'enseignant'; Ids[1] := 'personnel'; Ids[2] := 'etudes'; Ids[3] := 'creatif'; Ids[4] := 'admin';
+  Chosen := '';
+  for I := 0 to 4 do
+    if Spaces.Values[I] then Chosen := Chosen + Ids[I] + ',';
+  SaveStringToFile(ExpandConstant('{app}\workspaces.txt'), Chosen, False);
+end;

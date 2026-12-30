@@ -106,9 +106,9 @@ def schedule_html(heading, days):
             + "".join(f"<td valign='top'>{cell}</td>" for cell in cells) + "</tr></table>")
 
 
-def print_schedule(parent, content):
+def print_schedule(parent, content, orientation=QPageLayout.Landscape):
     printer = QPrinter(QPrinter.HighResolution)
-    printer.setPageOrientation(QPageLayout.Landscape)
+    printer.setPageOrientation(orientation)
     printer.setPageMargins(QMarginsF(10, 10, 10, 10), QPageLayout.Millimeter)
     document = QTextDocument()
     document.setHtml(content)

@@ -18,21 +18,24 @@ from rapidfuzz import fuzz, process
 from ._qt import (
     QAbstractItemView, QApplication, QCheckBox, QColor, QColorDialog, QComboBox, QDesktopServices, QDialog,
     QDialogButtonBox, QFile, QFileDialog, QFontDatabase, QFormLayout, QGridLayout, QHBoxLayout, QIcon,
-    QInputDialog, QItemSelectionModel, QKeySequence, QKeySequenceEdit, QLabel, QLineEdit, QListView, QListWidget,
+    QInputDialog, QItemSelectionModel, QKeySequence, QKeySequenceEdit, QLabel, QPageLayout, QLineEdit, QListView, QListWidget,
     QListWidgetItem, QMenu, QMessageBox, QPalette, QPdfDocument, QPdfView, QPixmap, QPlainTextEdit, QPoint, QPointF,
     QProgressBar, QPushButton, QScrollArea, QSettings, QShortcut, QSize, QSlider, QSpinBox, QSplitter,
     QStandardItem, QStandardItemModel, QTabWidget, QTimer, QUrl, QVBoxLayout, QWidget, Qt,
 )
 from .constants import ACTIONS, BUILTIN, BUTTONS, CMD, COLORS, DOC, HEADER, LEVEL, LEVELS, SETTINGS, SUBJECT_COLORS
 from .paths import cache_path, create_default_library, find_root, nfc, norm, resource_path
-from .config import BASE_LOOK, CFG, DEFAULTS, build_stylesheet, contrast, default_label, keys, label, load_settings, order, scheme, scheme_names, shortcut_problem, subject_color
+from .config import BASE_LOOK, CFG, DEFAULTS, build_stylesheet, contrast, default_label, keys, label, level_color, load_settings, order, scheme, scheme_names, shortcut_problem, subject_color, SEP, chain
 from .indexing import index_job, pymupdf, tesseract_status, work
 from .models import Delegate, FlowLayout, read_backup
 from .viewer import Viewer
 from .planner import Planner
-from .agenda import merge_week
+from .agenda import merge_week, print_schedule
+from .categories import PALETTES, CategoryTree, palette_colors, tree_html
+from . import workspaces
 from .dialogs import ImportDialog
 from .printing import page_image, print_files, progress
+from .filters import FilterBar, clean_mark, clean_view, doc_marks, marks, marks_title
 from .view import View
 
 class Library(QWidget):
@@ -45,7 +48,9 @@ class Library(QWidget):
         self.lib = lib = next(p for p in root.iterdir() if nfc(p.name) == nfc("bibliothèque"))
         self.cache = cache_path(root)
         self.cache.mkdir(parents=True, exist_ok=True)
-        self.settings = QSettings("bibliotheque", "bureau")
+        self.settings = workspaces.store_for()
+        self.settings.setValue("root", str(root.resolve()))
+        workspaces.apply_taxonomy()
         self.favs = set(json.loads(self.settings.value("favs", "[]")))
         self.recent = json.loads(self.settings.value("recent", "[]"))
         self.opened = set(json.loads(self.settings.value("opened", "[]")))
@@ -59,19 +64,24 @@ class Library(QWidget):
         self.planner = json.loads(self.settings.value("planner", "{}"))
         self.agenda = json.loads(self.settings.value("agenda", "{}"))
         self.planner_window = None
+        self.views = json.loads(self.settings.value("views", "{}"))
+        self.ocr_checked, self.shown_ids = {}, []
         self.open_database()
 
         self.search = QLineEdit(placeholderText="Chercher un titre, un mot, une matière…", clearButtonEnabled=True)
         self.search.setMinimumHeight(34)
-        self.year, self.cycle, self.subject = QComboBox(), QComboBox(), QComboBox()
-        self.year.addItem("Toutes les années", "")
-        for n in range(1, 7):
-            self.year.addItem(f"{n}{'re' if n == 1 else 'e'} année", str(n))
-        for value in ("préscolaire", "petite_enfance", "autres"):
-            self.year.addItem(label(value), value)
-        for text, value in (("Primaire et secondaire", ""), ("Primaire", "primaire"), ("Secondaire", "secondaire")):
-            self.cycle.addItem(text, value)
-        self.subject.addItem("Toutes les matières", "")
+        self.filters = FilterBar(self)
+        self.year, self.cycle = self.filters.year, self.filters.cycle
+        if workspaces.is_teacher():
+            for n in range(1, 7):
+                self.year.addItem(f"{n}{'re' if n == 1 else 'e'} année", str(n))
+            for value in ("préscolaire", "petite_enfance", "autres"):
+                self.year.addItem(label(value), value)
+            for text, value in (("Primaire", "primaire"), ("Secondaire", "secondaire")):
+                self.cycle.addItem(text, value)
+        else:
+            workspaces.fill_year_filter(self.year)
+        workspaces.add_missing_groups(self.year)
 
         self.view = View()
         self.view.setObjectName("covers")
@@ -103,16 +113,31 @@ class Library(QWidget):
             self.sort.addItem(text, value)
         self.sort.setCurrentIndex(max(0, self.sort.findData(CFG["sort"])))
         filters = FlowLayout()
-        for box in (self.year, self.cycle, self.subject, self.sort):
-            box.setSizeAdjustPolicy(QComboBox.AdjustToContents)
-            filters.addWidget(box)
-            box.currentIndexChanged.connect(self.refresh)
+        self.space = QComboBox()
+        self.space.setObjectName("workspaces")
+        for key, info in workspaces.all_spaces().items():
+            if info["on"]:
+                self.space.addItem(info["name"], key)
+        self.space.addItem("Gérer les espaces…", "")
+        self.space.setCurrentIndex(max(0, self.space.findData(workspaces.current())))
+        self.space.activated.connect(lambda _: QTimer.singleShot(0, self, self.choose_space))
+        filters.addWidget(self.space)
+        filters.addWidget(self.year)
+        if workspaces.is_teacher():
+            filters.addWidget(self.cycle)
+        self.sort.setSizeAdjustPolicy(QComboBox.AdjustToContents)
+        filters.addWidget(self.sort)
+        filters.addWidget(self.filters.views)
+        filters.addWidget(self.filters.print_button)
+        self.sort.currentIndexChanged.connect(self.refresh)
         self.sort.currentIndexChanged.connect(lambda: self.set_setting("sort", self.sort.currentData()))
         layout = QVBoxLayout(self)
         layout.setContentsMargins(14, 14, 14, 14)
         layout.setSpacing(10)
         layout.addLayout(bar)
         layout.addLayout(filters)
+        layout.addLayout(self.filters.legend)
+        layout.addLayout(self.filters.chips)
         self.tools = tools = FlowLayout()
         self.controls = {}
         for key, action in (("panel", self.toggle_panel), ("clear", self.clear), ("expand", lambda: self.expand(True)),
@@ -157,8 +182,14 @@ class Library(QWidget):
         self.delay = QTimer(self, singleShot=True, interval=200, timeout=self.refresh)
         self.search.textChanged.connect(lambda: self.delay.start())
         self.scan()
-        for name, box in (("year", self.year), ("cycle", self.cycle), ("subject", self.subject)):
-            box.setCurrentIndex(max(0, box.findData(self.settings.value(name, "") if CFG["restore_search"] else "")))
+        if CFG["restore_search"]:
+            saved = self.settings.value("filters", "")
+            if saved:
+                state = json.loads(saved)
+            else:  # single choices saved by the previous version
+                state = {plural: [self.settings.value(name)] for name, plural in
+                         (("year", "years"), ("cycle", "cycles"), ("subject", "subjects")) if self.settings.value(name)}
+            self.filters.set_state(state)
         QShortcut(QKeySequence(Qt.Key_Escape), self, self.search.clear)
         for key in (Qt.Key_Return, Qt.Key_Enter):
             QShortcut(QKeySequence(key), self.view, lambda: self.open(self.view.currentIndex()), context=Qt.WidgetShortcut)
@@ -275,7 +306,7 @@ class Library(QWidget):
             years += norm(" ".join([title, *mine.get("tags", []), mine.get("notes", "")])).split()
             self.docs.append(dict(path=path, key=nfc(filename), mtime=mtime, png=self.cache / f"{path.stem}.{mtime}.png",
                                   added=seen[filename][2], meta=set(norm(" ".join([*levels, *subjects, *years])).split()), title=title, levels=levels, subjects=subjects, name=set(norm(title).split()),
-                                  corrige_pages=corrected_pages))
+                                  corrige_pages=corrected_pages, tags=[str(t) for t in mine.get("tags", [])]))
             self.add_words(len(self.docs) - 1, norm(" ".join([path.stem, *levels, *subjects, *years])))
         self.number = {d["key"]: i for i, d in enumerate(self.docs)}
 
@@ -299,14 +330,7 @@ class Library(QWidget):
             elif row[1] is None:
                 self.submit(d, "previously locked" if row[2] else None)  # entry from the old version: only record its hash
 
-        current = self.subject.currentData()
-        self.subject.blockSignals(True)
-        self.subject.clear()
-        self.subject.addItem("Toutes les matières", "")
-        for s in sorted({s for d in self.docs for s in d["subjects"]}):
-            self.subject.addItem(default_label(s), s)
-        self.subject.setCurrentIndex(max(0, self.subject.findData(current)))
-        self.subject.blockSignals(False)
+        self.filters.rebuild()
         if self.planner_window:
             self.planner_window.fill()
 
@@ -333,10 +357,12 @@ class Library(QWidget):
             self.total += 1
 
     def collect(self):
+        finished = False
         for key, (d, job, reason, old_hash) in list(self.jobs.items()):
             if not job.done():
                 continue
             del self.jobs[key]
+            finished = True
             try:
                 digest, pages, warned = job.result()
             except Exception:  # the worker died, not necessarily because of this file
@@ -365,6 +391,8 @@ class Library(QWidget):
                                 (key, d["mtime"], first, last, digest, int(pages is None)))
                 self.db.execute("DELETE FROM ocr WHERE name=?", (key,))
             self.db.commit()  # saved as soon as it is done
+        if finished and "ocr" in self.filters.status:
+            self.redraw()
         left = sum(1 for j in self.jobs.values() if j[2])
         if not left:
             self.total = 0
@@ -398,6 +426,106 @@ class Library(QWidget):
             found = ids if found is None else found & ids
         return found
 
+    def incomplete_ocr(self):
+        """Keys of unreadable documents and of those with a scanned page that has no text."""
+        bad = {r[0] for r in self.db.execute("SELECT name FROM files WHERE failed = 1")}
+        empty = {}
+        for name, page in self.db.execute(
+                "SELECT name, page FROM pages WHERE trim(body, char(9, 10, 12, 13, 32)) = ''"):
+            empty.setdefault(name, []).append(page)
+        for name, pages in empty.items():
+            if name not in self.number:
+                continue
+            d = self.docs[self.number[name]]
+            seen = name, d["mtime"]
+            if seen not in self.ocr_checked:  # a blank page without a picture is not a missed scan
+                try:
+                    with pymupdf.open(d["path"]) as pdf:
+                        self.ocr_checked[seen] = any(pdf[n].get_images() for n in pages)
+                except Exception:
+                    continue
+            if self.ocr_checked[seen]:
+                bad.add(name)
+        return bad
+
+    def print_results(self):
+        if not self.shown_ids:
+            return QMessageBox.information(self, "Impression", "Aucun document à imprimer.")
+        self.print_paths([self.docs[i]["path"] for i in self.shown_ids])
+
+    def write_edits(self, edits, parent):
+        """Save modifications.json and reload. True if it worked."""
+        try:
+            temp = self.root / "modifications.json.tmp"
+            temp.write_text(json.dumps(edits, ensure_ascii=False, indent=2), encoding="utf-8")
+            os.replace(temp, self.root / "modifications.json")
+        except OSError as error:
+            QMessageBox.warning(parent, marks_title(), f"Non enregistré : {error}")
+            return False
+        self.scan()
+        self.redraw()
+        return True
+
+    def retagged(self, keys, mark, new):
+        """modifications.json content with `mark` removed from these documents and `new` added."""
+        edits = dict(self.edits)
+        for key in keys:
+            entry = dict(edits.get(key, {}))
+            tags = [t for t in entry.get("tags", []) if nfc(t).casefold() not in
+                    (nfc(mark).casefold(), nfc(new or mark).casefold())]
+            entry["tags"] = tags + ([new] if new else [])
+            edits[key] = entry
+        return edits
+
+    def set_mark(self, chosen, mark, on, parent):
+        if self.edits is None:
+            return QMessageBox.warning(parent, marks_title(), "modifications.json est illisible : corrige-le ou renomme-le.")
+        keys = list(dict.fromkeys(self.docs[i]["key"] for i in chosen))
+        self.write_edits(self.retagged(keys, mark, mark if on else None), parent)
+
+    def save_marks(self, values):
+        self.set_setting("categories", {**CFG["categories"], "marks": values})
+
+    def new_mark(self, parent):
+        """Ask for a tag name and add it to the workspace. Returns it, or None."""
+        name, ok = QInputDialog.getText(parent, marks_title(), "Nom du marqueur :")
+        name = clean_mark(name)
+        if not ok or not name:
+            return None
+        existing = next((m for m in marks() if m.casefold() == name.casefold()), None)
+        if not existing:
+            self.save_marks([*marks(), name])
+        return existing or name
+
+    def rename_mark(self, old):
+        if self.edits is None:
+            return QMessageBox.warning(self, marks_title(), "modifications.json est illisible : corrige-le ou renomme-le.")
+        new, ok = QInputDialog.getText(self, marks_title(), "Nouveau nom :", text=old)
+        new = clean_mark(new)
+        if not ok or not new or new == old:
+            return
+        if any(m != old and m.casefold() == new.casefold() for m in marks()):
+            return QMessageBox.warning(self, marks_title(), "Ce marqueur existe déjà.")
+        tagged = [d["key"] for d in self.docs if old in doc_marks(d)]
+        if tagged and not self.write_edits(self.retagged(tagged, old, new), self):
+            return
+        for view in self.views.values():
+            view["marks"] = [new if m == old else m for m in view["marks"]]
+        self.save_state()
+        if old in self.filters.marks:
+            self.filters.marks = self.filters.marks - {old} | {new}
+        self.save_marks([new if m == old else m for m in marks()])
+
+    def remove_mark(self, mark):
+        question = f"Retirer « {mark} » de la barre ?\nLes documents gardent cette étiquette."
+        if QMessageBox.question(self, marks_title(), question) == QMessageBox.Yes:
+            self.save_marks([m for m in marks() if m != mark])
+
+    def new_mark_for(self, chosen, parent):
+        mark = self.new_mark(parent)
+        if mark:
+            self.set_mark(chosen, mark, True, parent)
+
     def score(self, i, query):
         """(tier, number of inexact words, title length): smaller is better."""
         d = self.docs[i]
@@ -422,14 +550,15 @@ class Library(QWidget):
     def refresh(self):
         self.delay.stop()
         query = norm(self.search.text())
-        year, cycle, subject = (b.currentData() for b in (self.year, self.cycle, self.subject))
-        key = (query, year, cycle, subject)
+        state = self.filters.state()
+        years, cycles, subjects, chosen_marks, status = (state[n] for n in ("years", "cycles", "subjects", "marks", "status"))
+        key = (query, *(tuple(v) for v in state.values()))
         new_filter = key != self.filter_key
         if new_filter:
             self.filter_key, self.temp, self.picked = key, set(), set()
         typed = re.search(r"\b([1-6]) ?(?:re|ere|er|e|eme) annee\b", query)
         if typed:
-            query, year = query.replace(typed[0], "").strip(), year or typed[1]
+            query, years = query.replace(typed[0], "").strip(), years or [typed[1]]
         ids = self.matches(query)
         query = " ".join(query.split())
         scores = {}
@@ -444,15 +573,21 @@ class Library(QWidget):
             scores = {i: self.score(i, query) for i in ids}
             ids = sorted(ids, key=lambda i: (scores[i], i))
         groups, shown = {}, set()
+        incomplete = self.incomplete_ocr() if "ocr" in status else set()
         for i in ids:
             d = self.docs[i]
-            if subject and subject not in d["subjects"]:
+            if subjects and not set(subjects) & set(d["subjects"]):
                 continue
-            levels = [l for l in d["levels"] if (not cycle or l.startswith(cycle))
-                      and (not year or l == year or l.endswith("_" + year))]
+            if chosen_marks and not set(chosen_marks) & set(doc_marks(d)):
+                continue
+            if ("nokey" in status and d["corrige_pages"]) or ("unopened" in status and self.opens.get(d["key"])) \
+                    or ("ocr" in status and d["key"] not in incomplete):
+                continue
+            levels = [l for l in d["levels"] if (not cycles or l.startswith(tuple(cycles))) and (
+                      not years or any(y in chain(l) or chain(l)[0].endswith("_" + y) for y in years))]
             if not levels:
                 continue
-            levels = [l for l in levels if l not in CFG["categories"].get("hidden", [])]
+            levels = [l for l in levels if not set(chain(l)) & set(CFG["categories"].get("hidden", []))]
             if not query:
                 for group, keys in ([("*fav", self.favs)] if CFG["show_fav"] else []) + ([("*recent", self.recent[:CFG["recent_count"]])] if CFG["show_recent"] else []) + [("*list:" + n, k) for n, k in self.lists.items()]:
                     if d["key"] in keys:
@@ -465,6 +600,9 @@ class Library(QWidget):
         for name, keys in self.lists.items():
             if "*list:" + name in groups:
                 groups["*list:" + name].sort(key=lambda i: keys.index(self.docs[i]["key"]))
+        for level in list(groups):
+            for parent in chain(level)[:-1]:  # a parent shows even without its own documents
+                groups.setdefault(parent, [])
         if new_filter and any(key) and len(shown) <= 60:
             self.temp.update(groups)
         if scores and shown and CFG["best"]:
@@ -474,6 +612,9 @@ class Library(QWidget):
         if "*recent" in groups:
             groups["*recent"].sort(key=lambda i: self.recent.index(self.docs[i]["key"]))
         self.shown_levels = set(groups)
+        self.shown_ids = [i for i in ids if i in shown]
+        self.filters.print_button.setText(f"Imprimer les résultats ({len(self.shown_ids)})")
+        self.filters.print_button.setVisible(any(key) and bool(shown))
         self.empty.setVisible(not shown)
         old, old_selection = self.view.model(), self.view.selectionModel()
         if old and not new_filter:  # remember the selection, including in closed sections
@@ -481,8 +622,18 @@ class Library(QWidget):
             self.picked -= {self.pair(x) for x in rows}
             self.picked |= {self.pair(x) for x in old_selection.selectedIndexes()}
         model = QStandardItemModel(self)
-        for level in sorted(groups, key=lambda g: (g != "*best", scores[groups[g][0]] if scores else (), order(g))):
-            header = QStandardItem(f"{label(level)} ({len(groups[level])})")
+        inside, best = {}, {}  # documents and best search score, sub-categories included
+        for group, members in groups.items():
+            for parent in chain(group):
+                inside.setdefault(parent, set()).update(members)
+                if scores and members:
+                    best[parent] = min(best.get(parent, scores[members[0]]), scores[members[0]])
+        for level in sorted(groups, key=lambda g: [(p != "*best", best.get(p, ()), order(p)) for p in chain(g)]):
+            parents = chain(level)[:-1]
+            if any(p not in self.active for p in parents):
+                continue  # inside a closed category
+            name = label(level).split(SEP)[-1]
+            header = QStandardItem(f"{'      ' * len(parents)}{name} ({len(inside[level])})")
             header.setData(level, HEADER)
             header.setSelectable(False)
             model.appendRow(header)
@@ -492,7 +643,9 @@ class Library(QWidget):
                     item.setData(i, DOC)
                     item.setData(level, LEVEL)
                     hit = self.hits.get(i)
-                    item.setToolTip(self.docs[i]["title"] + (f"\np. {hit[0] + 1} : {hit[1]}" if hit else ""))
+                    tagged = doc_marks(self.docs[i])
+                    item.setToolTip(self.docs[i]["title"] + (f"\n{', '.join(tagged)}" if tagged else "")
+                                    + (f"\np. {hit[0] + 1} : {hit[1]}" if hit else ""))
                     model.appendRow(item)
         self.view.setModel(model)
         self.view.selectionModel().currentChanged.connect(lambda *_: self.preview_delay.start())
@@ -589,6 +742,12 @@ class Library(QWidget):
     def list_menu(self, name, position):
         menu = QMenu(self)
         menu.addAction("Imprimer la liste", lambda: self.print_list(name))
+        present = [m for m in marks() if any(
+            m in doc_marks(self.docs[self.number[k]]) for k in self.lists[name] if k in self.number)]
+        if present:
+            sub_menu = menu.addMenu("Imprimer un sous-groupe")
+            for mark in present:
+                sub_menu.addAction(mark.replace("&", "&&"), lambda m=mark: self.print_list(name, m))
         menu.addAction("Renommer la liste…", lambda: self.rename_list(name))
         menu.addAction("Réorganiser la liste…", lambda: self.reorder_list(name))
         menu.addAction("Partager la liste (ZIP)…", lambda: self.share_list(name))
@@ -602,6 +761,14 @@ class Library(QWidget):
         menu.addAction("Imprimer la sélection" if selected else "Imprimer",
                        lambda: self.print_paths([self.docs[x]["path"] for x in chosen], parent))
         menu.addAction("Ajouter à une liste…", lambda: self.add_to_list(chosen, parent))
+        tag_menu = menu.addMenu(marks_title())
+        for mark in marks():
+            action = tag_menu.addAction(mark.replace("&", "&&"))
+            action.setCheckable(True)
+            action.setChecked(all(mark in doc_marks(self.docs[x]) for x in chosen))
+            action.triggered.connect(lambda on, m=mark: self.set_mark(chosen, m, on, parent))
+        tag_menu.addSeparator()
+        tag_menu.addAction("Nouveau marqueur…", lambda: self.new_mark_for(chosen, parent))
         menu.addAction("Exporter la sélection en ZIP…" if selected else "Exporter en ZIP…",
                        lambda: self.share_selection(chosen, parent))
         menu.addAction("Modifier (titre, étiquettes, pages de corrigé)…", lambda: self.edit_document(i, parent))
@@ -614,7 +781,7 @@ class Library(QWidget):
 
     def save_state(self):
         for name, value in (("favs", sorted(self.favs)), ("recent", self.recent), ("lists", self.lists), ("opens", self.opens), ("copies", self.copies),
-                            ("planner", self.planner), ("agenda", self.agenda)):
+                            ("planner", self.planner), ("agenda", self.agenda), ("views", self.views)):
             self.settings.setValue(name, json.dumps(value))
         self.settings.sync()
 
@@ -638,7 +805,7 @@ class Library(QWidget):
 
     def backup_data(self):
         return {"favs": sorted(self.favs), "lists": self.lists, "copies": self.copies, "planner": self.planner, "agenda": self.agenda,
-                "students": CFG["students"]}
+                "views": self.views, "students": CFG["students"]}
 
     def backup(self):
         target = QFileDialog.getSaveFileName(self, "Sauvegarder", "favoris-et-listes.json", "JSON (*.json)")[0]
@@ -702,6 +869,9 @@ class Library(QWidget):
             for monday, week in data["agenda"].items():
                 agenda[monday] = merge_week(agenda.get(monday, {}), week)
             self.agenda = agenda
+        if "views" in data:
+            views = {name: clean_view(view) for name, view in data["views"].items()}
+            self.views = {**views, **self.views} if merge else views
         if "students" in data and not merge:
             self.set_setting("students", data["students"])
         self.save_state()
@@ -856,6 +1026,11 @@ class Library(QWidget):
         colors.pop(old, None)
         added = [x for x in cats.get("subjects", []) if x not in (old, new)] + ([new] if new else [])
         removed = [x for x in cats.get("removed", []) if x not in (old, new)] + [old]
+        swap = lambda values: list(dict.fromkeys(new if x == old else x for x in values if new or x != old))
+        for view in self.views.values():
+            view["subjects"] = swap(view["subjects"])
+        self.filters.subjects = set(swap(self.filters.subjects))
+        self.save_state()
         self.scan()  # before saving settings, which redraws the library
         self.set_setting("categories", {**cats, "colors": colors, "subjects": added, "removed": removed})
         self.redraw()
@@ -864,31 +1039,42 @@ class Library(QWidget):
     def edit_categories(self, parent):
         dialog = QDialog(parent)
         dialog.setWindowTitle("Catégories")
-        dialog.resize(480, 640)
-        layout = QVBoxLayout(dialog)
-        layout.setContentsMargins(14, 14, 14, 14)
-        layout.setSpacing(10)
-        layout.addWidget(QLabel("Décocher pour masquer, glisser pour déplacer, double-cliquer pour renommer.", wordWrap=True))
-        items = QListWidget(dragDropMode=QListWidget.InternalMove)
+        dialog.resize(560, 680)
+        outer, tabs = QVBoxLayout(dialog), QTabWidget()
+        outer.setContentsMargins(14, 14, 14, 14)
+        outer.setSpacing(10)
+        outer.addWidget(tabs)
+        pages = []
+        for title in ("Arborescence", "Matières" if workspaces.is_teacher() else "Étiquettes"):
+            page = QWidget()
+            pages.append(QVBoxLayout(page))
+            pages[-1].setSpacing(10)
+            tabs.addTab(page, title)
+        layout, subject_layout = pages
+        layout.addWidget(QLabel("Décocher pour masquer, glisser pour déplacer, double-cliquer pour renommer. "
+                                "Cliquer dans la colonne Couleur pour changer une seule couleur.", wordWrap=True))
+        palettes = QComboBox()
+        palettes.addItem("Colorer tous les groupes d’un coup…", None)
+        for name in PALETTES:
+            palettes.addItem(name, name)
+        palettes.addItem("Une seule couleur pour tous…", "one")
+        palettes.addItem("Retirer toutes les couleurs", "none")
+        layout.addWidget(palettes)
+        items = CategoryTree()
         layout.addWidget(items)
+        subject_layout.addWidget(QLabel("Matières : clique pour renommer, changer la couleur ou supprimer.", wordWrap=True))
         grid, swatches = QGridLayout(), {}
         grid.setSpacing(6)
-        layout.addLayout(grid)
+        subject_layout.addLayout(grid)
         new_subject = QPushButton("Ajouter une matière…", autoDefault=False)
-        layout.addWidget(new_subject)
-        layout.insertWidget(layout.indexOf(grid), QLabel("Matières : clique pour renommer, changer la couleur ou supprimer.",
-                                                        wordWrap=True))
+        subject_layout.addWidget(new_subject)
+        subject_layout.addStretch()
+
+        def levels_shown():
+            return sorted(set(LEVELS) | {l for d in self.docs for l in d["levels"]}, key=order)
 
         def fill():
-            items.blockSignals(True)
-            items.clear()
-            found = {l for d in self.docs for l in d["levels"]}
-            for level in sorted(set(LEVELS) | found, key=order):
-                item = QListWidgetItem(label(level), items)
-                item.setData(Qt.UserRole, level)
-                item.setFlags(item.flags() | Qt.ItemIsEditable | Qt.ItemIsUserCheckable)
-                item.setCheckState(Qt.Unchecked if level in CFG["categories"].get("hidden", []) else Qt.Checked)
-            items.blockSignals(False)
+            items.fill(levels_shown(), CFG["categories"].get("hidden", []))
             subjects = self.all_subjects()
             for subject in [x for x in swatches if x not in subjects]:
                 button = swatches.pop(subject)
@@ -910,12 +1096,42 @@ class Library(QWidget):
                 button.setStyleSheet(f"text-align: left; border-left: 16px solid {subject_color(subject)}; padding: 6px 10px")
 
         def changed(*_):
-            rows = [items.item(i) for i in range(items.count())]
-            names = {x.data(Qt.UserRole): x.text().strip() for x in rows
-                     if x.text().strip() not in ("", default_label(x.data(Qt.UserRole)))}
+            rows = items.rows()
+            names = {level: text for level, text, _ in rows
+                     if text not in ("", default_label(level.split(SEP)[-1]))}
             self.set_setting("categories", {**CFG["categories"], "names": names,
-                             "order": [x.data(Qt.UserRole) for x in rows],
-                             "hidden": [x.data(Qt.UserRole) for x in rows if x.checkState() == Qt.Unchecked]})
+                             "order": [level for level, _, _ in rows],
+                             "hidden": [level for level, _, shown in rows if not shown]})
+            items.refresh()
+
+        def set_level_colors(colors):
+            self.set_setting("categories", {**CFG["categories"], "level_colors": colors})
+            items.refresh()
+
+        def recolor(n):
+            choice = palettes.itemData(n)
+            palettes.setCurrentIndex(0)
+            if choice == "none":
+                set_level_colors({})
+            elif choice == "one":
+                color = QColorDialog.getColor(QColor("#2f80ed"), dialog, "Couleur de tous les groupes")
+                if color.isValid():
+                    set_level_colors({level: color.name() for level in levels_shown()})
+            elif choice:
+                set_level_colors(palette_colors(choice, [level for level, _, _ in items.rows()]))
+
+        def pick_level(item, column):
+            if column != 1:
+                return
+            level = item.data(0, Qt.UserRole)
+            color = QColorDialog.getColor(QColor(level_color(level) or "#808080"), dialog, label(level))
+            if color.isValid():
+                set_level_colors({**CFG["categories"].get("level_colors", {}), level: color.name()})
+
+        def print_tree():
+            found = {level: sum(any(level in chain(x) for x in d["levels"]) for d in self.docs)
+                     for level, _, _ in items.rows()}
+            print_schedule(dialog, tree_html(items.rows(), found), QPageLayout.Portrait)
 
         def pick(subject):
             color = QColorDialog.getColor(QColor(subject_color(subject)), dialog, default_label(subject))
@@ -930,16 +1146,46 @@ class Library(QWidget):
         new_subject.clicked.connect(add)
 
         def reset():  # names, order, colours and hidden levels; subjects are kept
-            self.set_setting("categories", {k: v for k, v in CFG["categories"].items() if k in ("subjects", "removed") and v})
+            self.set_setting("categories", {k: v for k, v in CFG["categories"].items() if k in ("subjects", "removed", "marks")
+                                           and (v or k == "marks")})
             fill()
         buttons = QDialogButtonBox(QDialogButtonBox.Reset | QDialogButtonBox.Close)
+        printing = buttons.addButton("Imprimer l’arborescence…", QDialogButtonBox.ActionRole)
+        printing.setAutoDefault(False)
+        printing.clicked.connect(lambda _: print_tree())
         buttons.button(QDialogButtonBox.Reset).setText("Réinitialiser")
         buttons.button(QDialogButtonBox.Reset).clicked.connect(reset)
         buttons.rejected.connect(dialog.reject)
-        layout.addWidget(buttons)
+        add = QPushButton("Ajouter un groupe…", autoDefault=False)
+        add_child = QPushButton("Ajouter une sous-catégorie…", autoDefault=False)
+
+        def add_group(parent=""):
+            title = f"Sous-catégorie de « {label(parent)} »" if parent else "Nouveau groupe"
+            name, ok = QInputDialog.getText(dialog, title, "Nom (ou un chemin, ex. : Document/PowerPoint) :")
+            if not ok:
+                return
+            problem = workspaces.add_group(name, parent)
+            if problem:
+                return QMessageBox.warning(dialog, "Nouveau groupe", problem)
+            workspaces.add_missing_groups(self.year)
+            fill()
+            if CFG["categories"].get("order"):  # keep a custom order, with the new group in it
+                changed()
+        def add_sub():
+            item = items.currentItem()
+            if not item:
+                return QMessageBox.information(dialog, "Sous-catégorie", "Sélectionne d’abord la catégorie parente.")
+            add_group(item.data(0, Qt.UserRole))
+        add.clicked.connect(lambda _: add_group())
+        add_child.clicked.connect(lambda _: add_sub())
+        layout.addWidget(add)
+        layout.addWidget(add_child)
+        outer.addWidget(buttons)
         fill()
         items.itemChanged.connect(changed)
-        items.model().rowsMoved.connect(changed)
+        items.moved.connect(changed)
+        items.itemClicked.connect(pick_level)
+        palettes.activated.connect(recolor)
         dialog.exec()
         dialog.deleteLater()
 
@@ -1089,6 +1335,7 @@ class Library(QWidget):
             for n in range(self.year.count()):
                 if self.year.itemData(n) in LEVELS:
                     self.year.setItemText(n, label(self.year.itemData(n)))
+            self.filters.rebuild()  # subject names, colours and tags
             self.redraw()
         elif key in ("titles", "lines", "bold"):
             self.redraw()
@@ -1120,6 +1367,10 @@ class Library(QWidget):
         if find_root(folder) is None:
             QMessageBox.warning(self, "Bibliothèque", "Ce dossier n’a pas index.json et bibliothèque.")
             return
+        if workspaces.used_elsewhere(find_root(folder)):
+            QMessageBox.warning(self, "Bibliothèque", "Un autre espace utilise déjà ce dossier.")
+            self.set_setting("library", "")
+            return
         for widget in QApplication.topLevelWidgets():
             if isinstance(widget, QDialog):
                 widget.close()
@@ -1127,6 +1378,24 @@ class Library(QWidget):
         QApplication.instance().window = window = Library(find_root(folder))
         window.start_folder = self.start_folder
         window.show()
+
+    def choose_space(self):
+        key = self.space.currentData()
+        if not key and not workspaces.manage(self):
+            self.space.setCurrentIndex(max(0, self.space.findData(workspaces.current())))
+            return
+        if key:
+            workspaces.registry().setValue("current", key)
+        for widget in QApplication.topLevelWidgets():
+            if isinstance(widget, QDialog):
+                widget.close()
+        self.close()  # saves into the workspace being left
+        QApplication.instance().window = window = open_window(Path("."))
+        window.show()
+
+    def manage_spaces(self):
+        self.space.setCurrentIndex(self.space.findData(""))
+        QTimer.singleShot(0, self, self.choose_space)
 
     def reindex(self):
         for d, job, *_ in self.jobs.values():
@@ -1276,7 +1545,7 @@ class Library(QWidget):
                 widget.currentIndexChanged.connect(lambda _, w=widget, k=key: self.set_setting(k, w.currentData()))
             widget.setObjectName(key)
             forms[tab].addRow(text, widget)
-        for text, action in (("Chercher les doublons…", self.show_duplicates), ("Réindexer", self.reindex), ("Vider le cache…", self.clear_cache)):
+        for text, action in (("Chercher les doublons…", self.show_duplicates), ("Réindexer", self.reindex), ("Espaces de travail…", self.manage_spaces), ("Vider le cache…", self.clear_cache)):
             button = QPushButton(text, autoDefault=False)
             button.clicked.connect(action)
             forms["Bibliothèque"].addRow(button)
@@ -1287,7 +1556,7 @@ class Library(QWidget):
                 if key == "schemes":  # keep personal schemes, restore built-in colours
                     value = {k: v for k, v in CFG[key].items() if k not in BUILTIN}
                 elif key == "categories":
-                    value = {k: v for k, v in CFG[key].items() if k in ("subjects", "removed") and v}
+                    value = {k: v for k, v in CFG[key].items() if k in ("subjects", "removed", "marks") and (v or k == "marks")}
                 self.set_setting(key, value)
             for load in loaders:
                 load()
@@ -1759,11 +2028,14 @@ class Library(QWidget):
             self.save_state()
             self.redraw()
 
-    def print_list(self, name):
+    def print_list(self, name, mark=None):
         counts = self.copies.get(name, {})
         found = [k for k in self.lists[name] if k in self.number]
         paths = [self.docs[self.number[k]]["path"] for k in found for _ in range(counts.get(k, 1))]
         missing = len(self.lists[name]) - len(found)
+        if mark:
+            paths = [self.docs[self.number[k]]["path"] for k in found
+                     if mark in doc_marks(self.docs[self.number[k]]) for _ in range(counts.get(k, 1))]
         if missing:
             QMessageBox.warning(self, "Liste", f"{missing} document(s) introuvable(s) seront ignorés.")
         if paths:
@@ -1803,8 +2075,8 @@ class Library(QWidget):
 
     def clear(self):
         self.search.clear()
-        for box in (self.year, self.cycle, self.subject):
-            box.setCurrentIndex(0)
+        self.filters.set_state({})
+        self.refresh()
 
     def expand(self, everything):
         self.active.clear()
@@ -1863,8 +2135,7 @@ class Library(QWidget):
             self.planner_window.close()
         for name, value in (("favs", json.dumps(sorted(self.favs))), ("recent", json.dumps(self.recent)),
                             ("opened", json.dumps(sorted(self.opened))), ("lists", json.dumps(self.lists)),
-                            ("geometry", self.saveGeometry()), ("query", self.search.text()), ("panel", "0" if self.panel.isHidden() else "1"), ("opens", json.dumps(self.opens)), ("year", self.year.currentData()),
-                            ("cycle", self.cycle.currentData()), ("subject", self.subject.currentData())):
+                            ("geometry", self.saveGeometry()), ("query", self.search.text()), ("panel", "0" if self.panel.isHidden() else "1"), ("opens", json.dumps(self.opens)), ("filters", json.dumps(self.filters.state()))):
             self.settings.setValue(name, value)
         self.watcher.stop()
         self.collector.stop()
@@ -1879,6 +2150,20 @@ class Library(QWidget):
         event.accept()
 
 
+def open_window(start):
+    """The library of the current workspace."""
+    store = workspaces.store_for()
+    load_settings(store)
+    chosen = Path(CFG["library"]) if CFG["library"] else None
+    root = chosen and chosen.is_dir() and find_root(chosen)
+    if not root:
+        space = workspaces.current()
+        root = (find_root(start) or create_default_library()) if space == "enseignant" else workspaces.other_library_root(space)
+    window = Library(root)
+    window.start_folder = root
+    return window
+
+
 def run():
     multiprocessing.freeze_support()
     app = QApplication(sys.argv)
@@ -1891,15 +2176,11 @@ def run():
         sys.exit(1)
     app.setWindowIcon(app_icon)
     try:
-        start = Path(sys.argv[1] if len(sys.argv) > 1 else ".")
-        store = QSettings("bibliotheque", "bureau")
-        load_settings(store)
-        chosen = Path(CFG["library"]) if CFG["library"] and len(sys.argv) == 1 else None
-        root = (chosen and chosen.is_dir() and find_root(chosen)) or find_root(start)
-        if root is None:
-            root = create_default_library()
-        app.window = window = Library(root)
-        window.start_folder = root
+        app.wording = workspaces.Wording()
+        app.installEventFilter(app.wording)
+        workspaces.first_launch()
+        app.window = window = open_window(Path(sys.argv[1] if len(sys.argv) > 1 else "."))
+        store = window.settings
     except (OSError, StopIteration, ValueError) as error:
         QMessageBox.critical(None, "Bibliothèque", f"index.json ou le dossier bibliothèque est introuvable ou illisible.\n{error}")
         sys.exit(1)

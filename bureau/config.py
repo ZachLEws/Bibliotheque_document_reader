@@ -50,6 +50,14 @@ def build_stylesheet(c):
     QPushButton:pressed {{
         background-color: {c["selection"]};
     }}
+    QPushButton#pill {{
+        border-radius: 11px;
+        padding: 3px 10px;
+    }}
+    QPushButton#pill:checked, QPushButton#pill[active="true"] {{
+        background-color: {c["selection"]};
+        border-color: {c["accent"]};
+    }}
     QPushButton#primary {{
         background-color: {c["accent"]};
         color: #ffffff;
@@ -219,8 +227,31 @@ def load_settings(store):
             store.setValue("cfg", json.dumps(CFG))
         store.setValue("restore_buttons", True)
 
+SEP = " › "  # between a category and its sub-category
+
+
+def chain(level):
+    """The category and its parents: ["A", "A › B", "A › B › C"]."""
+    if level.startswith("*"):
+        return [level]
+    parts = level.split(SEP)
+    return [SEP.join(parts[:n]) for n in range(1, len(parts) + 1)]
+
+
 def label(level):
-    return CFG["categories"].get("names", {}).get(level) or default_label(level)
+    custom = CFG["categories"].get("names", {}).get(level)
+    if SEP in level and not level.startswith("*"):
+        parent, _, leaf = level.rpartition(SEP)
+        # A custom name replaces the last part only (older settings stored the whole path)
+        return label(parent) + SEP + (custom.split(SEP)[-1] if custom else default_label(leaf))
+    return custom or default_label(level)
+
+def level_color(level):
+    """The colour of a group, or of its closest parent that has one. None if there is none."""
+    colors = CFG["categories"].get("level_colors", {})
+    if level.startswith("*"):
+        return None
+    return next((colors[x] for x in reversed(chain(level)) if x in colors), None)
 
 def default_label(level):
     if level == "*best":

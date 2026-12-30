@@ -4,7 +4,7 @@ import json
 import re
 
 from .constants import DOC, HEADER, LEVEL, LEVELS
-from .config import CFG, default_label, order, scheme, subject_color, title_lines
+from .config import CFG, default_label, level_color, order, scheme, subject_color, title_lines
 from .paths import norm
 from .agenda import clean_agenda
 
@@ -28,6 +28,10 @@ def read_backup(data):
                              for monday, days in data["planner"].items()}
     if "agenda" in data:
         result["agenda"] = clean_agenda(data["agenda"])
+    if "views" in data:
+        result["views"] = {str(n): {"query": str(v.get("query", "")), **{
+            part: keys_list(v.get(part, [])) for part in ("years", "cycles", "subjects", "marks", "status")}}
+            for n, v in data["views"].items()}
     if type(data.get("students")) is int and 1 <= data["students"] <= 99:
         result["students"] = data["students"]
     return result
@@ -35,6 +39,13 @@ def read_backup(data):
 def dots_rect(item, box=None):
     bottom = box.bottom() if box else item.y() + 8 + int((item.width() - 20) * 1.3)
     return QRect(item.right() - 36, bottom - 30, 26, 26)
+
+def dot_rect(box, n):
+    """The n-th subject dot on a cover."""
+    return QRect(box.x() + 6 + n * 13, box.y() + 6, 9, 9)
+
+def cover_box(item, size):
+    return QRect(item.x() + 10, item.y() + 8, size, int(size * 1.3))
 
 def star_rect(item):
     return QRect(item.right() - 36, item.y() + 12, 26, 26)
@@ -68,7 +79,13 @@ class Delegate(QStyledItemDelegate):
             painter.setFont(font)
             painter.setPen(QColor(colors["text"]))
             arrow = "▾" if level in self.window.active else "▸"
-            painter.drawText(r.adjusted(10, 6, -10, -4), Qt.AlignVCenter, f"{arrow}  {index.data()}")
+            text, color = index.data(), level_color(level)
+            name = text.lstrip()
+            x = r.x() + 10 + painter.fontMetrics().horizontalAdvance(text[:len(text) - len(name)])
+            if color:
+                painter.fillRect(QRect(x, r.y() + 10, 5, r.height() - 18), QColor(color))
+                x += 12
+            painter.drawText(r.adjusted(x - r.x(), 6, -10, -4), Qt.AlignVCenter, f"{arrow}  {name}")
             painter.setPen(hairline)
             painter.drawLine(r.x() + 10, r.bottom() - 2, r.right() - 10, r.bottom() - 2)
         else:
@@ -85,7 +102,7 @@ class Delegate(QStyledItemDelegate):
 
             doc = self.window.docs[index.data(DOC)]
             pix = self.window.thumbnail(doc)
-            box = QRect(r.x() + 10, r.y() + 8, self.window.size_px, int(self.window.size_px * 1.3))
+            box = cover_box(r, self.window.size_px)
 
             # Crisp cover frame with 3px corners
             clip_path = QPainterPath()
@@ -104,10 +121,10 @@ class Delegate(QStyledItemDelegate):
             painter.drawRoundedRect(box, 3, 3)
 
             # Minimal subject dots tucked into the top-left of the cover
-            for n, subject in enumerate(doc["subjects"]):
+            for n, subject in enumerate(doc["subjects"] if CFG["dots"] else []):
                 painter.setPen(QColor(colors["window"]))
                 painter.setBrush(QColor(subject_color(subject)))
-                painter.drawEllipse(box.x() + 6 + n * 13, box.y() + 6, 9, 9)
+                painter.drawEllipse(dot_rect(box, n))
 
             if CFG["titles"]:
                 painter.setPen(QColor(colors["text"]))

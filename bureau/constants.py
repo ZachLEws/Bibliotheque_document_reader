@@ -41,6 +41,7 @@ SETTINGS = [
     ("Recherche", "typos", "Tolérer les fautes de frappe", True, bool),
     ("Recherche", "best", "Afficher « Meilleurs résultats »", True, bool),
     ("Affichage", "sort", "Trier par", "title", [("Titre", "title"), ("Date d’ajout", "added"), ("Plus ouverts", "opens")]),
+    ("Affichage", "dots", "Afficher les matières sur les vignettes", True, bool),
     ("Affichage", "show_fav", "Afficher « Favoris »", True, bool),
     ("Affichage", "show_recent", "Afficher « Ouverts récemment »", True, bool),
     ("Affichage", "recent_count", "Nombre de documents récents", 10, (5, 30)),
