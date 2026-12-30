@@ -17,7 +17,7 @@ for current_dir, _, filenames in os.walk(assets_dir):
 
 a = Analysis(
     [str(src_dir / "main.py")],
-    pathex=[str(src_dir)],
+    pathex=[str(project_root), str(src_dir)],
     binaries=[],
     datas=datas,
     hiddenimports=[],

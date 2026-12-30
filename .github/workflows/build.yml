@@ -4,247 +4,104 @@ on:
   push:
     tags:
       - "v*"
+  workflow_dispatch: # lets you test a build from the Actions tab without a tag
 
 jobs:
-  build-windows:
-    name: Build Windows
-    runs-on: windows-latest
+  build:
+    name: Build ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: windows, os: windows-latest, sep: ";", icon: ico }
+          - { target: macos-silicon, os: macos-15, sep: ":", icon: icns }
+          - { target: macos-intel, os: macos-15-intel, sep: ":", icon: icns }
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - name: Check required files
+        shell: bash
+        run: |
+          missing=0
+          for file in src/main.py index.json assets/images/biblio.png assets/images/biblio.${{ matrix.icon }} \
+                      installer/Bibliotheque.iss bureau/{__init__,__main__,_qt,agenda,app,config,constants,dialogs,indexing,models,paths,planner,printing,view,viewer}.py; do
+            [[ -f "$file" ]] || { echo "::error::Missing file: $file"; missing=1; }
+          done
+          exit $missing
+
+      - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
 
       - name: Install dependencies
+        shell: bash
         run: |
           python -m pip install --upgrade pip
-          python -m pip install --only-binary=PyMuPDF -r requirements.txt
+          if [[ -f requirements.txt ]]; then
+            python -m pip install --only-binary=PyMuPDF -r requirements.txt
+          fi
+          python -m pip install --only-binary=PyMuPDF PySide6 PyMuPDF rapidfuzz pyinstaller
 
       - name: Build application
         shell: bash
         run: |
-          build_args=(
-            --noconfirm
-            --clean
-            --onedir
-            --windowed
-            --name Bibliotheque
-            --icon assets/images/biblio.ico
-            --add-data "index.json;."
-          )
-          if [[ -d assets ]]; then
-            build_args+=(--add-data "assets;assets")
-          fi
-          python -m PyInstaller "${build_args[@]}" src/main.py
-
-      - name: Install Inno Setup
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          choco install innosetup --yes --no-progress
+          python -m PyInstaller --noconfirm --clean --onedir --windowed \
+            --name Bibliotheque --paths . \
+            --icon "assets/images/biblio.${{ matrix.icon }}" \
+            --add-data "index.json${{ matrix.sep }}." \
+            --add-data "assets${{ matrix.sep }}assets" \
+            src/main.py
 
       - name: Create Windows installer
-        if: runner.os == 'Windows'
+        if: matrix.target == 'windows'
         shell: pwsh
         run: |
-          $version = "${{ github.ref_name }}"
-          if ($version -match '^v(.+)$') { $version = $Matches[1] } else { $version = "0.0.0" }
+          $version = "0.0.0"
+          if ("${{ github.ref_name }}" -match '^v(\d.*)$') { $version = $Matches[1] }
           $iscc = Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup --yes --no-progress
+          }
           if (-not (Test-Path $iscc)) { throw "Inno Setup compiler not found: $iscc" }
-          New-Item -ItemType Directory -Force release-assets | Out-Null
-          & $iscc "/DAppVersion=$version" "/Orelease-assets" "/FBibliotheque-Setup-$version" "installer\Bibliotheque.iss"
+          # Absolute output folder: a relative one can end up beside the .iss file
+          $out = Join-Path $env:GITHUB_WORKSPACE "release-assets"
+          New-Item -ItemType Directory -Force $out | Out-Null
+          & $iscc "/DAppVersion=$version" "/O$out" "/FBibliotheque-Setup-$version" "installer\Bibliotheque.iss"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Upload Windows installer
-        uses: actions/upload-artifact@v4
-        with:
-          name: Bibliotheque-windows
-          path: release-assets/*
-          if-no-files-found: error
-          retention-days: 30
-
-  build-macos-silicon:
-    name: Build macOS Apple Silicon
-    runs-on: macos-15
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install --only-binary=PyMuPDF -r requirements.txt
-
-      - name: Build application
+      - name: Create macOS DMG
+        if: matrix.target != 'windows'
         shell: bash
-        run: |
-          build_args=(
-            --noconfirm
-            --clean
-            --onedir
-            --windowed
-            --name Bibliotheque
-            --icon assets/images/biblio.icns
-            --add-data "index.json:."
-          )
-          if [[ -d assets ]]; then
-            build_args+=(--add-data "assets:assets")
-          fi
-          python -m PyInstaller "${build_args[@]}" src/main.py
-
-      - name: Package macOS DMG
         run: |
           mkdir -p dmg-staging release-assets
           cp -R dist/Bibliotheque.app dmg-staging/
           ln -s /Applications dmg-staging/Applications
-          hdiutil create \
-            -volname Bibliotheque \
-            -srcfolder dmg-staging \
-            -ov \
-            -format UDZO \
-            "release-assets/Bibliotheque-macos-silicon.dmg"
+          hdiutil create -volname Bibliotheque -srcfolder dmg-staging -ov -format UDZO \
+            "release-assets/Bibliotheque-${{ matrix.target }}.dmg"
 
-      - name: Upload macOS installer
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
-          name: Bibliotheque-macos-silicon
+          name: Bibliotheque-${{ matrix.target }}
           path: release-assets/*
           if-no-files-found: error
           retention-days: 30
 
-  build-macos-intel:
-    name: Build macOS Intel
-    runs-on: macos-15-intel
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install --only-binary=PyMuPDF -r requirements.txt
-
-      - name: Build application
-        shell: bash
-        run: |
-          build_args=(
-            --noconfirm
-            --clean
-            --onedir
-            --windowed
-            --name Bibliotheque
-            --icon assets/images/biblio.icns
-            --add-data "index.json:."
-          )
-          if [[ -d assets ]]; then
-            build_args+=(--add-data "assets:assets")
-          fi
-          python -m PyInstaller "${build_args[@]}" src/main.py
-
-      - name: Package macOS DMG
-        run: |
-          mkdir -p dmg-staging release-assets
-          cp -R dist/Bibliotheque.app dmg-staging/
-          ln -s /Applications dmg-staging/Applications
-          hdiutil create \
-            -volname Bibliotheque \
-            -srcfolder dmg-staging \
-            -ov \
-            -format UDZO \
-            "release-assets/Bibliotheque-macos-intel.dmg"
-
-      - name: Upload macOS installer
-        uses: actions/upload-artifact@v4
-        with:
-          name: Bibliotheque-macos-intel
-          path: release-assets/*
-          if-no-files-found: error
-          retention-days: 30
-
-  create-release:
+  release:
     if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - name: Create version release
-        uses: softprops/action-gh-release@v2
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - uses: softprops/action-gh-release@v2
         with:
           name: Bibliotheque ${{ github.ref_name }}
           generate_release_notes: true
-
-  release-windows:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs:
-      - build-windows
-      - create-release
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - name: Download Windows installer
-        uses: actions/download-artifact@v4
-        with:
-          name: Bibliotheque-windows
-          path: release-assets
-
-      - name: Add Windows installer to GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          name: Bibliotheque ${{ github.ref_name }}
           files: release-assets/*
-
-  release-macos-silicon:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs:
-      - build-macos-silicon
-      - create-release
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - name: Download Apple Silicon DMG
-        uses: actions/download-artifact@v4
-        with:
-          name: Bibliotheque-macos-silicon
-          path: release-assets
-
-      - name: Add Apple Silicon DMG to GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          name: Bibliotheque ${{ github.ref_name }}
-          files: release-assets/*
-
-  release-macos-intel:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs:
-      - build-macos-intel
-      - create-release
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - name: Download Intel DMG
-        uses: actions/download-artifact@v4
-        with:
-          name: Bibliotheque-macos-intel
-          path: release-assets
-
-      - name: Add Intel DMG to GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          name: Bibliotheque ${{ github.ref_name }}
-          files: release-assets/*
+          fail_on_unmatched_files: true

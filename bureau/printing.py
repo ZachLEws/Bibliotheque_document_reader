@@ -1,0 +1,293 @@
+"""PDF print setup, preview, page layout, and output helpers."""
+# Path from repository root: bureau/printing.py
+from .config import CFG, keys
+from .indexing import font_trouble
+import pymupdf
+
+from ._qt import QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QImage, QLabel, QMessageBox, QPageLayout, QPageRanges, QPainter, QPixmap, QPrintDialog, QPrinter, QPrinterInfo, QProgressDialog, QPushButton, QRect, QScrollArea, QShortcut, QSpinBox, QVBoxLayout, Qt
+
+def app_print_dialog(parent, printer, total):
+    """Our own print options, without the Windows 11 dialog."""
+    dialog = QDialog(parent)
+    dialog.setWindowTitle("Imprimer")
+    form = QFormLayout(dialog)
+    name, paper, turn, sides = QComboBox(), QComboBox(), QComboBox(), QComboBox()
+    name.addItems(QPrinterInfo.availablePrinterNames())
+    if not name.count():
+        QMessageBox.warning(parent, "Impression", "Aucune imprimante trouvée.")
+        return False
+
+    def fill_paper():
+        info = QPrinterInfo.printerInfo(name.currentText())
+        paper.clear()
+        for size in info.supportedPageSizes():
+            paper.addItem(size.name(), size)
+        paper.setCurrentIndex(max(0, paper.findText(info.defaultPageSize().name())))
+    name.currentTextChanged.connect(fill_paper)
+    name.setCurrentText(QPrinterInfo.defaultPrinterName())
+    fill_paper()
+    turn.addItem("Portrait", QPageLayout.Portrait)
+    turn.addItem("Paysage", QPageLayout.Landscape)
+    for text, value in (("Recto", QPrinter.DuplexNone), ("Recto verso, bord long", QPrinter.DuplexLongSide),
+                        ("Recto verso, bord court", QPrinter.DuplexShortSide)):
+        sides.addItem(text, value)
+    copies, gray = QSpinBox(minimum=1, maximum=99), QCheckBox()
+    copies.setValue(printer.copyCount())
+    first = QSpinBox(minimum=1, maximum=total)
+    last = QSpinBox(minimum=1, maximum=total, value=total)
+    for text, widget in (("Imprimante", name), ("Papier", paper), ("Orientation", turn), ("Côtés", sides),
+                         ("Copies", copies), ("Noir et blanc", gray), ("De la page", first), ("À la page", last)):
+        form.addRow(text, widget)
+    buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+    buttons.accepted.connect(dialog.accept)
+    buttons.rejected.connect(dialog.reject)
+    form.addRow(buttons)
+    if dialog.exec() != QDialog.Accepted:
+        return False
+    printer.setPrinterName(name.currentText())
+    if paper.currentData():
+        printer.setPageSize(paper.currentData())
+    printer.setPageOrientation(turn.currentData())
+    printer.setDuplex(sides.currentData())
+    printer.setCopyCount(copies.value())
+    printer.setColorMode(QPrinter.GrayScale if gray.isChecked() else QPrinter.Color)
+    ranges = QPageRanges()
+    ranges.addRange(first.value(), max(first.value(), last.value()))
+    printer.setPageRanges(ranges)
+    return True
+
+def progress(parent, text, total):
+    box = QProgressDialog(text, "Annuler", 0, total, parent)
+    box.setWindowModality(Qt.WindowModal)
+    box.setMinimumDuration(0)
+    box.setValue(0)
+    return box
+
+def page_image(path, n, dpi, gray):
+    with pymupdf.open(path) as pdf:
+        pix = pdf[n].get_pixmap(dpi=dpi, alpha=False, colorspace=pymupdf.csGRAY if gray else pymupdf.csRGB)
+    fmt = QImage.Format_Grayscale8 if gray else QImage.Format_RGB888
+    return QImage(pix.samples, pix.width, pix.height, pix.stride, fmt).copy()
+
+def fitted(image, area):
+    size = image.size().scaled(area.size(), Qt.KeepAspectRatio)
+    return QRect(area.topLeft(), size)
+
+def impose(pages, mode):
+    """Printed sides, each a list of cells. mode: "one", "two" or "book"."""
+    if mode == "one":
+        return [[p] for p in pages]
+    units = []
+    for page in pages:  # "two" keeps copies of a document together; "book" keeps each copy apart
+        if not units or page[0] != units[-1][-1][0] or (mode == "book" and page[1] == 0):
+            units.append([])
+        units[-1].append(page)
+    sides = []
+    for unit in units:
+        if mode == "two":
+            sides += [(unit[i:i + 2] + [None])[:2] for i in range(0, len(unit), 2)]
+        else:
+            unit = unit + [None] * (-len(unit) % 4)
+            n = len(unit)
+            for i in range(n // 4):
+                sides += [[unit[n - 1 - 2 * i], unit[2 * i]], [unit[2 * i + 1], unit[n - 2 - 2 * i]]]
+    return sides
+
+def filter_print_pages(pages, corrected_pages, content):
+    if content == "all":
+        return pages
+    if content == "answers":
+        return [page for page in pages if page[1] + 1 in corrected_pages.get(str(page[0]), set())]
+    return [page for page in pages if page[1] + 1 not in corrected_pages.get(str(page[0]), set())]
+
+def draw_side(painter, area, cells, dpi, gray):
+    width = area.width() // len(cells)
+    for i, item in enumerate(cells):
+        if item:
+            image = page_image(*item, dpi, gray)
+            cell = QRect(area.x() + i * width, area.y(), width, area.height())
+            target = fitted(image, cell)
+            target.moveCenter(cell.center())
+            painter.drawImage(target, image)
+
+class Preview(QDialog):
+    """Renders only the sheet on screen."""
+    def __init__(self, parent, paths, corrected_pages=None):
+        super().__init__(parent)
+        self.setWindowTitle("Aperçu avant impression")
+        self.resize(800, 900)
+        self.corrected_pages = corrected_pages or {}
+        self.pages = []
+        for path in paths:
+            with pymupdf.open(path) as pdf:
+                self.pages += [(path, n) for n in range(len(pdf))]
+        self.printer = QPrinter(QPrinter.HighResolution)  # native format
+        self.sheet = QSpinBox(minimum=1, prefix="Page ")
+        self.zoom = QSpinBox(minimum=50, maximum=300, value=100, singleStep=25, suffix=" %")
+        self.count = QLabel()
+        self.mode = QComboBox()
+        for text, value in (("1 page par face", "one"), ("2 pages par face", "two"), ("Livret", "book")):
+            self.mode.addItem(text, value)
+        self.content = QComboBox()
+        for text, value in (("Tout", "all"), ("Exercices", "exercises"), ("Corrigé", "answers")):
+            self.content.addItem(text, value)
+        self.copies = QSpinBox(minimum=1, maximum=99)
+        self.set_default_copies()
+        self.content.currentIndexChanged.connect(self.set_default_copies)
+        self.canvas = QLabel(alignment=Qt.AlignCenter)
+        scroll = QScrollArea(widgetResizable=True)
+        scroll.setWidget(self.canvas)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(14, 14, 14, 14)
+        layout.setSpacing(10)
+        bar = QHBoxLayout()
+        bar.setSpacing(8)
+        bar.addWidget(self.mode)
+        bar.addWidget(QLabel("Imprimer :"))
+        for widget in (self.content, self.sheet, self.count, self.zoom):
+            bar.addWidget(widget)
+        bar.addStretch()
+        bar.addWidget(QLabel("Copies :"))
+        bar.addWidget(self.copies)
+        layout.addLayout(bar)
+        layout.addWidget(scroll)
+        nav = QHBoxLayout()
+        nav.setSpacing(10)
+        for text, step in (("◀ Page précédente", -1), ("Page suivante ▶", 1)):
+            arrow = QPushButton(text, autoDefault=False)
+            arrow.clicked.connect(lambda _, step=step: self.sheet.stepBy(step))
+            nav.addWidget(arrow)
+        nav.addStretch()
+        button = QPushButton("Imprimer…")
+        button.setObjectName("primary")
+        button.setMinimumWidth(140)
+        button.clicked.connect(self.start)
+        nav.addWidget(button)
+        layout.addLayout(nav)
+        for box in (self.sheet, self.zoom):
+            box.valueChanged.connect(self.show_sheet)
+        self.mode.currentIndexChanged.connect(self.show_sheet)
+        self.content.currentIndexChanged.connect(self.show_sheet)
+        QShortcut(keys("print"), self, self.start)
+        QShortcut(keys("close"), self, self.reject)
+        self.show_sheet()
+
+    def set_default_copies(self, *_):
+        """Class size or a single copy, as chosen in the settings for this content."""
+        per_student = CFG[f"copies_{self.content.currentData()}"] == "students"
+        self.copies.setValue(CFG["students"] if per_student else 1)
+
+    def selected_pages(self):
+        return filter_print_pages(self.pages, self.corrected_pages, self.content.currentData())
+
+    def parent_report(self, path):
+        widget = self.parent()
+        while widget and not hasattr(widget, "report"):
+            widget = widget.parent()
+        if widget:
+            widget.report(path)
+
+    def show_sheet(self):
+        mode = self.mode.currentData()
+        self.printer.setPageOrientation(QPageLayout.Portrait if mode == "one" else QPageLayout.Landscape)
+        pages = self.selected_pages()
+        plan = impose(pages, mode)
+        self.sheet.setMaximum(max(1, len(plan)))
+        self.count.setText(f"sur {len(plan)}")
+        layout = self.printer.pageLayout()
+        full, paint = layout.fullRectPoints(), layout.paintRectPoints()
+        scale = 550 * self.zoom.value() / 100 / full.width()
+        paper = QPixmap(int(full.width() * scale), int(full.height() * scale))
+        paper.fill(Qt.white)
+        item = plan[self.sheet.value() - 1] if plan else None
+        if item:
+            try:
+                area = QRect(int(paint.x() * scale), int(paint.y() * scale), int(paint.width() * scale), int(paint.height() * scale))
+                painter = QPainter(paper)
+                draw_side(painter, area, item, int(72 * scale) + 1, False)
+                painter.end()
+                if font_trouble():
+                    self.parent_report(next(c for c in item if c)[0])
+            except Exception as error:
+                self.count.setText(f"Aperçu impossible : {error}")
+        self.canvas.setPixmap(paper)
+
+    def start(self):
+        pages = self.selected_pages()
+        if not pages:
+            return QMessageBox.warning(self, "Impression", "Aucune page à imprimer.")
+        self.printer.setCopyCount(self.copies.value())
+        if CFG["print_dialog"] == "app":
+            if app_print_dialog(self, self.printer, len(pages)) and self.send(self.printer):
+                self.accept()
+            return
+        dialog = QPrintDialog(self.printer, self)
+        dialog.setMinMax(1, len(pages))
+        dialog.setOption(QPrintDialog.PrintPageRange, True)
+        if dialog.exec() == QDialog.Accepted and self.send(self.printer):
+            self.accept()
+
+    def sheets(self, printer):
+        """Sides to draw, following the dialog's choices; None is a blank back side."""
+        ranges = printer.pageRanges()
+        chosen = [page for number, page in enumerate(self.selected_pages(), 1) if ranges.isEmpty() or ranges.contains(number)]
+        duplex = printer.duplex() != QPrinter.DuplexNone
+        out, before = [], None
+        for side in impose(chosen, self.mode.currentData()):
+            first = next((c for c in side if c), None)
+            new = first and before and (first[0] != before[0] or (first[1] == 0 and self.mode.currentData() == "one"))
+            if duplex and new and len(out) % 2:
+                out.append(None)
+            out.append(side)
+            before = next((c for c in reversed(side) if c), before)
+        if not printer.supportsMultipleCopies() and printer.copyCount() > 1:
+            if printer.collateCopies():
+                if duplex and len(out) % 2:
+                    out.append(None)
+                out = out * printer.copyCount()
+            else:
+                out = [page for page in out for _ in range(printer.copyCount())]
+        return out
+
+    def send(self, printer):
+        gray = printer.colorMode() == QPrinter.GrayScale
+        if self.mode.currentData() != "one":
+            printer.setPageOrientation(QPageLayout.Landscape)
+        if self.mode.currentData() == "book":
+            printer.setDuplex(QPrinter.DuplexShortSide)
+        sheets = self.sheets(printer)
+        if not sheets:
+            QMessageBox.warning(self, "Impression", "Aucune page dans l’intervalle choisi.")
+            return False
+        painter, box, ok = QPainter(), progress(self, "Impression…", len(sheets)), False
+        try:
+            if not painter.begin(printer):
+                raise RuntimeError("L’imprimante n’a pas pu démarrer.")
+            for done, item in enumerate(sheets):
+                QApplication.processEvents()
+                if box.wasCanceled():
+                    printer.abort()
+                    return False
+                if done and not printer.newPage():
+                    raise RuntimeError("Impossible d’ajouter une page.")
+                if item:
+                    draw_side(painter, painter.viewport(), item, 200, gray)
+                    if font_trouble():
+                        self.parent_report(next(c for c in item if c)[0])
+                box.setValue(done + 1)
+            ok = True
+        except Exception as error:
+            QMessageBox.warning(self, "Impression", f"Échec de l’impression.\n{error}")
+        finally:
+            if painter.isActive():
+                painter.end()
+            box.close()
+        return ok
+
+def print_files(parent, paths, corrected_pages=None):
+    try:
+        dialog = Preview(parent, paths, corrected_pages)
+    except Exception as error:
+        return QMessageBox.warning(parent, "Impression", f"Aperçu impossible.\n{error}")
+    dialog.exec()
+    dialog.deleteLater()

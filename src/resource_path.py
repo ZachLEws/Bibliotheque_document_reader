@@ -1,3 +1,4 @@
+# Path from repository root: src/resource_path.py
 import sys
 from pathlib import Path
 

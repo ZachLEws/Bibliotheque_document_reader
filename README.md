@@ -16,6 +16,12 @@ macOS versions using `.github/workflows/build.yml`.
 The application icon is set from `assets\images\biblio.icns`; Windows uses its
 generated `.ico` counterpart.
 
+## Run from source
+
+From the repository root, install `requirements.txt`, then launch with either
+`py main.py` or `py -m bureau`. The original `src\main.py` entry point remains
+available for existing build and launch commands.
+
 GitHub Actions runs only when a version tag such as `v1.0.0` is pushed; pushes
 to branches and manual dispatches do not start builds. Each platform builds and
 attaches its installer independently, and the GitHub Release appears when the
@@ -37,8 +43,8 @@ intended to run on newer Apple Silicon Macs, including M4 systems.
 ## Runtime folders
 
 - **Bundled resources:** PyInstaller's application resource directory contains
-  `index.json` and `assets\`. They are read through `resource_path.py`; they are
-  never used for writable application state.
+  `index.json` and `assets\`. They are read through `bureau.paths.resource_path`;
+  they are never used for writable application state.
 - **Default library:** On first launch, the app creates a `Bibliotheque\`
   folder inside the Windows Documents location reported by Qt, with
   `index.json` (copied from the bundled index) and `bibliothèque\` for PDFs.

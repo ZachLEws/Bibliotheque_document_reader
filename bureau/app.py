@@ -1,0 +1,1925 @@
+"""Main application window and process startup."""
+# Path from repository root: bureau/app.py
+import hashlib
+import json
+import multiprocessing
+import os
+import re
+import shutil
+import sqlite3
+import sys
+import tempfile
+import time
+import zipfile
+from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
+
+from rapidfuzz import fuzz, process
+from ._qt import (
+    QAbstractItemView, QApplication, QCheckBox, QColor, QColorDialog, QComboBox, QDesktopServices, QDialog,
+    QDialogButtonBox, QFile, QFileDialog, QFontDatabase, QFormLayout, QGridLayout, QHBoxLayout, QIcon,
+    QInputDialog, QItemSelectionModel, QKeySequence, QKeySequenceEdit, QLabel, QLineEdit, QListView, QListWidget,
+    QListWidgetItem, QMenu, QMessageBox, QPalette, QPdfDocument, QPdfView, QPixmap, QPlainTextEdit, QPoint, QPointF,
+    QProgressBar, QPushButton, QScrollArea, QSettings, QShortcut, QSize, QSlider, QSpinBox, QSplitter,
+    QStandardItem, QStandardItemModel, QTabWidget, QTimer, QUrl, QVBoxLayout, QWidget, Qt,
+)
+from .constants import ACTIONS, BUILTIN, BUTTONS, CMD, COLORS, DOC, HEADER, LEVEL, LEVELS, SETTINGS, SUBJECT_COLORS
+from .paths import cache_path, create_default_library, find_root, nfc, norm, resource_path
+from .config import BASE_LOOK, CFG, DEFAULTS, build_stylesheet, contrast, default_label, keys, label, load_settings, order, scheme, scheme_names, shortcut_problem, subject_color
+from .indexing import index_job, pymupdf, tesseract_status, work
+from .models import Delegate, FlowLayout, read_backup
+from .viewer import Viewer
+from .planner import Planner
+from .agenda import merge_week
+from .dialogs import ImportDialog
+from .printing import page_image, print_files, progress
+from .view import View
+
+class Library(QWidget):
+    def __init__(self, root):
+        super().__init__()
+        self.start_folder = root
+        if not (root / "index.json").exists():
+            root = root / "ressources"
+        self.root = root
+        self.lib = lib = next(p for p in root.iterdir() if nfc(p.name) == nfc("bibliothèque"))
+        self.cache = cache_path(root)
+        self.cache.mkdir(parents=True, exist_ok=True)
+        self.settings = QSettings("bibliotheque", "bureau")
+        self.favs = set(json.loads(self.settings.value("favs", "[]")))
+        self.recent = json.loads(self.settings.value("recent", "[]"))
+        self.opened = set(json.loads(self.settings.value("opened", "[]")))
+        load_settings(self.settings)
+        self.size_px = CFG["size"]
+        self.docs, self.words, self.pixmaps, self.queue, self.running, self.hits = [], {}, {}, {}, {}, {}
+        self.lists = json.loads(self.settings.value("lists", "{}"))
+        self.copies = json.loads(self.settings.value("copies", "{}"))
+        self.temp, self.filter_key, self.picked, self.terms = set(), None, set(), set()
+        self.opens = json.loads(self.settings.value("opens", "{}"))
+        self.planner = json.loads(self.settings.value("planner", "{}"))
+        self.agenda = json.loads(self.settings.value("agenda", "{}"))
+        self.planner_window = None
+        self.open_database()
+
+        self.search = QLineEdit(placeholderText="Chercher un titre, un mot, une matière…", clearButtonEnabled=True)
+        self.search.setMinimumHeight(34)
+        self.year, self.cycle, self.subject = QComboBox(), QComboBox(), QComboBox()
+        self.year.addItem("Toutes les années", "")
+        for n in range(1, 7):
+            self.year.addItem(f"{n}{'re' if n == 1 else 'e'} année", str(n))
+        for value in ("préscolaire", "petite_enfance", "autres"):
+            self.year.addItem(label(value), value)
+        for text, value in (("Primaire et secondaire", ""), ("Primaire", "primaire"), ("Secondaire", "secondaire")):
+            self.cycle.addItem(text, value)
+        self.subject.addItem("Toutes les matières", "")
+
+        self.view = View()
+        self.view.setObjectName("covers")
+        self.scheme_name = "Clair"
+        self.view.setViewMode(QListView.IconMode)
+        self.view.setMovement(QListView.Static)
+        self.view.setDragDropMode(QAbstractItemView.DragOnly)  # after setMovement, which disables dragging
+        self.view.setResizeMode(QListView.Adjust)
+        self.view.setVerticalScrollMode(QListView.ScrollPerPixel)
+        self.view.setMouseTracking(True)
+        self.view.setEditTriggers(QListView.NoEditTriggers)
+        self.view.setItemDelegate(Delegate(self))
+        self.view.clicked.connect(self.clicked)
+        self.view.setSelectionMode(QListView.ExtendedSelection)
+        self.view.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.view.customContextMenuRequested.connect(self.menu)
+
+        bar = QHBoxLayout()
+        bar.setSpacing(8)
+        bar.addWidget(self.search, 1)
+        self.students = QSpinBox(minimum=1, maximum=99, value=CFG["students"])
+        self.students.setMinimumHeight(34)
+        self.students.setToolTip("Nombre d’élèves, utilisé pour le nombre de copies à l’impression")
+        self.students.valueChanged.connect(lambda v: self.set_setting("students", v))
+        bar.addWidget(QLabel("Élèves :"))
+        bar.addWidget(self.students)
+        self.sort = QComboBox()
+        for text, value in (("Trier : titre", "title"), ("Trier : date d’ajout", "added"), ("Trier : plus ouverts", "opens")):
+            self.sort.addItem(text, value)
+        self.sort.setCurrentIndex(max(0, self.sort.findData(CFG["sort"])))
+        filters = FlowLayout()
+        for box in (self.year, self.cycle, self.subject, self.sort):
+            box.setSizeAdjustPolicy(QComboBox.AdjustToContents)
+            filters.addWidget(box)
+            box.currentIndexChanged.connect(self.refresh)
+        self.sort.currentIndexChanged.connect(lambda: self.set_setting("sort", self.sort.currentData()))
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(14, 14, 14, 14)
+        layout.setSpacing(10)
+        layout.addLayout(bar)
+        layout.addLayout(filters)
+        self.tools = tools = FlowLayout()
+        self.controls = {}
+        for key, action in (("panel", self.toggle_panel), ("clear", self.clear), ("expand", lambda: self.expand(True)),
+                            ("collapse", lambda: self.expand(False)), ("print", self.print_selection),
+                            ("export", self.export), ("plist", self.choose_list), ("planner", self.show_planner),
+                            ("importzip", self.import_zip), ("backup", self.backup), ("addpdf", self.add_pdfs),
+                            ("restore", self.restore),
+                            ("dark", self.toggle_dark), ("settings", self.open_settings)):
+            self.controls[key] = button = QPushButton(BUTTONS[key], self)
+            button.clicked.connect(lambda _, a=action: a())
+        sizer = QWidget()
+        row = QHBoxLayout(sizer)
+        row.setContentsMargins(6, 2, 6, 2)
+        row.setSpacing(6)
+        slider = QSlider(Qt.Horizontal, minimum=100, maximum=300, value=self.size_px)
+        slider.setFixedWidth(140)
+        slider.valueChanged.connect(lambda v: self.set_setting("size", v))
+        self.slider = slider
+        row.addWidget(QLabel("Taille"))
+        row.addWidget(slider)
+        self.controls["size"] = sizer
+        self.build_toolbar()
+        self.bar = QProgressBar(format="Indexation : %v / %m")
+        self.bar.hide()
+        layout.addWidget(self.bar)
+        self.empty = QLabel("Aucun résultat. Essaie un autre mot ou efface les filtres.", alignment=Qt.AlignCenter)
+        self.empty.setStyleSheet("padding: 24px; font-size: 14px; opacity: 0.85;")
+        layout.addWidget(self.empty)
+        self.panel = QScrollArea(widgetResizable=True, minimumWidth=280)
+        self.panel.setVisible(self.settings.value("panel", "0") == "1")
+        self.previewed = None
+        self.preview_delay = QTimer(self, singleShot=True, interval=150, timeout=self.show_preview)
+        split = QSplitter()
+        split.setHandleWidth(8)
+        split.addWidget(self.view)
+        split.addWidget(self.panel)
+        split.setStretchFactor(0, 1)
+        layout.addWidget(split, 1)
+        layout.addLayout(tools)
+        self.setAcceptDrops(True)
+        self.search.setAcceptDrops(False)
+        self.delay = QTimer(self, singleShot=True, interval=200, timeout=self.refresh)
+        self.search.textChanged.connect(lambda: self.delay.start())
+        self.scan()
+        for name, box in (("year", self.year), ("cycle", self.cycle), ("subject", self.subject)):
+            box.setCurrentIndex(max(0, box.findData(self.settings.value(name, "") if CFG["restore_search"] else "")))
+        QShortcut(QKeySequence(Qt.Key_Escape), self, self.search.clear)
+        for key in (Qt.Key_Return, Qt.Key_Enter):
+            QShortcut(QKeySequence(key), self.view, lambda: self.open(self.view.currentIndex()), context=Qt.WidgetShortcut)
+        self.search.returnPressed.connect(self.focus_first)
+        if not BASE_LOOK:
+            BASE_LOOK.extend([QApplication.palette(), QApplication.style().name(), QApplication.font()])
+        self.light, self.light_style, self.font_base = BASE_LOOK
+        self.system_dark = self.light.color(QPalette.Window).lightness() < 128
+        self.apply_theme()
+        self.apply_text()
+        self.shortcuts = {}
+        for action, run in (("search", lambda: (self.search.setFocus(), self.search.selectAll())), ("print", self.print_selection),
+                            ("settings", self.open_settings), ("panel", self.toggle_panel), ("clear", self.clear),
+                            ("expand", lambda: self.expand(True)), ("collapse", lambda: self.expand(False)),
+                            ("export", self.export), ("dark", self.toggle_dark)):
+            self.shortcuts[action] = QShortcut(keys(action), self, lambda run=run: run())
+        self.thumbs = QTimer(self, interval=50, timeout=self.render)
+        self.collector = QTimer(self, interval=500, timeout=self.collect)
+        self.collector.start()
+        self.watcher = QTimer(self, interval=5000, timeout=self.check_folder)
+        self.watcher.start()
+        if CFG["restore_search"]:
+            self.search.setText(self.settings.value("query", ""))
+        self.refresh()
+        if CFG["sections"] != "restore":
+            self.expand(CFG["sections"] == "open")
+        hints = QApplication.styleHints()
+        if hasattr(hints, "colorSchemeChanged"):
+            hints.colorSchemeChanged.connect(self.apply_theme_auto)
+        if self.settings.value("geometry"):
+            self.restoreGeometry(self.settings.value("geometry"))
+
+    def add_words(self, i, text):
+        for w in text.split():
+            self.words.setdefault(w, set()).add(i)
+
+    def open_database(self):
+        self.db = sqlite3.connect(self.cache / "library.db")
+        if self.db.execute("PRAGMA user_version").fetchone()[0] != 2:  # one-time re-index
+            self.db.executescript("DROP TABLE IF EXISTS vocab; DROP TABLE IF EXISTS pages;"
+                                  "DROP TABLE IF EXISTS files; PRAGMA user_version = 2;")
+        self.db.execute("PRAGMA journal_mode=WAL")
+        self.db.executescript("""
+          CREATE TABLE IF NOT EXISTS ocr(name TEXT, hash TEXT, page INTEGER, body TEXT);
+          CREATE TABLE IF NOT EXISTS files(name TEXT PRIMARY KEY, mtime INTEGER, first INTEGER, last INTEGER);
+          CREATE VIRTUAL TABLE IF NOT EXISTS pages USING fts5(name UNINDEXED, page UNINDEXED, body,
+            tokenize='unicode61 remove_diacritics 2');
+          CREATE VIRTUAL TABLE IF NOT EXISTS vocab USING fts5vocab(pages, 'row');""")
+        columns = [r[1] for r in self.db.execute("PRAGMA table_info(files)")]
+        for column in ("hash TEXT", "failed INTEGER DEFAULT 0"):
+            if column.split()[0] not in columns:
+                self.db.execute("ALTER TABLE files ADD COLUMN " + column)
+        self.pool, self.painter_pool = ProcessPoolExecutor(2), ProcessPoolExecutor(2)
+        self.jobs, self.tries, self.total = {}, {}, 0
+        self.retry, self.reported = {}, set()
+        self.saved = time.monotonic()
+
+    def signature(self):
+        with os.scandir(self.lib) as entries:
+            found = {e.name: (e.stat().st_mtime_ns, e.stat().st_size, getattr(e.stat(), "st_birthtime", e.stat().st_ctime)) for e in entries if e.name.lower().endswith(".pdf") and not e.name.startswith("._")}
+        found["index.json"] = (self.root / "index.json").stat().st_mtime_ns,
+        return found
+
+    def report(self, path):
+        if path.name not in self.reported:
+            self.reported.add(path.name)
+            print(f"Problème de police (à vérifier à l’écran et à l’impression) : {path.name}", flush=True)
+
+    def paint_submit(self, *args):
+        try:
+            return self.painter_pool.submit(*args)
+        except RuntimeError:  # a worker crashed: start a new pool
+            self.painter_pool = ProcessPoolExecutor(2)
+            return self.painter_pool.submit(*args)
+
+    def check_folder(self):
+        for key in list(self.retry):
+            self.submit(self.retry.pop(key), "retry after locked file")
+        try:
+            if self.signature() != self.seen:
+                self.tries.clear()
+                self.scan()
+                self.redraw()
+        except OSError:
+            pass  # file being moved: try again at the next tick
+
+    def scan(self):
+        seen, meta = self.signature(), {}
+        try:
+            for v in json.loads((self.root / "index.json").read_text(encoding="utf-8")).values():
+                if isinstance(v, dict):
+                    meta.update({nfc(f): v for f in v["fichiers"]})
+        except ValueError:
+            if self.filter_key:
+                return  # index.json is being written
+            raise
+        self.seen, self.docs, self.words = seen, [], {}
+        try:
+            self.edits = json.loads((self.root / "modifications.json").read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            self.edits = {}
+        except (OSError, ValueError):
+            self.edits = None  # unreadable: never overwrite it
+        for filename in sorted((n for n in seen if n != "index.json"), key=norm):
+            path, mtime = self.lib / filename, seen[filename][0]
+            mine = (self.edits or {}).get(nfc(filename), {})
+            saved_corrections = mine.get("corrige_pages", [])
+            corrected_pages = {page for page in saved_corrections if type(page) is int} if isinstance(saved_corrections, list) else set()
+            info = {**meta.get(nfc(filename), {}), **mine}
+            title = re.sub(r"_\d+$", "", nfc(path.stem)).replace("_", " ").replace("-", " ")
+            title = mine.get("title") or title
+            levels, subjects = info.get("niveaux") or ["autres"], info.get("matieres") or ["autres"]
+            years = [f"{n}{'re 1ere' if n == '1' else 'e'} annee" for n in (l.rsplit("_", 1)[-1] for l in levels) if n.isdigit()]
+            years += norm(" ".join([title, *mine.get("tags", []), mine.get("notes", "")])).split()
+            self.docs.append(dict(path=path, key=nfc(filename), mtime=mtime, png=self.cache / f"{path.stem}.{mtime}.png",
+                                  added=seen[filename][2], meta=set(norm(" ".join([*levels, *subjects, *years])).split()), title=title, levels=levels, subjects=subjects, name=set(norm(title).split()),
+                                  corrige_pages=corrected_pages))
+            self.add_words(len(self.docs) - 1, norm(" ".join([path.stem, *levels, *subjects, *years])))
+        self.number = {d["key"]: i for i, d in enumerate(self.docs)}
+
+        valid = {d["png"].name for d in self.docs}
+        for png in self.cache.glob("*.png"):
+            if re.fullmatch(r".*\.\d{12,}\.png", png.name) and png.name not in valid:
+                png.unlink(missing_ok=True)
+        known = {r[0]: r[1:] for r in self.db.execute("SELECT name, mtime, hash, failed FROM files")}
+        gone = [n for n in known if n not in self.number]
+        for name in gone:
+            self.forget(name)
+        if gone:
+            self.db.execute("INSERT INTO pages(pages) VALUES ('optimize')")  # purge vocabulary
+        self.db.commit()
+        for d in self.docs:
+            row = known.get(d["key"])
+            if row is None:
+                self.submit(d, "new")
+            elif row[0] != d["mtime"]:
+                self.submit(d, "previously failed, file changed" if row[2] else "modified date changed", row[1])
+            elif row[1] is None:
+                self.submit(d, "previously locked" if row[2] else None)  # entry from the old version: only record its hash
+
+        current = self.subject.currentData()
+        self.subject.blockSignals(True)
+        self.subject.clear()
+        self.subject.addItem("Toutes les matières", "")
+        for s in sorted({s for d in self.docs for s in d["subjects"]}):
+            self.subject.addItem(default_label(s), s)
+        self.subject.setCurrentIndex(max(0, self.subject.findData(current)))
+        self.subject.blockSignals(False)
+        if self.planner_window:
+            self.planner_window.fill()
+
+    def forget(self, name):
+        row = self.db.execute("SELECT first, last FROM files WHERE name = ?", (name,)).fetchone()
+        if row:
+            self.db.execute("DELETE FROM pages WHERE rowid BETWEEN ? AND ?", row)
+            self.db.execute("DELETE FROM files WHERE name = ?", (name,))
+
+    def submit(self, d, reason, old_hash=None):
+        old = self.jobs.get(d["key"])
+        if old and old[0]["mtime"] == d["mtime"]:
+            return
+        if reason:
+            print(f"Indexing {d['key']}: {reason}", flush=True)
+        args = (index_job, str(d["path"]), str(self.cache / "library.db"), d["key"], old_hash, reason is None, CFG["ocr"])
+        try:
+            job = self.pool.submit(*args)
+        except RuntimeError:  # a worker crashed: start a new pool
+            self.pool = ProcessPoolExecutor(2)
+            job = self.pool.submit(*args)
+        self.jobs[d["key"]] = d, job, reason, old_hash
+        if reason:
+            self.total += 1
+
+    def collect(self):
+        for key, (d, job, reason, old_hash) in list(self.jobs.items()):
+            if not job.done():
+                continue
+            del self.jobs[key]
+            try:
+                digest, pages, warned = job.result()
+            except Exception:  # the worker died, not necessarily because of this file
+                self.tries[key] = self.tries.get(key, 0) + 1
+                if self.tries[key] < 3:
+                    self.submit(d, reason, old_hash)
+                continue
+            if key not in self.number:
+                continue
+            if digest is None:
+                self.retry[key] = d
+                continue
+            if warned:
+                self.report(d["path"])
+            if pages == "same":
+                self.db.execute("UPDATE files SET mtime=?, hash=? WHERE name=?", (d["mtime"], digest, key))
+            else:
+                self.forget(key)
+                first = last = None
+                if pages is not None:
+                    first = self.db.execute("SELECT coalesce(max(last), 0) + 1 FROM files").fetchone()[0]
+                    last = first + len(pages) - 1
+                    self.db.executemany("INSERT INTO pages(rowid, name, page, body) VALUES (?, ?, ?, ?)",
+                                        [(first + n, key, n, t) for n, t in enumerate(pages)])
+                self.db.execute("INSERT INTO files VALUES (?,?,?,?,?,?)",
+                                (key, d["mtime"], first, last, digest, int(pages is None)))
+                self.db.execute("DELETE FROM ocr WHERE name=?", (key,))
+            self.db.commit()  # saved as soon as it is done
+        left = sum(1 for j in self.jobs.values() if j[2])
+        if not left:
+            self.total = 0
+        self.bar.setVisible(bool(left))
+        self.bar.setMaximum(max(1, self.total))
+        self.bar.setValue(self.total - left)
+
+    def lookup(self, word):
+        self.terms.add(word)
+        self.current.add(word)
+        ids = set().union(*(v for k, v in self.words.items() if word == k or (len(word) > 2 and word in k)))
+        sql = "SELECT name, page, snippet(pages, 2, '', '', '…', 12) FROM pages WHERE pages MATCH ?" + ("" if CFG["content"] else " AND 0")
+        for name, page, text in self.db.execute(sql, (f'"{word}"*',)):
+            if name in self.number:
+                ids.add(self.number[name])
+                self.hits.setdefault(self.number[name], (page, " ".join(text.split())))
+        return ids
+
+    def matches(self, query):
+        """Every word must match; typo correction only when a word finds nothing."""
+        self.hits, self.terms, found, self.variants = {}, set(), None, {}
+        for w in query.split():
+            self.current = self.variants[w] = set()
+            ids = self.lookup(w)
+            if not ids and len(w) > 3 and CFG["typos"]:
+                vocab = set(self.words)
+                if CFG["content"]:
+                    vocab |= {r[0] for r in self.db.execute("SELECT term FROM vocab")}
+                for close, *_ in process.extract(w, vocab, scorer=fuzz.ratio, score_cutoff=75, limit=10):
+                    ids |= self.lookup(close)
+            found = ids if found is None else found & ids
+        return found
+
+    def score(self, i, query):
+        """(tier, number of inexact words, title length): smaller is better."""
+        d = self.docs[i]
+        title = norm(d["title"])
+        words = title.split()
+        if title == query:
+            return 1, 0, 0
+        in_title, inexact = 0, 0
+        for w in query.split():
+            exact = w in words
+            partial = any(v in t if len(v) > 2 else v == t for v in self.variants[w] for t in words)
+            in_title += exact or partial
+            inexact += not (exact or (not partial and w in d["meta"]))
+        total = len(query.split())
+        if in_title == total:
+            return 2, inexact, len(title)
+        if in_title:
+            return 3, inexact, total - in_title
+        in_meta = any(v in m for vs in self.variants.values() for v in vs for m in d["meta"])
+        return (4 if in_meta else 5), inexact, 0
+
+    def refresh(self):
+        self.delay.stop()
+        query = norm(self.search.text())
+        year, cycle, subject = (b.currentData() for b in (self.year, self.cycle, self.subject))
+        key = (query, year, cycle, subject)
+        new_filter = key != self.filter_key
+        if new_filter:
+            self.filter_key, self.temp, self.picked = key, set(), set()
+        typed = re.search(r"\b([1-6]) ?(?:re|ere|er|e|eme) annee\b", query)
+        if typed:
+            query, year = query.replace(typed[0], "").strip(), year or typed[1]
+        ids = self.matches(query)
+        query = " ".join(query.split())
+        scores = {}
+        if ids is None:
+            order_by = self.sort.currentData()
+            ids = list(range(len(self.docs)))
+            if order_by == "added":
+                ids.sort(key=lambda i: -self.docs[i]["added"])
+            elif order_by == "opens":
+                ids.sort(key=lambda i: -self.opens.get(self.docs[i]["key"], 0))
+        else:
+            scores = {i: self.score(i, query) for i in ids}
+            ids = sorted(ids, key=lambda i: (scores[i], i))
+        groups, shown = {}, set()
+        for i in ids:
+            d = self.docs[i]
+            if subject and subject not in d["subjects"]:
+                continue
+            levels = [l for l in d["levels"] if (not cycle or l.startswith(cycle))
+                      and (not year or l == year or l.endswith("_" + year))]
+            if not levels:
+                continue
+            levels = [l for l in levels if l not in CFG["categories"].get("hidden", [])]
+            if not query:
+                for group, keys in ([("*fav", self.favs)] if CFG["show_fav"] else []) + ([("*recent", self.recent[:CFG["recent_count"]])] if CFG["show_recent"] else []) + [("*list:" + n, k) for n, k in self.lists.items()]:
+                    if d["key"] in keys:
+                        groups.setdefault(group, []).append(i)
+                        shown.add(i)
+            if levels:
+                shown.add(i)
+            for level in levels:
+                groups.setdefault(level, []).append(i)
+        for name, keys in self.lists.items():
+            if "*list:" + name in groups:
+                groups["*list:" + name].sort(key=lambda i: keys.index(self.docs[i]["key"]))
+        if new_filter and any(key) and len(shown) <= 60:
+            self.temp.update(groups)
+        if scores and shown and CFG["best"]:
+            groups["*best"] = [i for i in ids if i in shown][:6]
+            if new_filter:
+                self.temp.add("*best")
+        if "*recent" in groups:
+            groups["*recent"].sort(key=lambda i: self.recent.index(self.docs[i]["key"]))
+        self.shown_levels = set(groups)
+        self.empty.setVisible(not shown)
+        old, old_selection = self.view.model(), self.view.selectionModel()
+        if old and not new_filter:  # remember the selection, including in closed sections
+            rows = [old.index(r, 0) for r in range(old.rowCount())]
+            self.picked -= {self.pair(x) for x in rows}
+            self.picked |= {self.pair(x) for x in old_selection.selectedIndexes()}
+        model = QStandardItemModel(self)
+        for level in sorted(groups, key=lambda g: (g != "*best", scores[groups[g][0]] if scores else (), order(g))):
+            header = QStandardItem(f"{label(level)} ({len(groups[level])})")
+            header.setData(level, HEADER)
+            header.setSelectable(False)
+            model.appendRow(header)
+            if level in self.active:
+                for i in groups[level]:
+                    item = QStandardItem()
+                    item.setData(i, DOC)
+                    item.setData(level, LEVEL)
+                    hit = self.hits.get(i)
+                    item.setToolTip(self.docs[i]["title"] + (f"\np. {hit[0] + 1} : {hit[1]}" if hit else ""))
+                    model.appendRow(item)
+        self.view.setModel(model)
+        self.view.selectionModel().currentChanged.connect(lambda *_: self.preview_delay.start())
+        for row in range(model.rowCount()):
+            index = model.index(row, 0)
+            if not index.data(HEADER) and self.pair(index) in self.picked:
+                self.view.selectionModel().select(index, QItemSelectionModel.Select)
+        for stale in (old_selection, old):
+            if stale:
+                stale.deleteLater()
+
+    @property
+    def active(self):
+        return self.temp if self.filter_key and any(self.filter_key) else self.opened
+
+    def pair(self, index):
+        i = index.data(DOC)
+        return None if i is None or i >= len(self.docs) else (index.data(LEVEL), self.docs[i]["key"])
+
+    def toggle(self, level):
+        self.active.symmetric_difference_update({level})
+        self.redraw()
+
+    def redraw(self):
+        position = self.view.verticalScrollBar().value()
+        self.refresh()
+        self.view.doItemsLayout()
+        self.view.verticalScrollBar().setValue(position)
+
+    def clicked(self, index):
+        if self.panel.isHidden() and not QApplication.keyboardModifiers() & (Qt.ControlModifier | Qt.ShiftModifier):
+            self.open(index)
+
+    def open(self, index):
+        level = index.data(HEADER)
+        if level:
+            self.toggle(level)
+        elif index.isValid():
+            i = index.data(DOC)
+            self.open_document(i, self.hits.get(i), self.terms if self.filter_key[0] else ())
+
+    def open_document(self, i, hit=None, terms=()):
+        key = self.docs[i]["key"]
+        self.recent = [key] + [k for k in self.recent if k != key][:29]
+        self.opens[key] = self.opens.get(key, 0) + 1
+        self.save_state()
+        if CFG["open"] == "external":
+            if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.docs[i]["path"].resolve()))):
+                QMessageBox.warning(self, "Ouverture", "Impossible d’ouvrir le fichier.")
+            return self.redraw()
+        Viewer(self, self.docs[i], hit, terms).exec()
+        self.redraw()
+
+    def star(self, index):
+        """Toggle a favourite while keeping the clicked cover where it is."""
+        pair, y = self.pair(index), self.view.visualRect(index).y()
+        self.favs ^= {pair[1]}
+        self.save_state()
+        self.redraw()
+        if self.planner_window:
+            self.planner_window.fill()
+        model = self.view.model()
+        for row in range(model.rowCount()):
+            other = model.index(row, 0)
+            if self.pair(other) == pair:
+                bar = self.view.verticalScrollBar()
+                bar.setValue(bar.value() + self.view.visualRect(other).y() - y)
+                break
+
+    def toggle_fav(self, doc):
+        self.favs ^= {doc["key"]}
+        self.save_state()
+        self.view.viewport().update()
+        if self.planner_window:
+            self.planner_window.fill()
+
+    def menu(self, point):
+        index = self.view.indexAt(point)
+        level = index.data(HEADER)
+        if level and level.startswith("*list:"):
+            self.list_menu(level[6:], self.view.viewport().mapToGlobal(point + QPoint(4, 4)))
+        elif index.isValid() and not level:
+            menu = QMenu(self)
+            self.document_menu(menu, index.data(DOC), [x.data(DOC) for x in self.targets(index)],
+                               index in self.view.selectedIndexes(), self)
+            group = index.data(LEVEL)
+            if group.startswith("*list:"):
+                key = self.docs[index.data(DOC)]["key"]
+                menu.addAction("Nombre d’exemplaires…", lambda: self.set_copies(group[6:], key))
+                menu.addAction("Retirer de cette liste", lambda: (self.lists[group[6:]].remove(key), self.save_state(), self.redraw()))
+            menu.exec(self.view.viewport().mapToGlobal(point + QPoint(4, 4)))
+            menu.deleteLater()
+
+    def list_menu(self, name, position):
+        menu = QMenu(self)
+        menu.addAction("Imprimer la liste", lambda: self.print_list(name))
+        menu.addAction("Renommer la liste…", lambda: self.rename_list(name))
+        menu.addAction("Réorganiser la liste…", lambda: self.reorder_list(name))
+        menu.addAction("Partager la liste (ZIP)…", lambda: self.share_list(name))
+        menu.addAction("Supprimer la liste", lambda: self.delete_list(name))
+        menu.exec(position)
+        menu.deleteLater()
+
+    def document_menu(self, menu, i, chosen, selected, parent):
+        """Actions on a document, shared by the library and the planner."""
+        menu.addAction("★ Ajouter ou retirer des favoris", lambda: (self.toggle_fav(self.docs[i]), self.redraw()))
+        menu.addAction("Imprimer la sélection" if selected else "Imprimer",
+                       lambda: self.print_paths([self.docs[x]["path"] for x in chosen], parent))
+        menu.addAction("Ajouter à une liste…", lambda: self.add_to_list(chosen, parent))
+        menu.addAction("Exporter la sélection en ZIP…" if selected else "Exporter en ZIP…",
+                       lambda: self.share_selection(chosen, parent))
+        menu.addAction("Modifier (titre, étiquettes, pages de corrigé)…", lambda: self.edit_document(i, parent))
+        menu.addAction("Mettre à la corbeille…", lambda: self.trash(
+            list(dict.fromkeys(self.docs[x]["path"] for x in chosen)), parent))
+
+    def targets(self, index):
+        chosen = self.view.selectedIndexes()
+        return sorted(chosen, key=lambda x: x.row()) if index in chosen else [index]
+
+    def save_state(self):
+        for name, value in (("favs", sorted(self.favs)), ("recent", self.recent), ("lists", self.lists), ("opens", self.opens), ("copies", self.copies),
+                            ("planner", self.planner), ("agenda", self.agenda)):
+            self.settings.setValue(name, json.dumps(value))
+        self.settings.sync()
+
+    def rename_list(self, name):
+        new, ok = QInputDialog.getText(self, "Renommer", "Nouveau nom :", text=name)
+        new = new.strip()
+        if ok and new and new != name:
+            if new in self.lists:
+                return QMessageBox.warning(self, "Renommer", "Une liste porte déjà ce nom.")
+            self.lists[new] = self.lists.pop(name)
+            self.copies[new] = self.copies.pop(name, {})
+            self.save_state()
+            self.redraw()
+
+    def delete_list(self, name):
+        if QMessageBox.question(self, "Supprimer", f"Supprimer la liste « {name} » ?") == QMessageBox.Yes:
+            self.lists.pop(name)
+            self.copies.pop(name, None)
+            self.save_state()
+            self.redraw()
+
+    def backup_data(self):
+        return {"favs": sorted(self.favs), "lists": self.lists, "copies": self.copies, "planner": self.planner, "agenda": self.agenda,
+                "students": CFG["students"]}
+
+    def backup(self):
+        target = QFileDialog.getSaveFileName(self, "Sauvegarder", "favoris-et-listes.json", "JSON (*.json)")[0]
+        if target:
+            try:
+                Path(target).write_text(json.dumps(self.backup_data(), ensure_ascii=False), encoding="utf-8")
+            except OSError as error:
+                QMessageBox.warning(self, "Sauvegarder", str(error))
+
+    def restore(self):
+        source = QFileDialog.getOpenFileName(self, "Restaurer une sauvegarde", "", "JSON (*.json)")[0]
+        if not source:
+            return
+        try:
+            data = read_backup(json.loads(Path(source).read_text(encoding="utf-8")))
+        except (OSError, ValueError, TypeError, AttributeError):
+            return QMessageBox.warning(self, "Restaurer", "Ce fichier n’est pas une sauvegarde valide.")
+        box = QMessageBox(QMessageBox.Question, "Restaurer",
+                          "Fusionner : ajoute la sauvegarde à ce que tu as déjà.\n"
+                          "Remplacer : revient exactement à la sauvegarde.", parent=self)
+        merge = box.addButton("Fusionner", QMessageBox.AcceptRole)
+        replace = box.addButton("Remplacer", QMessageBox.DestructiveRole)
+        box.addButton("Annuler", QMessageBox.RejectRole)
+        box.exec()
+        if box.clickedButton() not in (merge, replace):
+            return
+        try:  # keep a way back
+            safety = self.root / f"sauvegarde-avant-restauration-{time.time_ns()}.json"
+            safety.write_text(json.dumps(self.backup_data(), ensure_ascii=False), encoding="utf-8")
+        except OSError as error:
+            return QMessageBox.warning(self, "Restaurer", f"Rien n’a été changé.\n{error}")
+        self.apply_backup(data, box.clickedButton() is merge)
+        QMessageBox.information(self, "Restaurer", f"Sauvegarde restaurée.\nL’état précédent est dans :\n{safety}")
+
+    def apply_backup(self, data, merge):
+        """Parts missing from an older backup are left as they are."""
+        def joined(old, new):
+            return list(dict.fromkeys([*old, *new]))
+
+        if "favs" in data:
+            self.favs = set(data["favs"]) | (self.favs if merge else set())
+        if "lists" in data:
+            lists = dict(self.lists) if merge else {}
+            for name, entries in data["lists"].items():
+                lists[name] = joined(lists.get(name, []), entries)
+            self.lists = lists
+        if "copies" in data:
+            copies = {k: dict(v) for k, v in self.copies.items()} if merge else {}
+            for name, counts in data["copies"].items():
+                copies[name] = {**counts, **copies.get(name, {})}
+            self.copies = copies
+        if "planner" in data:
+            planner = {k: dict(v) for k, v in self.planner.items()} if merge else {}
+            for monday, days in data["planner"].items():
+                week = planner.setdefault(monday, {})
+                for day, entries in days.items():
+                    week[day] = joined(week.get(day, []), entries)
+            self.planner = planner
+        if "agenda" in data:
+            agenda = dict(self.agenda) if merge else {}
+            for monday, week in data["agenda"].items():
+                agenda[monday] = merge_week(agenda.get(monday, {}), week)
+            self.agenda = agenda
+        if "students" in data and not merge:
+            self.set_setting("students", data["students"])
+        self.save_state()
+        self.redraw()
+        if self.planner_window:
+            self.planner_window.fill()
+
+    def apply_theme_auto(self, *_):
+        self.apply_theme()
+
+    def system_is_dark(self):
+        hints = QApplication.styleHints()
+        if hasattr(hints, "colorScheme") and hints.colorScheme() != Qt.ColorScheme.Unknown:
+            return hints.colorScheme() == Qt.ColorScheme.Dark
+        return self.light.color(QPalette.Window).lightness() < 128
+
+    def apply_theme(self, preview=None):
+        name = preview or CFG["theme"]
+        if name == "system":
+            name = CFG["dark_scheme" if self.system_is_dark() else "light_scheme"]
+        self.scheme_name = name if name in scheme_names() else "Clair"
+        c = scheme(self.scheme_name)
+        self.dark = QColor(c["window"]).lightness() < 128
+        QApplication.setStyle("Fusion")
+        palette = QPalette(QColor(c["buttons"]), QColor(c["window"]))
+        for role, key in (("Window", "window"), ("WindowText", "text"), ("Text", "text"), ("ButtonText", "text"),
+                          ("Base", "field"), ("Button", "buttons"), ("Highlight", "selection"), ("HighlightedText", "text"),
+                          ("Midlight", "hover"), ("ToolTipBase", "field"), ("ToolTipText", "text"),
+                          ("PlaceholderText", "text"), ("Link", "accent")):
+            palette.setColor(getattr(QPalette, role), QColor(c[key]))
+        QApplication.setPalette(palette)
+        QApplication.instance().setStyleSheet(build_stylesheet(c))
+        self.view.viewport().update()
+
+    def toggle_dark(self):
+        self.set_setting("theme", "Clair" if self.dark else "Sombre")
+
+    def apply_text(self):
+        font = type(self.font_base)(self.font_base)
+        if CFG["font"]:
+            font.setFamily(CFG["font"])
+        if CFG["text"]:
+            font.setPointSize(max(7, CFG["text"]))
+        QApplication.setFont(font)
+        for widget in QApplication.allWidgets():
+            widget.setFont(font)
+
+    def build_toolbar(self):
+        while self.tools.count():
+            self.tools.takeAt(0)
+        wanted = [b for b in CFG["buttons"] if b in BUTTONS]
+        if "settings" not in wanted:
+            wanted.append("settings")
+        for key, widget in self.controls.items():
+            widget.setVisible(key in wanted)
+        for key in wanted:
+            self.tools.addWidget(self.controls[key])
+        self.tools.invalidate()
+
+    def all_subjects(self):
+        """Built-in subjects, those you added and those found in the library."""
+        cats = CFG["categories"]
+        known = (set(SUBJECT_COLORS) | set(cats.get("subjects", []))) - set(cats.get("removed", []))
+        return sorted(known | {x for d in self.docs for x in d["subjects"]} | {"autres"}, key=norm)
+
+    def matching_subject(self, name, but=None):
+        return next((x for x in self.all_subjects() if x != but and norm(x) == norm(name)), None)
+
+    def ask_subject_name(self, parent, title, current=""):
+        name, ok = QInputDialog.getText(parent, title, "Nom de la matière :", text=current)
+        if not ok:
+            return None
+        if not norm(name):
+            QMessageBox.warning(parent, title, "Le nom doit contenir des lettres ou des chiffres.")
+            return None
+        return nfc("_".join(name.replace("_", " ").split()))
+
+    def add_subject(self, parent):
+        """Ask for a new subject and save it. Returns its id (existing one if already there), or None."""
+        subject = self.ask_subject_name(parent, "Nouvelle matière")
+        if not subject:
+            return None
+        existing = self.matching_subject(subject)
+        if existing:
+            QMessageBox.information(parent, "Nouvelle matière", f"La matière « {default_label(existing)} » existe déjà.")
+            return existing
+        cats = CFG["categories"]
+        subject = next((x for x in cats.get("removed", []) if norm(x) == norm(subject)), subject)
+        self.set_setting("categories", {**cats, "subjects": [*cats.get("subjects", []), subject],
+                                        "removed": [x for x in cats.get("removed", []) if x != subject]})
+        return subject
+
+    def rename_subject(self, parent, old):
+        new = self.ask_subject_name(parent, "Renommer la matière", default_label(old))
+        if not new or new == old or new == default_label(old).replace(" ", "_"):
+            return False
+        existing = self.matching_subject(new, but=old)
+        if existing:
+            question = (f"« {default_label(existing)} » existe déjà. Fusionner « {default_label(old)} » avec elle ?")
+            if QMessageBox.question(parent, "Fusionner", question) != QMessageBox.Yes:
+                return False
+            new = existing
+        return self.replace_subject(parent, old, new)
+
+    def delete_subject(self, parent, old):
+        used = sum(old in d["subjects"] for d in self.docs)
+        question = f"Supprimer la matière « {default_label(old)} » ?"
+        if used:
+            question += (f"\n{used} document(s) l’utilisent. Ceux qui n’ont aucune autre matière iront dans « Autres »."
+                         "\nAucun PDF n’est supprimé.")
+        if QMessageBox.question(parent, "Supprimer la matière", question) != QMessageBox.Yes:
+            return False
+        return self.replace_subject(parent, old, None)
+
+    def replace_subject(self, parent, old, new):
+        """Rename (or delete, if new is None) a subject in index.json, modifications.json and the settings."""
+        if self.edits is None:
+            QMessageBox.warning(parent, "Matière", "modifications.json est illisible : corrige-le ou renomme-le.")
+            return False
+
+        def swapped(values):
+            result = list(dict.fromkeys(new if nfc(x) == nfc(old) else x for x in values))
+            result = [x for x in result if x is not None]
+            if len(result) > 1:
+                result = [x for x in result if x != "autres"]
+            return result or ["autres"]
+
+        changes = []
+        try:
+            for name in ("index.json", "modifications.json"):
+                path = self.root / name
+                if not path.exists():
+                    continue
+                data, changed = json.loads(path.read_text(encoding="utf-8")), False
+                for entry in data.values():
+                    if isinstance(entry, dict) and any(nfc(x) == nfc(old) for x in entry.get("matieres") or []):
+                        entry["matieres"], changed = swapped(entry["matieres"]), True
+                if changed:
+                    changes.append((path, data))
+            for path, data in changes:  # back up and write everything before replacing anything
+                shutil.copy2(path, path.with_name(f"{path.stem}.backup-{time.time_ns()}.json"))
+                path.with_name(path.name + ".tmp").write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+            for path, _ in changes:
+                os.replace(path.with_name(path.name + ".tmp"), path)
+        except (OSError, ValueError) as error:
+            QMessageBox.warning(parent, "Matière", f"Modification impossible.\n{error}")
+            return False
+        cats = CFG["categories"]
+        colors = dict(cats.get("colors", {}))
+        if new and new not in self.all_subjects():
+            colors[new] = subject_color(old)
+        colors.pop(old, None)
+        added = [x for x in cats.get("subjects", []) if x not in (old, new)] + ([new] if new else [])
+        removed = [x for x in cats.get("removed", []) if x not in (old, new)] + [old]
+        self.scan()  # before saving settings, which redraws the library
+        self.set_setting("categories", {**cats, "colors": colors, "subjects": added, "removed": removed})
+        self.redraw()
+        return True
+
+    def edit_categories(self, parent):
+        dialog = QDialog(parent)
+        dialog.setWindowTitle("Catégories")
+        dialog.resize(480, 640)
+        layout = QVBoxLayout(dialog)
+        layout.setContentsMargins(14, 14, 14, 14)
+        layout.setSpacing(10)
+        layout.addWidget(QLabel("Décocher pour masquer, glisser pour déplacer, double-cliquer pour renommer.", wordWrap=True))
+        items = QListWidget(dragDropMode=QListWidget.InternalMove)
+        layout.addWidget(items)
+        grid, swatches = QGridLayout(), {}
+        grid.setSpacing(6)
+        layout.addLayout(grid)
+        new_subject = QPushButton("Ajouter une matière…", autoDefault=False)
+        layout.addWidget(new_subject)
+        layout.insertWidget(layout.indexOf(grid), QLabel("Matières : clique pour renommer, changer la couleur ou supprimer.",
+                                                        wordWrap=True))
+
+        def fill():
+            items.blockSignals(True)
+            items.clear()
+            found = {l for d in self.docs for l in d["levels"]}
+            for level in sorted(set(LEVELS) | found, key=order):
+                item = QListWidgetItem(label(level), items)
+                item.setData(Qt.UserRole, level)
+                item.setFlags(item.flags() | Qt.ItemIsEditable | Qt.ItemIsUserCheckable)
+                item.setCheckState(Qt.Unchecked if level in CFG["categories"].get("hidden", []) else Qt.Checked)
+            items.blockSignals(False)
+            subjects = self.all_subjects()
+            for subject in [x for x in swatches if x not in subjects]:
+                button = swatches.pop(subject)
+                grid.removeWidget(button)
+                button.hide()
+                button.deleteLater()
+            for n, subject in enumerate(subjects):
+                if subject not in swatches:
+                    swatches[subject] = button = QPushButton(default_label(subject), autoDefault=False)
+                    menu = QMenu(button)
+                    menu.addAction("Couleur…", lambda x=subject: pick(x))
+                    if subject != "autres":
+                        menu.addAction("Renommer…", lambda x=subject: self.rename_subject(dialog, x) and fill())
+                        menu.addAction("Supprimer…", lambda x=subject: self.delete_subject(dialog, x) and fill())
+                    button.setMenu(menu)
+                button = swatches[subject]
+                grid.removeWidget(button)  # a new subject shifts the others
+                grid.addWidget(button, n // 2, n % 2)
+                button.setStyleSheet(f"text-align: left; border-left: 16px solid {subject_color(subject)}; padding: 6px 10px")
+
+        def changed(*_):
+            rows = [items.item(i) for i in range(items.count())]
+            names = {x.data(Qt.UserRole): x.text().strip() for x in rows
+                     if x.text().strip() not in ("", default_label(x.data(Qt.UserRole)))}
+            self.set_setting("categories", {**CFG["categories"], "names": names,
+                             "order": [x.data(Qt.UserRole) for x in rows],
+                             "hidden": [x.data(Qt.UserRole) for x in rows if x.checkState() == Qt.Unchecked]})
+
+        def pick(subject):
+            color = QColorDialog.getColor(QColor(subject_color(subject)), dialog, default_label(subject))
+            if color.isValid():
+                colors = {**CFG["categories"].get("colors", {}), subject: color.name()}
+                self.set_setting("categories", {**CFG["categories"], "colors": colors})
+                fill()
+
+        def add():
+            if self.add_subject(dialog):
+                fill()
+        new_subject.clicked.connect(add)
+
+        def reset():  # names, order, colours and hidden levels; subjects are kept
+            self.set_setting("categories", {k: v for k, v in CFG["categories"].items() if k in ("subjects", "removed") and v})
+            fill()
+        buttons = QDialogButtonBox(QDialogButtonBox.Reset | QDialogButtonBox.Close)
+        buttons.button(QDialogButtonBox.Reset).setText("Réinitialiser")
+        buttons.button(QDialogButtonBox.Reset).clicked.connect(reset)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        fill()
+        items.itemChanged.connect(changed)
+        items.model().rowsMoved.connect(changed)
+        dialog.exec()
+        dialog.deleteLater()
+
+    def edit_colors(self, parent):
+        snapshot = {k: CFG[k] for k in ("schemes", "theme", "light_scheme", "dark_scheme")}
+        dialog = QDialog(parent)
+        dialog.setWindowTitle("Couleurs")
+        layout, names, warning = QVBoxLayout(dialog), QComboBox(), QLabel(wordWrap=True)
+        layout.setContentsMargins(14, 14, 14, 14)
+        layout.setSpacing(10)
+        layout.addWidget(names)
+        grid, swatches = QGridLayout(), {}
+        grid.setSpacing(6)
+        layout.addLayout(grid)
+
+        def show(name=None):
+            name = name or names.currentText()
+            names.blockSignals(True)
+            names.clear()
+            names.addItems(scheme_names())
+            names.setCurrentText(name)
+            names.blockSignals(False)
+            colors = scheme(name)
+            for key, button in swatches.items():
+                button.setText(colors[key])
+                ink = "#000000" if contrast(colors[key], "#000000") > contrast(colors[key], "#ffffff") else "#ffffff"
+                button.setStyleSheet(f"background:{colors[key]};color:{ink};border-radius:6px;padding:6px 10px")
+            hard = [COLORS[k] for k in ("window", "buttons", "field", "header", "hover", "selection")
+                    if contrast(colors["text"], colors[k]) < 4.5]
+            if contrast(colors["star"], colors["buttons"]) < 3:
+                hard.append("Étoile favori")
+            warning.setText("⚠ Difficile à lire sur : " + ", ".join(hard) if hard else "")
+            self.apply_theme(preview=name)
+
+        def store(name, colors):
+            CFG["schemes"] = {**CFG["schemes"], name: colors}
+            show(name)
+
+        def pick(key):
+            name = names.currentText()
+            color = QColorDialog.getColor(QColor(scheme(name)[key]), dialog, COLORS[key])
+            if color.isValid():
+                store(name, {**scheme(name), key: color.name()})
+
+        def ask(default):
+            name, ok = QInputDialog.getText(dialog, "Schéma", "Nom :", text=default)
+            name = name.strip()
+            if ok and name in scheme_names() + ["system"]:
+                QMessageBox.warning(dialog, "Schéma", "Ce nom est déjà utilisé.")
+            elif ok:
+                return name
+
+        def add(source):
+            name = ask("Mon schéma")
+            if name:
+                store(name, scheme(source))
+
+        def remove(rename):
+            old = names.currentText()
+            if old in BUILTIN:
+                return QMessageBox.information(dialog, "Schéma", "Les schémas intégrés ne peuvent être ni renommés ni supprimés.")
+            new = ask(old) if rename else None
+            if rename and not new:
+                return
+            if not rename and QMessageBox.question(dialog, "Supprimer", f"Supprimer « {old} » ?") != QMessageBox.Yes:
+                return
+            others = {k: v for k, v in CFG["schemes"].items() if k != old}
+            CFG["schemes"] = {**others, new: scheme(old)} if new else others
+            for key in ("theme", "light_scheme", "dark_scheme"):
+                if CFG[key] == old:
+                    CFG[key] = new or DEFAULTS[key]
+            show(new or "Clair")
+
+        def reset():
+            CFG["schemes"] = {k: v for k, v in CFG["schemes"].items() if k != names.currentText() or k not in BUILTIN}
+            show()
+
+        def export():
+            name = names.currentText()
+            target = QFileDialog.getSaveFileName(dialog, "Exporter", "schema.json", "JSON (*.json)")[0]
+            if target:
+                try:
+                    Path(target).write_text(json.dumps({"name": name, "colors": scheme(name)}, ensure_ascii=False), encoding="utf-8")
+                except OSError as error:
+                    QMessageBox.warning(dialog, "Exporter", str(error))
+
+        def load():
+            source = QFileDialog.getOpenFileName(dialog, "Importer", "", "JSON (*.json)")[0]
+            if not source:
+                return
+            try:
+                data = json.loads(Path(source).read_text(encoding="utf-8"))
+                base, colors = str(data["name"]), {k: QColor(data["colors"][k]) for k in COLORS}
+                if not all(c.isValid() for c in colors.values()):
+                    raise ValueError
+            except (OSError, ValueError, KeyError, TypeError):
+                return QMessageBox.warning(dialog, "Importer", "Fichier de schéma non valide.")
+            name, n = base, 2
+            while name in scheme_names() + ["system"]:
+                name, n = f"{base} ({n})", n + 1
+            store(name, {k: c.name() for k, c in colors.items()})
+
+        for i, (key, text) in enumerate(COLORS.items()):
+            swatches[key] = QPushButton(autoDefault=False)
+            swatches[key].clicked.connect(lambda _, k=key: pick(k))
+            grid.addWidget(QLabel(text), i, 0)
+            grid.addWidget(swatches[key], i, 1)
+        actions = QGridLayout()
+        actions.setSpacing(6)
+        for i, (text, action) in enumerate((("Ajouter", lambda: add("Clair")), ("Dupliquer", lambda: add(names.currentText())),
+                                            ("Renommer", lambda: remove(True)), ("Supprimer", lambda: remove(False)),
+                                            ("Couleurs d’origine", reset), ("Importer…", load), ("Exporter…", export))):
+            button = QPushButton(text, autoDefault=False)
+            button.clicked.connect(lambda _, a=action: a())
+            actions.addWidget(button, i // 3, i % 3)
+        layout.addWidget(warning)
+        layout.addLayout(actions)
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.button(QDialogButtonBox.Cancel).setText("Annuler")
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        names.currentTextChanged.connect(lambda name: show(name))
+        show(self.scheme_name)
+        if dialog.exec() != QDialog.Accepted:
+            CFG.update(snapshot)
+        self.settings.setValue("cfg", json.dumps(CFG))
+        self.settings.sync()
+        self.apply_theme()
+        dialog.deleteLater()
+
+    def set_setting(self, key, value):
+        if CFG[key] == value:
+            return
+        CFG[key] = value
+        self.settings.setValue("cfg", json.dumps(CFG))
+        self.settings.sync()
+        if key in ("theme", "light_scheme", "dark_scheme", "schemes"):
+            self.apply_theme()
+        elif key == "buttons":
+            self.build_toolbar()
+        elif key == "shortcuts":
+            for action, shortcut in self.shortcuts.items():
+                shortcut.setKey(keys(action))
+            return
+        elif key == "categories":
+            for n in range(self.year.count()):
+                if self.year.itemData(n) in LEVELS:
+                    self.year.setItemText(n, label(self.year.itemData(n)))
+            self.redraw()
+        elif key in ("titles", "lines", "bold"):
+            self.redraw()
+            self.view.doItemsLayout()
+        elif key in ("text", "font"):
+            self.apply_text()
+        elif key == "students":
+            self.students.setValue(value)
+            return
+        elif key == "size":
+            self.slider.setValue(value)
+            self.resize_thumbs(value)
+        elif key == "sort":
+            self.sort.setCurrentIndex(self.sort.findData(value))
+        elif key == "library":
+            QTimer.singleShot(0, self, self.switch_library)
+            return
+        elif key == "ocr" and value:  # redo documents that had no text
+            names = [r[0] for r in self.db.execute(
+                "SELECT name FROM files WHERE failed = 0 AND name NOT IN (SELECT name FROM pages WHERE trim(body) <> '')")]
+            for name in names:
+                self.forget(name)
+            self.db.commit()
+            self.scan()
+        self.redraw()
+
+    def switch_library(self):
+        folder = Path(CFG["library"]) if CFG["library"] else self.start_folder
+        if find_root(folder) is None:
+            QMessageBox.warning(self, "Bibliothèque", "Ce dossier n’a pas index.json et bibliothèque.")
+            return
+        for widget in QApplication.topLevelWidgets():
+            if isinstance(widget, QDialog):
+                widget.close()
+        self.close()
+        QApplication.instance().window = window = Library(find_root(folder))
+        window.start_folder = self.start_folder
+        window.show()
+
+    def reindex(self):
+        for d, job, *_ in self.jobs.values():
+            job.cancel()
+        self.jobs, self.total = {}, 0
+        try:
+            for table in ("pages", "files", "ocr"):
+                self.db.execute(f"DELETE FROM {table}")
+            self.db.commit()
+        except sqlite3.OperationalError:
+            self.db.rollback()
+            return QMessageBox.warning(self, "Index", "L’index est occupé. Réessaie dans un instant.")
+        self.scan()
+        self.redraw()
+
+    def clear_cache(self):
+        question = "Effacer les vignettes et l’index ? Les PDF, favoris et listes sont conservés."
+        if QMessageBox.question(self, "Vider le cache", question) != QMessageBox.Yes:
+            return
+        for png in self.cache.glob("*.png"):
+            if re.fullmatch(r".*\.\d{12,}\.png", png.name):
+                png.unlink(missing_ok=True)
+        self.pixmaps.clear()
+        self.reindex()
+
+    def open_settings(self):
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Paramètres")
+        dialog.resize(640, 480)
+        layout, tabs, forms = QVBoxLayout(dialog), QTabWidget(), {}
+        layout.setContentsMargins(14, 14, 14, 14)
+        layout.setSpacing(10)
+        layout.addWidget(tabs)
+        loaders = []
+        for tab, key, text, _, choices in SETTINGS:
+            if tab not in forms:
+                page = QWidget()
+                form = QFormLayout(page)
+                form.setContentsMargins(14, 14, 14, 14)
+                form.setVerticalSpacing(10)
+                forms[tab] = form
+                tabs.addTab(page, tab)
+            if choices is bool:
+                widget = QCheckBox()
+                loaders.append(lambda w=widget, k=key: w.setChecked(CFG[k]))
+                loaders[-1]()
+                widget.toggled.connect(lambda v, k=key: self.set_setting(k, v))
+            elif choices == "folder":
+                widget = QPushButton(CFG[key] or "Choisir…", autoDefault=False)
+
+                def choose(_, k=key, button=widget):
+                    folder = QFileDialog.getExistingDirectory(dialog, "Dossier de la bibliothèque")
+                    if folder and find_root(Path(folder)) is None:
+                        QMessageBox.warning(dialog, "Bibliothèque", "Ce dossier n’a pas index.json et bibliothèque.")
+                    elif folder:
+                        button.setText(folder)
+                        self.set_setting(k, folder)
+                widget.clicked.connect(choose)
+                loaders.append(lambda w=widget, k=key: w.setText(CFG[k] or "Choisir…"))
+            elif isinstance(choices, tuple):
+                widget = QSpinBox(minimum=choices[0], maximum=choices[1])
+                loaders.append(lambda w=widget, k=key: w.setValue(CFG[k]))
+                loaders[-1]()
+                widget.valueChanged.connect(lambda v, k=key: self.set_setting(k, v))
+            elif choices == "editor":
+                widget = QPushButton("Modifier les couleurs…", autoDefault=False)
+
+                def edit(_):
+                    self.edit_colors(dialog)
+                    for load in loaders:
+                        load()
+                widget.clicked.connect(edit)
+            elif choices == "categories":
+                widget = QPushButton("Modifier…", autoDefault=False)
+                widget.clicked.connect(lambda _: self.edit_categories(dialog))
+            elif choices == "shortcuts":
+                widget = QWidget()
+                rows, edits = QFormLayout(widget), {}
+
+                def fill(e=edits):
+                    for action, edit in e.items():
+                        edit.setKeySequence(keys(action))
+
+                def assign(action, edit):
+                    chosen = edit.keySequence()
+                    chosen = QKeySequence(chosen[0]) if chosen.count() else chosen
+                    text = chosen.toString(QKeySequence.PortableText)
+                    problem = shortcut_problem(action, text)
+                    if problem:
+                        QMessageBox.warning(dialog, "Raccourci", problem)
+                    else:
+                        self.set_setting("shortcuts", {**CFG["shortcuts"], action: text})
+                    edit.setKeySequence(keys(action))
+                    edit.clearFocus()
+                for action, (name, _) in ACTIONS.items():
+                    edits[action] = edit = QKeySequenceEdit()
+                    edit.editingFinished.connect(lambda a=action, w=edit: assign(a, w))
+                    rows.addRow(name, edit)
+                restore = QPushButton("Raccourcis par défaut", autoDefault=False)
+
+                def defaults(_, f=fill):
+                    self.set_setting("shortcuts", {})
+                    f()
+                restore.clicked.connect(defaults)
+                rows.addRow(restore)
+                fill()
+                loaders.append(fill)
+            elif choices == "buttons":
+                widget = QListWidget(dragDropMode=QListWidget.InternalMove, minimumHeight=260)
+
+                def fill(w=widget):
+                    w.blockSignals(True)
+                    w.clear()
+                    for name in CFG["buttons"] + [b for b in BUTTONS if b not in CFG["buttons"]]:
+                        item = QListWidgetItem(BUTTONS.get(name, name), w)
+                        item.setData(Qt.UserRole, name)
+                        if name != "settings":
+                            item.setCheckState(Qt.Checked if name in CFG["buttons"] else Qt.Unchecked)
+                    w.blockSignals(False)
+
+                def changed(*_, w=widget):
+                    items = [w.item(i) for i in range(w.count())]
+                    self.set_setting("buttons", [x.data(Qt.UserRole) for x in items
+                                     if x.data(Qt.UserRole) == "settings" or x.checkState() == Qt.Checked])
+                fill()
+                loaders.append(fill)
+                widget.itemChanged.connect(changed)
+                widget.model().rowsMoved.connect(changed)
+            else:
+                widget = QComboBox()
+
+                def fill(w=widget, k=key, c=choices):
+                    w.blockSignals(True)
+                    w.clear()
+                    if c in ("theme", "scheme"):
+                        pairs = ([("Système", "system")] if c == "theme" else []) + [(n, n) for n in scheme_names()]
+                    elif c == "font":
+                        pairs = [("Système", "")] + [(n, n) for n in QFontDatabase.families()]
+                    else:
+                        pairs = c
+                    for label_, value in pairs:
+                        w.addItem(label_, value)
+                    w.setCurrentIndex(w.findData(CFG[k]))
+                    w.blockSignals(False)
+                fill()
+                loaders.append(fill)
+                widget.currentIndexChanged.connect(lambda _, w=widget, k=key: self.set_setting(k, w.currentData()))
+            widget.setObjectName(key)
+            forms[tab].addRow(text, widget)
+        for text, action in (("Chercher les doublons…", self.show_duplicates), ("Réindexer", self.reindex), ("Vider le cache…", self.clear_cache)):
+            button = QPushButton(text, autoDefault=False)
+            button.clicked.connect(action)
+            forms["Bibliothèque"].addRow(button)
+        forms["Indexation"].addRow(QLabel(tesseract_status(), wordWrap=True))
+
+        def reset():
+            for key, value in DEFAULTS.items():
+                if key == "schemes":  # keep personal schemes, restore built-in colours
+                    value = {k: v for k, v in CFG[key].items() if k not in BUILTIN}
+                elif key == "categories":
+                    value = {k: v for k, v in CFG[key].items() if k in ("subjects", "removed") and v}
+                self.set_setting(key, value)
+            for load in loaders:
+                load()
+        buttons = QDialogButtonBox(QDialogButtonBox.RestoreDefaults | QDialogButtonBox.Close)
+        buttons.button(QDialogButtonBox.RestoreDefaults).setText("Valeurs par défaut")
+        buttons.button(QDialogButtonBox.RestoreDefaults).clicked.connect(reset)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        dialog.exec()
+        dialog.deleteLater()
+
+    def toggle_panel(self):
+        self.panel.setVisible(self.panel.isHidden())
+        self.previewed = None
+        self.preview_delay.start()
+
+    def show_preview(self):
+        index = self.view.currentIndex()
+        if self.panel.isHidden():
+            return
+        i = index.data(DOC) if index.isValid() else None
+        doc = self.docs[i] if i is not None and i < len(self.docs) else None
+        if doc and doc["png"] == self.previewed:
+            return
+        content, ok = self.preview_widget(doc, "Clique sur un document. Double-clic pour l’ouvrir.")
+        self.previewed = doc["png"] if doc and ok else None
+        self.panel.setWidget(content)
+
+    def preview_widget(self, doc, empty):
+        """Title and first pages of a document. Returns (widget, False if the PDF couldn't be read)."""
+        content, ok = QWidget(), True
+        layout = QVBoxLayout(content)
+        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setSpacing(10)
+        title = QLabel(doc["title"] if doc else empty, wordWrap=True, textFormat=Qt.PlainText)
+        title.setStyleSheet("font-weight: 600; font-size: 14px;")
+        layout.addWidget(title)
+        if doc:
+            try:
+                with pymupdf.open(doc["path"]) as pdf:
+                    widths = [pdf[n].rect.width for n in range(min(3, len(pdf)))]
+                for n, width in enumerate(widths):
+                    image = page_image(doc["path"], n, int(72 * 500 / width), False)
+                    page = QLabel(alignment=Qt.AlignCenter)
+                    page.setPixmap(QPixmap.fromImage(image).scaledToWidth(240, Qt.SmoothTransformation))
+                    page.setStyleSheet("border: 1px solid rgba(128,128,128,0.25); border-radius: 6px; padding: 4px;")
+                    layout.addWidget(page)
+            except Exception:
+                ok = False
+                layout.addWidget(QLabel("Aperçu impossible pour le moment."))
+        layout.addStretch()
+        return content, ok
+
+    def reorder_list(self, name):
+        dialog = QDialog(self)
+        dialog.setWindowTitle(f"Glisse les documents : {name}")
+        dialog.resize(450, 500)
+        items = QListWidget()
+        items.setDragDropMode(QListWidget.InternalMove)
+        for key in self.lists[name]:
+            items.addItem(key)
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout = QVBoxLayout(dialog)
+        layout.setContentsMargins(14, 14, 14, 14)
+        layout.setSpacing(10)
+        layout.addWidget(items)
+        layout.addWidget(buttons)
+        if dialog.exec() == QDialog.Accepted:
+            self.lists[name] = [items.item(r).text() for r in range(items.count())]
+            self.save_state()
+            self.redraw()
+        dialog.deleteLater()
+
+    def dragEnterEvent(self, event):
+        if event.source() is None and any(u.toLocalFile().lower().endswith(".pdf") for u in event.mimeData().urls()):
+            event.setDropAction(Qt.CopyAction)  # never move the original
+            event.accept()
+
+    def dropEvent(self, event):
+        paths = [Path(u.toLocalFile()) for u in event.mimeData().urls() if u.toLocalFile().lower().endswith(".pdf")]
+        paths = [p for p in paths if not p.name.startswith("._")]
+        event.setDropAction(Qt.CopyAction)
+        event.accept()
+        QTimer.singleShot(0, self, lambda: self.ask_import(paths))  # let Explorer finish the drop
+
+    def add_pdfs(self):
+        files = QFileDialog.getOpenFileNames(self, "Ajouter des PDF", "", "PDF (*.pdf)")[0]
+        if files:
+            self.ask_import([Path(f) for f in files])
+
+    def ask_import(self, paths):
+        dialog = ImportDialog(self, list(dict.fromkeys(paths)))
+        if dialog.exec() == QDialog.Accepted and dialog.rows:
+            per_file = {path: (sorted(levels, key=order) or ["autres"], sorted(subjects, key=norm) or ["autres"])
+                        for path, (levels, subjects) in dialog.rows.items()}
+            added, skipped = self.import_files(list(per_file), ["autres"], ["autres"], per_file)
+            QMessageBox.information(self, "Ajout", f"{len(added)} PDF ajouté(s)." + ("\nNon ajoutés :\n" + "\n".join(skipped) if skipped else ""))
+        dialog.deleteLater()
+
+    def import_files(self, paths, levels, subjects, per_file=None, placed=None):
+        """Copy PDFs into the library and record them. Returns (added names, problems)."""
+        index, added, skipped = self.root / "index.json", [], []
+        try:
+            data = json.loads(index.read_text(encoding="utf-8"))
+            shutil.copy2(index, self.root / f"index.backup-{time.time_ns()}.json")
+        except (OSError, ValueError) as error:
+            return [], [f"index.json illisible ou non sauvegardé : {error}"]
+        taken = {nfc(f).casefold() for v in data.values() if isinstance(v, dict) for f in v["fichiers"]}
+        taken |= {nfc(p.name).casefold() for p in self.lib.iterdir()}
+        for source in paths:
+            target = None
+            try:
+                if source.resolve().parent == self.lib.resolve():
+                    raise ValueError("déjà dans la bibliothèque")
+                with pymupdf.open(source) as pdf:
+                    if not pdf.is_pdf or not len(pdf):
+                        raise ValueError("PDF vide ou invalide")
+                name, n = source.stem + ".pdf", 2
+                while nfc(name).casefold() in taken:
+                    name, n = f"{source.stem} ({n}).pdf", n + 1
+                with open(source, "rb") as original, open(self.lib / name, "xb") as copy:  # "x": never overwrite
+                    target = self.lib / name
+                    shutil.copyfileobj(original, copy)
+                taken.add(nfc(name).casefold())
+                added.append(name)
+                niveaux, matieres = (per_file or {}).get(source, (levels, subjects))
+                data["local:" + name] = {"fichiers": [name], "niveaux": niveaux, "matieres": matieres}
+                if placed is not None:
+                    placed[source] = name
+            except Exception as error:
+                if target:
+                    target.unlink(missing_ok=True)
+                skipped.append(f"{source.name} : {error}")
+        if added:
+            try:
+                temp = self.root / "index.json.tmp"
+                temp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+                os.replace(temp, index)
+            except OSError as error:
+                for name in added:
+                    (self.lib / name).unlink(missing_ok=True)
+                if placed is not None:
+                    placed.clear()
+                return [], skipped + [f"index.json non mis à jour : {error}"]
+            self.scan()
+            self.redraw()
+        return added, skipped
+
+    def show_planner(self):
+        if self.planner_window is None:
+            self.planner_window = Planner(self)
+        self.planner_window.fill()
+        self.planner_window.show()
+        self.planner_window.raise_()
+        self.planner_window.activateWindow()
+
+    def share_list(self, name):
+        found = [k for k in self.lists[name] if k in self.number]
+        if not found:
+            return QMessageBox.warning(self, "Partager", "Aucun document de cette liste n’est disponible.")
+        suggested = re.sub(r'[<>:"/\\|?*]', "_", name) + ".zip"
+        target = QFileDialog.getSaveFileName(self, "Partager la liste", suggested, "ZIP (*.zip)")[0]
+        if target:
+            self.write_zip(target, name, found, self.copies.get(name, {}), self, len(self.lists[name]) - len(found))
+
+    def share_selection(self, chosen, parent):
+        """ZIP of any documents; the colleague gets a list named after the file."""
+        found = list(dict.fromkeys(self.docs[i]["key"] for i in chosen))
+        target = QFileDialog.getSaveFileName(parent, "Exporter en ZIP", "Documents partagés.zip", "ZIP (*.zip)")[0]
+        if target:
+            self.write_zip(target, Path(target).stem, found, {}, parent)
+
+    def write_zip(self, target, name, found, counts, parent, missing=0):
+        """ZIP with the PDFs and liste.json describing them."""
+        docs = [self.docs[self.number[k]] for k in found]
+        mine = self.edits or {}
+        manifest = {"format": "bureau-liste", "version": 1, "name": name, "documents": [
+            {"file": d["key"], "title": d["title"], "niveaux": d["levels"], "matieres": d["subjects"],
+             "tags": mine.get(d["key"], {}).get("tags", []), "corrige_pages": sorted(d["corrige_pages"]),
+             "copies": counts.get(d["key"], 1)} for d in docs]}  # personal notes are not shared
+        box, temp = progress(parent, "Création du ZIP…", len(docs)), Path(target + ".tmp")
+        try:
+            with zipfile.ZipFile(temp, "w", zipfile.ZIP_DEFLATED) as archive:
+                archive.writestr("liste.json", json.dumps(manifest, ensure_ascii=False, indent=2))
+                for n, d in enumerate(docs):
+                    QApplication.processEvents()
+                    if box.wasCanceled():
+                        return
+                    archive.write(d["path"], "pdf/" + d["key"])
+                    box.setValue(n + 1)
+            os.replace(temp, target)
+        except (OSError, ValueError) as error:
+            return QMessageBox.warning(parent, "Partager", f"Échec de la création du ZIP.\n{error}")
+        finally:
+            box.close()
+            temp.unlink(missing_ok=True)
+        QMessageBox.information(parent, "Partager", f"{len(docs)} PDF dans le ZIP." +
+                                (f"\n{missing} document(s) introuvable(s) non inclus." if missing else ""))
+
+    def import_zip(self):
+        source = QFileDialog.getOpenFileName(self, "Importer une liste", "", "ZIP (*.zip)")[0]
+        if not source:
+            return
+        try:
+            name, added, reused, skipped = self.read_zip(source)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, RuntimeError,
+                NotImplementedError, zipfile.BadZipFile) as error:
+            return QMessageBox.warning(self, "Importer", f"Ce ZIP n’est pas une liste valide.\n{error}")
+        text = f"Liste « {name} » importée." if name else "Aucun document importé."
+        text += f"\n{added} PDF ajouté(s), {reused} déjà dans la bibliothèque."
+        if skipped:
+            text += "\nProblèmes :\n" + "\n".join(skipped[:10])
+        QMessageBox.information(self, "Importer", text)
+
+    def read_zip(self, source):
+        """Returns (list name or None, number added, number already there, problems)."""
+        def digest(path):
+            return hashlib.sha256(path.read_bytes()).hexdigest()
+
+        def strings(value):
+            return [x for x in value if isinstance(x, str) and x] if isinstance(value, list) else []
+
+        entries, per_file, skipped = [], {}, []  # entries: (extracted or existing file, description)
+        with zipfile.ZipFile(source) as archive, tempfile.TemporaryDirectory() as folder:
+            manifest = json.loads(archive.read("liste.json").decode("utf-8"))
+            if manifest.get("format") != "bureau-liste" or manifest.get("version") != 1:
+                raise ValueError("format inconnu")
+            if sum(x.file_size for x in archive.infolist()) > 2 * 1024 ** 3:
+                raise ValueError("le contenu dépasse 2 Go")
+            sizes = {}
+            for path in self.lib.glob("*"):
+                if path.suffix.lower() == ".pdf" and path.is_file():
+                    sizes.setdefault(path.stat().st_size, []).append(path)
+            for n, doc in enumerate(manifest["documents"]):
+                original = str(doc["file"])
+                # Never trust names from a ZIP as paths: keep only a clean file name
+                clean = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", original).lstrip(". ") or "document.pdf"
+                if not clean.lower().endswith(".pdf"):
+                    skipped.append(f"{original} : pas un PDF")
+                    continue
+                try:
+                    target = Path(folder) / str(n) / clean
+                    target.parent.mkdir()
+                    with archive.open("pdf/" + original) as packed, open(target, "xb") as out:
+                        shutil.copyfileobj(packed, out)
+                    same = next((p for p in sizes.get(target.stat().st_size, []) if digest(p) == digest(target)), None)
+                    if same is None:
+                        per_file[target] = (strings(doc.get("niveaux")) or ["autres"], strings(doc.get("matieres")) or ["autres"])
+                    entries.append((same or target, doc))
+                except (OSError, KeyError, zipfile.BadZipFile) as error:
+                    skipped.append(f"{original} : {error}")
+            placed = {}
+            if per_file:
+                _, problems = self.import_files(list(per_file), ["autres"], ["autres"], per_file, placed)
+                skipped += problems
+
+        members, counts, new_edits = [], {}, {}
+        for path, doc in entries:
+            key = nfc(placed[path]) if path in placed else nfc(path.name) if path not in per_file else None
+            if key is None or key not in self.number:
+                continue
+            members.append(key)
+            number = doc.get("copies", 1)
+            if type(number) is int and number > 1:
+                counts[key] = min(number, 99)
+            if path in placed:  # keep my own settings for documents I already had
+                pages = doc.get("corrige_pages")
+                new_edits[key] = {"title": str(doc.get("title") or "").strip(), "tags": strings(doc.get("tags")),
+                                  "corrige_pages": [p for p in pages if type(p) is int and p > 0] if isinstance(pages, list) else []}
+        if new_edits:
+            if self.edits is None:
+                skipped.append("modifications.json illisible : titres et pages de corrigé non repris.")
+            else:
+                try:
+                    temp = self.root / "modifications.json.tmp"
+                    temp.write_text(json.dumps({**self.edits, **new_edits}, ensure_ascii=False, indent=2), encoding="utf-8")
+                    os.replace(temp, self.root / "modifications.json")
+                    self.scan()
+                except OSError as error:
+                    skipped.append(f"Titres et pages de corrigé non enregistrés : {error}")
+        name = None
+        if members:
+            base = str(manifest.get("name") or "").strip() or "Liste importée"
+            name, n = base, 2
+            while name in self.lists:
+                name, n = f"{base} ({n})", n + 1
+            self.lists[name] = list(dict.fromkeys(members))
+            self.copies[name] = counts
+            self.save_state()
+        self.redraw()
+        return name, len(placed), sum(path not in per_file for path, _ in entries), skipped
+
+    def edit_document(self, i, parent=None):
+        parent = parent or self
+        if self.edits is None:
+            return QMessageBox.warning(parent, "Modifier", "modifications.json est illisible : corrige-le ou renomme-le.")
+        doc = self.docs[i]
+        key, mine = doc["key"], self.edits.get(doc["key"], {})
+        dialog = QDialog(parent)
+        dialog.setWindowTitle("Modifier le document")
+        dialog.resize(1150, 750)
+        layout, editor = QHBoxLayout(dialog), QWidget()
+        layout.setContentsMargins(14, 14, 14, 14)
+        layout.setSpacing(12)
+        form, row = QFormLayout(editor), QHBoxLayout()
+        title, tags = QLineEdit(doc["title"]), QLineEdit(", ".join(mine.get("tags", [])))
+        notes = QPlainTextEdit(mine.get("notes", ""))
+        pdf = QPdfDocument(dialog)
+        pdf.load(str(doc["path"]))
+        page_count = pdf.pageCount()
+        saved_corrections = mine.get("corrige_pages", [])
+        corrected_pages = {page for page in saved_corrections
+                           if type(page) is int and 1 <= page <= page_count} if isinstance(saved_corrections, list) else set()
+        preview, preview_layout = QWidget(), QVBoxLayout()
+        preview.setLayout(preview_layout)
+        page_bar = QHBoxLayout()
+        page_number = QSpinBox(minimum=1, maximum=max(1, page_count), suffix=f" / {page_count}")
+        page_type = QCheckBox("Page de corrigé")
+        page_bar.addWidget(QLabel("Page"))
+        page_bar.addWidget(page_number)
+        page_bar.addWidget(page_type)
+        preview_layout.addLayout(page_bar)
+        page_view = QPdfView(preview)
+        page_view.setDocument(pdf)
+        page_view.setPageMode(QPdfView.PageMode.SinglePage)
+        page_view.setZoomMode(QPdfView.ZoomMode.FitToWidth)
+        preview_layout.addWidget(page_view)
+        dialog.finished.connect(pdf.close)
+
+        def show_page(number):
+            page_type.blockSignals(True)
+            page_type.setChecked(number in corrected_pages)
+            page_type.blockSignals(False)
+            if page_count:
+                page_view.pageNavigator().jump(number - 1, QPointF(), 0)
+
+        def mark_page(checked):
+            if checked:
+                corrected_pages.add(page_number.value())
+            else:
+                corrected_pages.discard(page_number.value())
+
+        page_number.setEnabled(bool(page_count))
+        page_type.setEnabled(bool(page_count))
+        page_view.setVisible(bool(page_count))
+        if not page_count:
+            preview_layout.addWidget(QLabel("Aperçu PDF indisponible."))
+        page_number.valueChanged.connect(show_page)
+        page_type.toggled.connect(mark_page)
+        show_page(page_number.value())
+        boxes = []
+        everything = (LEVELS, self.all_subjects())
+        for values, chosen, text in zip(everything, (doc["levels"], doc["subjects"]), (label, default_label)):
+            box = QListWidget(selectionMode=QListWidget.MultiSelection)
+            for value in dict.fromkeys([*values, *chosen]):
+                item = QListWidgetItem(text(value), box)
+                item.setData(Qt.UserRole, value)
+                item.setSelected(value in chosen)
+            row.addWidget(box)
+            boxes.append(box)
+        form.addRow("Titre", title)
+        form.addRow(row)
+        form.addRow("Étiquettes (virgules)", tags)
+        form.addRow("Notes", notes)
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+        layout.addWidget(editor)
+        layout.addWidget(preview, 1)
+        if dialog.exec() == QDialog.Accepted:
+            levels, subjects = ([x.data(Qt.UserRole) for x in b.selectedItems()] or ["autres"] for b in boxes)
+            edits = {**self.edits, key: {"title": title.text().strip(), "niveaux": levels, "matieres": subjects,
+                     "tags": [t.strip() for t in tags.text().split(",") if t.strip()], "notes": notes.toPlainText().strip(),
+                     "corrige_pages": sorted(corrected_pages)}}
+            try:
+                temp = self.root / "modifications.json.tmp"
+                temp.write_text(json.dumps(edits, ensure_ascii=False, indent=2), encoding="utf-8")
+                os.replace(temp, self.root / "modifications.json")
+                self.scan()
+                self.redraw()
+            except OSError as error:
+                QMessageBox.warning(parent, "Modifier", f"Non enregistré : {error}")
+        dialog.deleteLater()
+
+    def trash(self, paths, parent=None):
+        parent = parent or self
+        names = "\n".join(p.name for p in paths[:10]) + ("\n…" if len(paths) > 10 else "")
+        if QMessageBox.question(parent, "Corbeille", f"Envoyer {len(paths)} PDF à la corbeille ?\n{names}") != QMessageBox.Yes:
+            return
+        failed = [p.name for p in paths if not QFile(str(p)).moveToTrash()]
+        if failed:
+            QMessageBox.warning(parent, "Corbeille", "Impossible de déplacer (fichier ouvert ?) :\n" + "\n".join(failed))
+        self.scan()
+        self.redraw()
+
+    def duplicate_groups(self):
+        """Byte-identical PDFs, from the hashes saved while indexing."""
+        groups = {}
+        for name, digest in self.db.execute("SELECT name, hash FROM files WHERE hash IS NOT NULL"):
+            if name in self.number:
+                groups.setdefault(digest, []).append(name)
+        return [sorted(g) for g in groups.values() if len(g) > 1]
+
+    def show_duplicates(self):
+        groups = self.duplicate_groups()
+        if not groups:
+            later = " L’indexation n’est pas terminée." if self.jobs else ""
+            return QMessageBox.information(self, "Doublons", "Aucun doublon trouvé." + later)
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Doublons : coche les copies à retirer")
+        dialog.resize(560, 520)
+        layout, items = QVBoxLayout(dialog), QListWidget()
+        layout.setContentsMargins(14, 14, 14, 14)
+        layout.setSpacing(10)
+        layout.addWidget(items)
+        for n, group in enumerate(groups):
+            for name in group:
+                item = QListWidgetItem(f"Groupe {n + 1} : {name}", items)
+                item.setData(Qt.UserRole, (n, name))
+                item.setCheckState(Qt.Unchecked)
+        button = QPushButton("Mettre à la corbeille…")
+        button.setObjectName("primary")
+        layout.addWidget(button)
+
+        def remove():
+            picked = [items.item(r).data(Qt.UserRole) for r in range(items.count()) if items.item(r).checkState() == Qt.Checked]
+            if any(sum(p[0] == n for p in picked) == len(g) for n, g in enumerate(groups)):
+                return QMessageBox.warning(dialog, "Doublons", "Garde au moins une copie de chaque groupe.")
+            if picked:
+                dialog.accept()
+                self.trash([self.docs[self.number[name]]["path"] for _, name in picked])
+        button.clicked.connect(remove)
+        dialog.exec()
+        dialog.deleteLater()
+
+    def set_copies(self, name, key):
+        current = self.copies.get(name, {}).get(key, 1)
+        number, ok = QInputDialog.getInt(self, "Exemplaires", f"Exemplaires dans « {name} » :", current, 1, 99)
+        if ok:
+            self.copies[name] = {**self.copies.get(name, {}), key: number}
+            self.save_state()
+            self.redraw()
+
+    def selection(self):
+        rows = sorted(self.view.selectedIndexes(), key=lambda x: x.row())
+        paths = list(dict.fromkeys(self.docs[x.data(DOC)]["path"] for x in rows))
+        if not paths:
+            QMessageBox.information(self, "Sélection", f"Sélectionne des documents avec {CMD}clic.")
+        return paths
+
+    def print_selection(self):
+        paths = self.selection()
+        if paths:
+            self.print_paths(paths)
+
+    def print_paths(self, paths, parent=None):
+        corrected_pages = {str(doc["path"]): doc["corrige_pages"] for doc in self.docs if doc["path"] in paths}
+        print_files(parent or self, paths, corrected_pages)
+
+    def add_to_list(self, chosen, parent):
+        keys = [self.docs[i]["key"] for i in chosen]
+        name, ok = QInputDialog.getItem(parent, "Liste", "Nom de la liste :", sorted(self.lists), 0, True)
+        if ok and name.strip():
+            entries = self.lists.setdefault(name.strip(), [])
+            entries.extend(k for k in dict.fromkeys(keys) if k not in entries)
+            self.save_state()
+            self.redraw()
+
+    def print_list(self, name):
+        counts = self.copies.get(name, {})
+        found = [k for k in self.lists[name] if k in self.number]
+        paths = [self.docs[self.number[k]]["path"] for k in found for _ in range(counts.get(k, 1))]
+        missing = len(self.lists[name]) - len(found)
+        if missing:
+            QMessageBox.warning(self, "Liste", f"{missing} document(s) introuvable(s) seront ignorés.")
+        if paths:
+            self.print_paths(paths)
+
+    def choose_list(self):
+        if not self.lists:
+            return QMessageBox.information(self, "Listes", "Fais un clic droit sur un document pour créer une liste.")
+        name, ok = QInputDialog.getItem(self, "Imprimer", "Liste :", sorted(self.lists), 0, False)
+        if ok:
+            self.print_list(name)
+
+    def export(self):
+        paths = self.selection()
+        if not paths:
+            return
+        target = QFileDialog.getSaveFileName(self, "Exporter", "selection.pdf", "PDF (*.pdf)")[0]
+        if not target:
+            return
+        if Path(target).resolve().parent == self.lib.resolve():
+            return QMessageBox.warning(self, "Exporter", "Choisis un dossier hors de la bibliothèque.")
+        box = progress(self, "Exportation…", len(paths))
+        try:
+            with pymupdf.open() as out:
+                for n, path in enumerate(paths):
+                    QApplication.processEvents()
+                    if box.wasCanceled():
+                        return
+                    with pymupdf.open(path) as source:
+                        out.insert_pdf(source)
+                    box.setValue(n + 1)
+                out.save(target)
+        except Exception as error:
+            QMessageBox.warning(self, "Exporter", f"Échec de l’exportation.\n{error}")
+        finally:
+            box.close()
+
+    def clear(self):
+        self.search.clear()
+        for box in (self.year, self.cycle, self.subject):
+            box.setCurrentIndex(0)
+
+    def expand(self, everything):
+        self.active.clear()
+        if everything:
+            self.active.update(self.shown_levels)
+        self.redraw()
+
+    def focus_first(self):
+        self.refresh()
+        model = self.view.model()
+        for row in range(model.rowCount()):
+            index = model.index(row, 0)
+            if index.data(HEADER):
+                if index.data(HEADER) not in self.active:
+                    self.active.add(index.data(HEADER))
+                    return self.focus_first()
+            else:
+                self.view.setCurrentIndex(index)
+                return self.view.setFocus()
+
+    def resize_thumbs(self, value):
+        self.size_px = value
+        self.pixmaps.clear()
+        self.view.doItemsLayout()
+        self.view.viewport().update()
+
+    def thumbnail(self, doc):
+        path = doc["png"]
+        if path not in self.pixmaps and path not in self.running:
+            self.queue[path] = doc
+            self.thumbs.start()
+        return self.pixmaps.get(path)
+
+    def render(self):
+        for path, (doc, job) in list(self.running.items()):
+            if job.done():
+                del self.running[path]
+                if job.exception() or not doc["png"].exists():
+                    self.tries[path] = self.tries.get(path, 0) + 1
+                    if self.tries[path] < 3:
+                        continue  # asked again at the next repaint
+                elif job.result():
+                    self.report(doc["path"])
+                box = QSize(self.size_px, int(self.size_px * 1.3))
+                pix = QPixmap(str(doc["png"]))
+                self.pixmaps[path] = pix if pix.isNull() else pix.scaled(box, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+                self.view.viewport().update()
+        while self.queue and len(self.running) < 4:
+            path, doc = self.queue.popitem()  # newest first: what is on screen now
+            self.running[path] = doc, self.paint_submit(work, str(doc["path"]), str(doc["png"]), False)
+        if not self.running and not self.queue:
+            self.thumbs.stop()
+
+    def closeEvent(self, event):
+        if self.planner_window:
+            self.planner_window.close()
+        for name, value in (("favs", json.dumps(sorted(self.favs))), ("recent", json.dumps(self.recent)),
+                            ("opened", json.dumps(sorted(self.opened))), ("lists", json.dumps(self.lists)),
+                            ("geometry", self.saveGeometry()), ("query", self.search.text()), ("panel", "0" if self.panel.isHidden() else "1"), ("opens", json.dumps(self.opens)), ("year", self.year.currentData()),
+                            ("cycle", self.cycle.currentData()), ("subject", self.subject.currentData())):
+            self.settings.setValue(name, value)
+        self.watcher.stop()
+        self.collector.stop()
+        self.collect()  # keep results that are already finished
+        self.thumbs.stop()
+        for pool in (self.pool, self.painter_pool):
+            # kill workers so a long OCR job cannot block closing
+            for process_ in list((pool._processes or {}).values()):
+                process_.terminate()
+            pool.shutdown(wait=True, cancel_futures=True)
+        self.db.commit()
+        event.accept()
+
+
+def run():
+    multiprocessing.freeze_support()
+    app = QApplication(sys.argv)
+    app.setOrganizationName("bibliotheque")
+    app.setApplicationName("bureau")
+    icon_path = Path(resource_path("assets/images/biblio.png"))
+    app_icon = QIcon(str(icon_path))
+    if app_icon.isNull():
+        QMessageBox.critical(None, "Bibliothèque", f"Icône de l’application introuvable ou illisible :\n{icon_path}")
+        sys.exit(1)
+    app.setWindowIcon(app_icon)
+    try:
+        start = Path(sys.argv[1] if len(sys.argv) > 1 else ".")
+        store = QSettings("bibliotheque", "bureau")
+        load_settings(store)
+        chosen = Path(CFG["library"]) if CFG["library"] and len(sys.argv) == 1 else None
+        root = (chosen and chosen.is_dir() and find_root(chosen)) or find_root(start)
+        if root is None:
+            root = create_default_library()
+        app.window = window = Library(root)
+        window.start_folder = root
+    except (OSError, StopIteration, ValueError) as error:
+        QMessageBox.critical(None, "Bibliothèque", f"index.json ou le dossier bibliothèque est introuvable ou illisible.\n{error}")
+        sys.exit(1)
+    if not window.settings.value("geometry"):
+        window.resize(1150, 800)
+    window.show()
+    if (not any(path.suffix.lower() == ".pdf" for path in window.lib.iterdir())
+            and not store.value("pdf_setup_prompted", False, type=bool)):
+        pdf_folder = window.lib
+        answer = QMessageBox.question(
+            window,
+            "Bibliothèque prête",
+            f"Votre bibliothèque a été créée.\n\n"
+            f"Ajoutez vos fichiers PDF ici :\n{pdf_folder}\n\n"
+            "L’application détectera automatiquement les PDF ajoutés.\n"
+            "Voulez-vous ouvrir ce dossier dans l’Explorateur ?",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if answer == QMessageBox.Yes and not QDesktopServices.openUrl(QUrl.fromLocalFile(str(pdf_folder))):
+            QMessageBox.warning(window, "Bibliothèque", f"Impossible d’ouvrir le dossier :\n{pdf_folder}")
+        store.setValue("pdf_setup_prompted", True)
+    sys.exit(app.exec())
