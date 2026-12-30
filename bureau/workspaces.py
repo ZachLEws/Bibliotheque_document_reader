@@ -32,6 +32,8 @@ PRESETS = {
     "admin": ("Admin / Juridique", ["Contrats & Avenants", "Facturation & Devis", "Conformité & Politiques",
               "RH & Procédures (SOP)", "Dossiers clients", "Correspondance", "Archives fiscales"],
               ["à signer", "urgent", "confidentiel"]),
+    "programmeur": ("Programmeur", ["Projets", "Scripts & Outils", "Extraits", "Configuration", "Documentation",
+                    "Apprentissage"], ["application", "bibliothèque", "outil", "expérimentation"]),
     "utilisateur": ("Utilisateur (tout mon dossier)", [], ["important", "à classer"]),  # groups are its folders
 }
 # Wording outside Enseignant mode. Longer phrases come first.

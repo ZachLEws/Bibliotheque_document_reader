@@ -32,7 +32,8 @@ def read_backup(data):
         result["agenda"] = clean_agenda(data["agenda"])
     if "views" in data:
         result["views"] = {str(n): {"query": str(v.get("query", "")), **{
-            part: keys_list(v.get(part, [])) for part in ("years", "cycles", "subjects", "marks", "status")}}
+            part: keys_list(v.get(part, [])) for part in ("years", "cycles", "subjects", "marks", "status")},
+            **({"smart": str(v["smart"])} if v.get("smart") else {})}
             for n, v in data["views"].items()}
     if type(data.get("students")) is int and 1 <= data["students"] <= 99:
         result["students"] = data["students"]

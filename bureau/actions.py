@@ -3,7 +3,7 @@ the Planner: open, quick preview, open with, project or file only, copy the path
 # Path from repository root: bureau/actions.py
 from pathlib import Path
 
-from . import filetypes, quickview, route_dialogs, routes
+from . import filetypes, programmer, quickview, route_dialogs, routes
 from ._qt import QApplication, QDesktopServices, QHBoxLayout, QMenu, QMessageBox, QPushButton, QUrl, QWidget
 from .windows import bring_to_front
 
@@ -66,6 +66,11 @@ def open_project_of(library, i, parent=None):
     path, root = Path(doc["path"]).resolve(), project_of(library, doc)
     if not root:
         return QMessageBox.warning(parent or library, "Projet", "Ce fichier n’est plus dans un projet.")
+    open_root(library, doc, path, root, parent)
+
+
+def open_root(library, doc, path, root, parent=None):
+    """Open a project folder on one of its files."""
     route = route_dialogs.load().get(path.suffix.lower())
     if not (route and route["program"] and route["project_args"]):
         route = next((found for _, found in routes.detect_apps(path.suffix) if found["project_args"]), None)
@@ -77,13 +82,30 @@ def open_project_of(library, i, parent=None):
 
 
 def open_file_only(library, i):
-    doc = library.docs[i]
+    open_file(library, library.docs[i])
+
+
+def open_file(library, doc):
     path = Path(doc["path"]).resolve()
     route = route_dialogs.load().get(path.suffix.lower())
     library.record_open(doc["key"])
     if not (route and route["program"]):
         return library.open_with_system(doc)
     route_dialogs.launch_route(library, doc, path, route, search_needles(library), False)
+
+
+def as_file(doc, path):
+    """A file of a project entry, as the routing feature expects a code file. The search for
+    its project root may go up to the folder holding the project."""
+    return {**doc, "kind": "code", "path": path, "source": str(Path(doc["path"]).parent)}
+
+
+def open_project_root(library, i, parent=None):
+    doc = library.docs[i]
+    files = filetypes.key_files(doc["path"])
+    if not files:
+        return library.open_in_vscode(doc["path"], parent)
+    open_root(library, as_file(doc, files[0]), files[0].resolve(), Path(doc["path"]).resolve(), parent)
 
 
 def copy_paths(library, chosen):
@@ -102,6 +124,15 @@ def add_actions(menu, library, i, chosen, parent):
     menu.addAction("Aperçu rapide\tEspace", act(lambda n: quick_preview(library, key, parent)))
     if can_open_with(doc):
         menu.addAction("Ouvrir avec…", act(lambda n: open_with(library, n, parent)))
+    if doc["kind"] == filetypes.PROJECT and programmer.active():
+        files = filetypes.key_files(doc["path"])
+        if files:
+            menu.addAction("Ouvrir la racine du projet dans l’éditeur",
+                           act(lambda n: open_project_root(library, n, parent)))
+            single = menu.addMenu("Ouvrir un fichier seulement")
+            for path in files:
+                single.addAction(path.name.replace("&", "&&"),
+                                 act(lambda n, p=path: open_file(library, as_file(library.docs[n], p))))
     root = project_of(library, doc)
     if root:
         name = root.name.replace("&", "&&")

@@ -41,7 +41,7 @@ from .dialogs import ImportDialog
 from .printing import page_image, print_files, progress
 from .filters import FilterBar, clean_mark, clean_view, doc_marks, marks, marks_title
 from .view import View
-from . import actions, cards, exports, filetypes, groups, lifecycle, quickview, route_dialogs, sources, trackers
+from . import actions, cards, exports, filetypes, groups, lifecycle, programmer, quickview, route_dialogs, sources, trackers
 
 class Library(QWidget):
     def __init__(self, root):
@@ -87,6 +87,8 @@ class Library(QWidget):
         self.bookmarks, self.viewers, self.preview_window = Bookmarks(root), {}, None
         self.tracked = trackers.Store(root)
         self.unreadable = set()
+        self.programmer = programmer.active()
+        self.changes, self.languages = {}, {}  # of projects, in the Programmer workspace
         # entries outside the library folder, filled by a background scan
         self.external, self.offline, self.roots, self.source_scan = {}, set(), [], None
         self.last_scan, self.scanned_at, self.auto_sources = None, 0, True
@@ -347,6 +349,10 @@ class Library(QWidget):
             folders = set()
             found = filetypes.scan(self.lib, self.skipped_entry, folders=folders)
         found.update((key, values[:4]) for key, values in self.external.items())
+        if self.programmer:
+            for key, (mtime, size, added, kind) in list(found.items()):
+                if kind == filetypes.PROJECT:
+                    found[key] = programmer.stamp(self.lib / key, mtime), size, added, kind
         # None is never a file name; the folders make a new empty group folder count as a change
         found[None] = (self.root / "index.json").stat().st_mtime_ns, tuple(sorted(folders))
         return found
@@ -411,9 +417,15 @@ class Library(QWidget):
         return count, size
 
     def readable(self, d):
-        """Files whose text can be indexed. The user folder also gets its other texts."""
-        return d["key"] not in self.offline and (d["kind"] == filetypes.PDF or (  # reading online files would download them
-            self.home and d["kind"] != filetypes.PROJECT and has_text(d["path"])))
+        """Files whose text can be indexed. The user folder and the Programmer workspace also get their
+        other texts, and the latter the README and manifests of projects."""
+        if d["key"] in self.offline:  # reading online files would download them
+            return False
+        if d["kind"] == filetypes.PDF:
+            return True
+        if d["kind"] == filetypes.PROJECT:
+            return self.programmer
+        return (self.home or self.programmer) and has_text(d["path"])
 
     def index_warning(self, count, size):
         return (f"{count} fichier(s) à lire.\nL’index prendrait environ {megabytes(size)} de plus sur le disque "
@@ -815,9 +827,11 @@ class Library(QWidget):
             if kind != filetypes.PDF:  # searchable by type: "xlsx", "image", "projet"
                 label_ = "projet" if kind == filetypes.PROJECT else f"{filetypes.KINDS[kind][0]} {path.suffix}"
                 years += norm(label_).split()
+            spoken, framework = programmer.language(self.languages, path, kind, mtime) if self.programmer else ("", "")
+            years += norm(f"{spoken} {framework}").split()
             # covers of outside files end in ".ext.png": they are kept when the scope narrows
             png = self.cache / f"{cached}.{mtime}{'.ext' if source else ''}.png"
-            self.docs.append(dict(path=path, name_=filename, key=nfc(filename), kind=kind, inner=filename in self.home_within, mtime=mtime, png=png,
+            self.docs.append(dict(language=spoken, framework=framework, path=path, name_=filename, key=nfc(filename), kind=kind, inner=filename in self.home_within, mtime=mtime, png=png,
                                   source=Path(source).name or source if source else None,
                                   added=seen[filename][2], meta=set(norm(" ".join([*levels, *subjects, *years])).split()), title=title, levels=levels, subjects=subjects, name=set(norm(title).split()),
                                   corrige_pages=corrected_pages if kind == filetypes.PDF else set(), tags=[str(t) for t in mine.get("tags", [])],
@@ -1376,11 +1390,17 @@ class Library(QWidget):
         else:
             scores = {i: self.score(i, query) for i in ids}
             ids = sorted(ids, key=lambda i: (scores[i], i))
+        smart = state.get("smart")
+        if smart == "recent" and not query:  # newest first
+            ids.sort(key=lambda i: -programmer.changed(self.changes, self.docs[i])
+                     if self.docs[i]["kind"] == filetypes.PROJECT else 0)
         groups, shown = {}, set()
         incomplete = self.incomplete_ocr() if "ocr" in status else set()
         for i in ids:
             d = self.docs[i]
             if (d["key"] in self.archived) != self.archive_button.isChecked():
+                continue
+            if smart and not programmer.in_view(smart, d, doc_marks(d), self.changes):
                 continue
             if subjects and not set(subjects) & set(d["subjects"]):
                 continue
@@ -1405,7 +1425,7 @@ class Library(QWidget):
                 shown.add(i)
             for level in levels:
                 groups.setdefault(level, []).append(i)
-        if self.home and not (clauses or years or subjects or chosen_marks or status or self.archive_button.isChecked()):
+        if self.home and not (clauses or years or subjects or chosen_marks or status or smart or self.archive_button.isChecked()):
             hidden = set(CFG["categories"].get("hidden", []))
             for level in self.level_folders:  # empty folders are groups too
                 if not set(chain(level)) & hidden:

@@ -158,6 +158,32 @@ its title, or double-click it in « Catégories ») renames the folder, after
 confirmation. The built-in school years only change their displayed name.
 « Renommer le fichier… » renames a file on disk, keeping its extension.
 
+## The « Programmeur » workspace
+
+Has its own library folder (`Documents\Bibliotheque-programmeur`), groups
+(Projets, Scripts & Outils, Extraits, Configuration, Documentation,
+Apprentissage), coloured tags and the marks « Actif », « En pause » and
+« Terminé ». Add it with « Gérer les espaces… », and put project folders in its
+`bibliothèque\` folder, or point « Analyser » at the folders that hold them.
+
+Three Smart Views are chips beside the filters. They combine with the search and
+filters, and can be kept in « Vues enregistrées »:
+
+- **Projets actifs**: marked « Actif », or changed in the last 60 days and not
+  marked « En pause » or « Terminé ». Renaming these marks takes them out of
+  this rule.
+- **Projets modifiés récemment**: a file changed in the last 14 days, newest
+  first within each group (only the first 2000 files of a project are looked
+  at).
+- **Code et config isolés**: code and configuration files that are not part of a
+  project. Markdown, text, LaTeX and log files are not included.
+
+Search finds words in text and code files, and in the README and manifests of
+projects, as well as a language or framework name such as `django`. A project's
+preview has a tab for its README and each manifest. Its menu opens the project
+root in an editor, or one of these files alone, with the applications chosen in
+« Applications par format ».
+
 ## The « Utilisateur » workspace
 
 Shows the whole user folder (`C:\Users\<name>\`). Every folder is a group under

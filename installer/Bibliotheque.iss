@@ -47,6 +47,7 @@ begin
   Spaces.Add('Études / Recherche');
   Spaces.Add('Créatif / Design');
   Spaces.Add('Admin / Juridique');
+  Spaces.Add('Programmeur');
   Spaces.Values[0] := True;
 end;
 
@@ -57,10 +58,10 @@ var
   I: Integer;
 begin
   if CurStep <> ssPostInstall then exit;
-  SetArrayLength(Ids, 5);
-  Ids[0] := 'enseignant'; Ids[1] := 'personnel'; Ids[2] := 'etudes'; Ids[3] := 'creatif'; Ids[4] := 'admin';
+  SetArrayLength(Ids, 6);
+  Ids[0] := 'enseignant'; Ids[1] := 'personnel'; Ids[2] := 'etudes'; Ids[3] := 'creatif'; Ids[4] := 'admin'; Ids[5] := 'programmeur';
   Chosen := '';
-  for I := 0 to 4 do
+  for I := 0 to 5 do
     if Spaces.Values[I] then Chosen := Chosen + Ids[I] + ',';
   SaveStringToFile(ExpandConstant('{app}\workspaces.txt'), Chosen, False);
 end;

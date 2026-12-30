@@ -38,8 +38,6 @@ Bring multi-format actions consistently to the main grid, detached windows, and 
 
 Printing/export must continue to handle PDFs as before. Convert supported document/image formats where available; otherwise clearly warn or skip unsupported formats and Project entries rather than failing silently. Test the shared actions and ensure no PDF-only code is called for other entry types.
 
-~~
-
 ## 7.
 
 ## 8. Expand printing and exports
@@ -53,6 +51,8 @@ Keep current PDF and correction-page semantics. Make unsupported sources explici
 Add a **Programmer** workspace preset alongside the teacher and other existing presets. Give it useful project-oriented groups/tags and language/framework metadata, plus Smart Views for active projects, recently changed projects, and loose code/config files. Make README/manifests easy to search and preview, and provide project-root and file-only editor actions using the routing feature.
 
 Reuse workspace isolation and taxonomy conventions; do not change the teacher preset or existing workspaces. Keep user data and workspace settings backward-compatible. Add focused tests for the preset and verify switching workspaces does not leak categories or settings.
+
+~~
 
 ## 10. Add Simple/Advanced/Custom interface modes
 

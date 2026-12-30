@@ -27,6 +27,9 @@ RUNNABLE = frozenset(".py .pyw .js .mjs .cjs .sh .bash .zsh .ps1 .bat .cmd .vbs 
                      ".url .reg .jar .vbe .wsf .hta .msc .cpl .appref-ms".split())
 
 PROJECT_MARKERS = frozenset((".git", "pyproject.toml", "package.json", "cargo.toml", "go.mod", ".vscode"))
+READMES = ("readme.md", "readme.rst", "readme.txt", "readme")
+MANIFESTS = ("pyproject.toml", "requirements.txt", "setup.py", "pipfile", "package.json", "tsconfig.json", "cargo.toml",
+             "go.mod", "composer.json", "gemfile", "pom.xml", "build.gradle", "build.gradle.kts", "pubspec.yaml")
 # Dependency, build, cache and VCS folders. Folders starting with a dot are skipped too.
 IGNORED_FOLDERS = frozenset((".git", ".hg", ".svn", "node_modules", ".venv", "venv", "__pycache__", "dist", "build",
                              ".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox"))
@@ -61,6 +64,20 @@ def ignored_folder(name):
 def has_project_marker(names):
     """True if a folder holding these names is a project."""
     return any(n.casefold() in PROJECT_MARKERS or n.casefold().endswith(".sln") for n in names)
+
+
+def key_files(folder):
+    """The README, then the manifests, at the top of a project. Links are not followed and
+    online-only files are left out: reading one would download it."""
+    try:
+        with os.scandir(folder) as listing:
+            files = {x.name.casefold(): x for x in listing if x.is_file(follow_symlinks=False)}
+        readme = [name for name in READMES if name in files][:1]
+        names = readme + [n for n in MANIFESTS if n in files] + sorted(n for n in files if n.endswith((".sln", ".csproj")))
+        return [Path(files[n].path) for n in names
+                if not getattr(files[n].stat(follow_symlinks=False), "st_file_attributes", 0) & ONLINE_ONLY]
+    except OSError:
+        return []
 
 
 def is_hidden(info):

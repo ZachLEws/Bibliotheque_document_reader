@@ -3,7 +3,7 @@
 from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import QInputDialog, QMenu, QMessageBox, QPushButton
 
-from . import exports, workspaces
+from . import exports, programmer, workspaces
 from .config import CFG, default_label, subject_color
 from .models import FlowLayout
 from .paths import nfc, norm
@@ -15,6 +15,8 @@ FACETS = ("years", "cycles", "subjects", "marks", "status")
 def default_marks():
     if workspaces.is_teacher():
         return ["Consolidation", "Enrichissement", "Dys / Adapté"]
+    if programmer.active():
+        return list(programmer.MARKS)
     return ["Essentiel", "Complément", "Version adaptée"]
 
 
@@ -47,6 +49,8 @@ def clean_view(data):
     view = {"query": str(data.get("query", ""))}
     for name in FACETS:
         view[name] = [str(x) for x in data.get(name, [])]
+    if data.get("smart"):
+        view["smart"] = str(data["smart"])
     return view
 
 
@@ -133,6 +137,7 @@ class FilterBar:
         self.year = Facet("Année" if workspaces.is_teacher() else "Groupe", library.refresh)
         self.cycle = Facet("Cycle", library.refresh)
         self.subjects, self.marks, self.status = set(), set(), set()
+        self.smart = ""  # a Smart View of the Programmer workspace
         self.legend, self.chips = FlowLayout(), FlowLayout()
         self.subject_pills, self.mark_pills, self.status_pills = {}, {}, {}
         self.views = QPushButton("Vues enregistrées", autoDefault=False)
@@ -146,11 +151,13 @@ class FilterBar:
 
     # --- state -----------------------------------------------------------
     def state(self):
-        return {"years": list(self.year.selected), "cycles": list(self.cycle.selected),
+        smart = {"smart": self.smart} if self.smart else {}  # other workspaces save the same views as before
+        return {**smart, "years": list(self.year.selected), "cycles": list(self.cycle.selected),
                 "subjects": sorted(self.subjects), "marks": sorted(self.marks), "status": sorted(self.status)}
 
     def set_state(self, state):
         """Select without refreshing. Choices that no longer exist are dropped."""
+        self.smart = state.get("smart") if state.get("smart") in programmer.smart_views() else ""
         self.year.select(state.get("years", []))
         self.cycle.select(state.get("cycles", []))
         self.subjects = set(state.get("subjects", []))
@@ -161,6 +168,12 @@ class FilterBar:
     def flip(self, chosen, value):
         chosen.symmetric_difference_update({value})
         self.sync()
+        self.library.refresh()
+
+    def toggle_smart(self, key):
+        """One Smart View at a time."""
+        self.smart = "" if self.smart == key else key
+        self.rebuild()
         self.library.refresh()
 
     def toggle_subject(self, subject):
@@ -189,6 +202,10 @@ class FilterBar:
             button.setIcon(dot_icon(subject_color(subject)))
             button.clicked.connect(lambda _, s=subject: self.toggle_subject(s))
             self.add(self.legend, button)
+        for key, text in programmer.smart_views().items():
+            button = pill(text, key == self.smart)
+            button.clicked.connect(lambda _, k=key: self.toggle_smart(k))
+            self.add(self.chips, button)
         for key, text in statuses().items():
             button = self.status_pills[key] = pill(text, key in self.status)
             button.clicked.connect(lambda _, k=key: self.flip(self.status, k))

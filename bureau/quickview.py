@@ -11,17 +11,16 @@ from pathlib import Path
 
 import pymupdf
 
-from . import filetypes
+from . import filetypes, programmer
 from .config import keys
 from .indexing import TEXT_LIMIT, file_text, has_text
 from .printing import page_image
 from ._qt import (QAbstractItemView, QDialog, QFontDatabase, QHBoxLayout, QImage, QImageReader, QKeySequence, QLabel,
-                  QPixmap, QPlainTextEdit, QPushButton, QScrollArea, QShortcut, QSize, QTableWidget, QTableWidgetItem,
+                  QPixmap, QPlainTextEdit, QPushButton, QScrollArea, QShortcut, QSize, QTableWidget, QTableWidgetItem, QTabWidget,
                   QTextBrowser, QTextDocument, QVBoxLayout, QWidget, Qt)
 
 TABLES = frozenset((".csv", ".tsv"))
 ROWS, COLUMNS, PAGES, SIDE = 500, 50, 10, 4000
-READMES = ("readme.md", "readme.rst", "readme.txt", "readme")
 
 
 def details(doc):
@@ -36,6 +35,8 @@ def details(doc):
             lines[-1] += " · " + (f"{size / 1024 ** 2:.1f} Mo" if size >= 1024 ** 2 else f"{max(1, round(size / 1024))} Ko")
     except OSError:
         lines.append("Fichier introuvable")
+    if doc.get("language"):
+        lines.append("Langage : " + " · ".join(x for x in (doc["language"], doc["framework"]) if x))
     if doc.get("tags"):
         lines.append("Étiquettes : " + ", ".join(doc["tags"]))
     if doc.get("notes"):
@@ -206,14 +207,22 @@ def text_preview(path):
 
 
 def project_preview(folder):
-    """The project's README, else the list of what is at its top."""
+    """The project's README, else the list of what is at its top. The Programmer workspace adds
+    a tab for each manifest."""
+    if programmer.active():
+        files = [x for x in filetypes.key_files(folder) if readable(x)]
+        if files:
+            tabs = QTabWidget()
+            for path in files:
+                tabs.addTab(text_preview(path), path.name.replace("&", "&&"))
+            return tabs
     try:
         with os.scandir(folder) as listing:
             entries = list(listing)
     except OSError:
         return message("Dossier illisible.")
     files = {x.name.casefold(): x.path for x in entries if x.is_file(follow_symlinks=False)}
-    readme = next((Path(files[name]) for name in READMES if name in files), None)
+    readme = next((Path(files[name]) for name in filetypes.READMES if name in files), None)
     if readme and readable(readme):
         return text_preview(readme)
     names = sorted((x.name + ("/" if x.is_dir(follow_symlinks=False) else "") for x in entries), key=str.casefold)

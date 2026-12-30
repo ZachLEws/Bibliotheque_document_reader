@@ -10,7 +10,7 @@ from pathlib import Path
 
 from .paths import ligatures, norm
 from .constants import SIZE
-from .filetypes import KINDS
+from .filetypes import KINDS, key_files
 import pymupdf
 
 pymupdf.TOOLS.mupdf_display_errors(False)
@@ -114,8 +114,19 @@ def text_job(path, old_hash, hash_only):
     return digest, [text] if text.strip() else [], False
 
 
+def project_job(folder, old_hash, hash_only):
+    """A project is searched through its README and manifests."""
+    text = ligatures("\n\n".join(f"{path.name}\n{file_text(path)}" for path in key_files(folder))[:TEXT_LIMIT])
+    digest = hashlib.sha1(text.encode("utf-8", "replace")).hexdigest()
+    if hash_only or digest == old_hash:
+        return digest, "same", False
+    return digest, [text] if text.strip() else [], False
+
+
 def index_job(path, database, name, old_hash, hash_only=False, ocr=True):
     """Worker: (hash, "same" | pages | None if unreadable). OCR is saved page by page."""
+    if os.path.isdir(path):
+        return project_job(path, old_hash, hash_only)
     if Path(path).suffix.lower() != ".pdf":
         return text_job(path, old_hash, hash_only)
     try:
