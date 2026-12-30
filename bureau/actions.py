@@ -3,7 +3,7 @@ the Planner: open, quick preview, open with, project or file only, copy the path
 # Path from repository root: bureau/actions.py
 from pathlib import Path
 
-from . import filetypes, programmer, quickview, route_dialogs, routes
+from . import filetypes, modes, programmer, quickview, route_dialogs, routes
 from ._qt import QApplication, QDesktopServices, QHBoxLayout, QMenu, QMessageBox, QPushButton, QUrl, QWidget
 from .windows import bring_to_front
 
@@ -122,9 +122,10 @@ def add_actions(menu, library, i, chosen, parent):
         return lambda *_: key in library.number and run(library.number[key])
     menu.addAction("Ouvrir", act(lambda n: open_entry(library, n)))
     menu.addAction("Aperçu rapide\tEspace", act(lambda n: quick_preview(library, key, parent)))
-    if can_open_with(doc):
+    if modes.visible("routing") and can_open_with(doc):
         menu.addAction("Ouvrir avec…", act(lambda n: open_with(library, n, parent)))
-    if doc["kind"] == filetypes.PROJECT and programmer.active():
+    projects = modes.visible("projects")
+    if projects and doc["kind"] == filetypes.PROJECT and programmer.active():
         files = filetypes.key_files(doc["path"])
         if files:
             menu.addAction("Ouvrir la racine du projet dans l’éditeur",
@@ -133,7 +134,7 @@ def add_actions(menu, library, i, chosen, parent):
             for path in files:
                 single.addAction(path.name.replace("&", "&&"),
                                  act(lambda n, p=path: open_file(library, as_file(library.docs[n], p))))
-    root = project_of(library, doc)
+    root = project_of(library, doc) if projects else None
     if root:
         name = root.name.replace("&", "&&")
         menu.addAction(f"Ouvrir le projet « {name} »", act(lambda n: open_project_of(library, n, parent)))

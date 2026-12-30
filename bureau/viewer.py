@@ -5,6 +5,7 @@ from pathlib import Path
 import pymupdf
 from PySide6.QtWidgets import QCompleter
 
+from . import modes
 from .bookmarks import excerpt_pdf, markdown
 from .config import CFG, keys
 from .filetypes import PDF
@@ -104,8 +105,8 @@ class Viewer(QDialog):
         printing.setObjectName("primary")
         self.side_button = button("Sommaire et signets", self.toggle_sidebar, True)
         self.compare_button = button("Comparer", self.toggle_compare, True)
-        button("Ajouter un signet…", self.add_bookmark)
-        export = button("Exporter des extraits", lambda: None)
+        self.mark_button = button("Ajouter un signet…", self.add_bookmark)
+        export = self.extract_button = button("Exporter des extraits", lambda: None)
         menu = QMenu(export)
         menu.addAction("Signets et extraits…", lambda: self.export(self.bookmarks()))
         self.export_matches = menu.addAction("Passages surlignés par la recherche…",
@@ -136,7 +137,7 @@ class Viewer(QDialog):
         marks_layout = QVBoxLayout(marks_page)
         marks_layout.setContentsMargins(0, 0, 0, 0)
         marks_layout.addWidget(self.marks)
-        delete = QPushButton("Supprimer le signet", autoDefault=False)
+        delete = self.delete_mark_button = QPushButton("Supprimer le signet", autoDefault=False)
         delete.clicked.connect(lambda _: self.delete_bookmark())
         marks_layout.addWidget(delete)
         self.sidebar.addTab(self.outline, "Sommaire")
@@ -171,7 +172,18 @@ class Viewer(QDialog):
             self.resize(1000, 900)
             if offset:  # do not hide the window already open
                 self.move(60 + 30 * offset, 60 + 30 * offset)
+        self.apply_mode()
         self.set_search(needles, hit)
+
+    def apply_mode(self):
+        organize, windows = modes.visible("organize"), modes.visible("windows")
+        self.mark_button.setVisible(organize)
+        self.delete_mark_button.setVisible(organize)
+        self.extract_button.setVisible(modes.visible("output"))
+        if not windows and self.compare_button.isChecked():
+            self.compare_button.setChecked(False)
+            self.toggle_compare()
+        self.compare_button.setVisible(windows)
 
     # --- outline and bookmarks -------------------------------------------
     def fill_outline(self):

@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QFileDialog, QFormLayout, QHB
                                QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPushButton, QTabWidget,
                                QVBoxLayout, QWidget)
 
-from . import workspaces
+from . import modes, workspaces
 from .constants import MONTHS
 from .filetypes import is_pdf
 from .paths import norm
@@ -147,6 +147,8 @@ def read_store(parent, library):
 
 def badge(library, button):
     """Count of documents with a near or passed deadline. Never blocks."""
+    if not modes.visible("organize"):
+        return button.hide()
     try:
         data = library.tracked.read()
     except (OSError, ValueError):

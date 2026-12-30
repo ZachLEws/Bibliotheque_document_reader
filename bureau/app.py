@@ -41,7 +41,7 @@ from .dialogs import ImportDialog
 from .printing import page_image, print_files, progress
 from .filters import FilterBar, clean_mark, clean_view, doc_marks, marks, marks_title
 from .view import View
-from . import actions, cards, exports, filetypes, groups, lifecycle, programmer, quickview, route_dialogs, sources, trackers
+from . import actions, cards, exports, filetypes, groups, lifecycle, modes, programmer, quickview, route_dialogs, sources, trackers
 
 class Library(QWidget):
     def __init__(self, root):
@@ -72,6 +72,7 @@ class Library(QWidget):
         self.recent = json.loads(self.settings.value("recent", "[]"))
         self.opened = set(json.loads(self.settings.value("opened", "[]")))
         load_settings(self.settings)
+        modes.load()
         self.size_px = CFG["size"]
         self.docs, self.words, self.pixmaps, self.queue, self.running, self.hits = [], {}, {}, {}, {}, {}
         self.lists = json.loads(self.settings.value("lists", "{}"))
@@ -170,6 +171,7 @@ class Library(QWidget):
             code.setObjectName("primary")
             code.clicked.connect(lambda _: self.open_in_vscode(self.lib))
             filters.addWidget(code)
+            self.code_button = code
         filters.addWidget(self.year)
         if workspaces.is_teacher():
             filters.addWidget(self.cycle)
@@ -186,6 +188,7 @@ class Library(QWidget):
         tools_button, history_button = QPushButton("Outils PDF"), QPushButton("Corbeille")
         tools_button.clicked.connect(lambda _: self.pdf_tools())
         history_button.clicked.connect(lambda _: lifecycle.history(self))
+        self.tools_button, self.history_button = tools_button, history_button
         for button in (self.archive_button, tools_button, history_button):
             button.setObjectName("pill")
             button.setAutoDefault(False)
@@ -220,6 +223,16 @@ class Library(QWidget):
         row.addWidget(QLabel("Taille"))
         row.addWidget(slider)
         self.controls["size"] = sizer
+        self.teacher_buttons = []
+        for text, options in (("Imprimer le corrigé", {"content": "answers"}),
+                              ("Imprimer les exercices", {"content": "exercises"}),
+                              ("Imprimer en livret", {"layout": "book"})):
+            button = QPushButton(text, self, autoDefault=False)
+            button.clicked.connect(lambda _, o=options: self.print_selection(**o))
+            self.teacher_buttons.append(button)
+        self.all_button = QPushButton("Afficher toutes les fonctions", self, autoDefault=False)
+        self.all_button.setToolTip("Passer au mode avancé. Aussi dans Paramètres › Interface.")
+        self.all_button.clicked.connect(lambda _: self.set_mode("advanced"))
         self.build_toolbar()
         self.bar = QProgressBar(format="Indexation : %v / %m")
         self.bar.hide()
@@ -311,8 +324,47 @@ class Library(QWidget):
             hints.colorSchemeChanged.connect(self.apply_theme_auto)
         if self.settings.value("geometry"):
             self.restoreGeometry(self.settings.value("geometry"))
-        if self.settings.value("panel_detached", "0") == "1" and not self.panel.isHidden():
+        self.redetach = self.settings.value("panel_detached", "0") == "1" and not self.panel.isHidden()
+        self.apply_mode()
+
+    def set_mode(self, mode, features=None):
+        modes.save(mode, features)
+        self.apply_mode()
+
+    def apply_mode(self):
+        """Show what the interface mode asks for. Nothing recorded is changed or removed."""
+        self.build_toolbar()
+        self.filters.views.setVisible(modes.visible("search"))
+        organize = modes.visible("organize")
+        if not organize:
+            self.archive_button.setChecked(False)
+        self.archive_button.setVisible(organize)
+        self.history_button.setVisible(organize)
+        self.tools_button.setVisible(modes.visible("projects") or modes.teaching())
+        if self.project:
+            self.code_button.setVisible(modes.visible("projects"))
+        trackers.badge(self, self.tracked_button)
+        self.shortcuts["export"].setEnabled(modes.visible("output"))
+        self.filters.rebuild()
+        windows = modes.visible("windows")
+        self.detach_button.setVisible(windows)
+        if not windows and self.preview_window:
+            self.settings.setValue("panel_detached", "1")
+            self.redetach = True
+            self.preview_window.close()
+        elif windows and self.redetach:
+            self.redetach = False
             QTimer.singleShot(0, self, self.detach_preview)
+        if self.planner_window:
+            if modes.visible("planner"):
+                self.planner_window.apply_mode()
+            else:
+                self.planner_window.close()
+        for viewer in self.viewers.values():
+            viewer.apply_mode()
+        self.previewed = None
+        self.preview_delay.start()
+        self.redraw()
 
     def add_words(self, i, text):
         for w in text.split():
@@ -1321,7 +1373,8 @@ class Library(QWidget):
                 self.open_document(self.number[item.data(Qt.UserRole)])
         items.itemDoubleClicked.connect(open_item)
         row = QHBoxLayout()
-        for text, action in (("Ajouter à une liste…", lambda: self.add_to_list([self.number[key], *chosen()], dialog)),
+        listing = [("Ajouter à une liste…", lambda: self.add_to_list([self.number[key], *chosen()], dialog))]
+        for text, action in (*(listing if modes.visible("organize") else []),
                              ("Imprimer", lambda: self.print_paths([self.docs[i]["path"] for i in chosen()], dialog)),
                              ("Fermer", dialog.accept)):
             button = QPushButton(text, autoDefault=False)
@@ -1476,7 +1529,7 @@ class Library(QWidget):
                     item.setData(i, DOC)
                     item.setData(level, LEVEL)
                     hit = self.hits.get(i)
-                    tagged = doc_marks(self.docs[i])
+                    tagged = doc_marks(self.docs[i]) if modes.visible("organize") else []
                     item.setToolTip(self.docs[i]["title"] + (f"\n{', '.join(tagged)}" if tagged else "")
                                     + f"\n{os.path.abspath(self.docs[i]['path'])}"
                                     + ("" if not hit else f"\np. {hit[0] + 1} : {hit[1]}"
@@ -1630,7 +1683,7 @@ class Library(QWidget):
         level = index.data(HEADER)
         if level and level.startswith("*list:"):
             self.list_menu(level[6:], self.view.viewport().mapToGlobal(point + QPoint(4, 4)))
-        elif level and self.can_rename_group(level):
+        elif level and modes.visible("organize") and self.can_rename_group(level):
             menu = QMenu(self)
             menu.addAction("Renommer le dossier…", lambda: self.ask_rename_group(level))
             menu.exec(self.view.viewport().mapToGlobal(point + QPoint(4, 4)))
@@ -1640,7 +1693,7 @@ class Library(QWidget):
             self.document_menu(menu, index.data(DOC), [x.data(DOC) for x in self.targets(index)],
                                index in self.view.selectedIndexes(), self)
             group = index.data(LEVEL)
-            if group.startswith("*list:"):
+            if group.startswith("*list:") and modes.visible("organize"):
                 key = self.docs[index.data(DOC)]["key"]
                 menu.addAction("Nombre d’exemplaires…", lambda: self.set_copies(group[6:], key))
                 menu.addAction("Retirer de cette liste", lambda: (self.lists[group[6:]].remove(key), self.save_state(), self.redraw()))
@@ -1658,60 +1711,80 @@ class Library(QWidget):
     def list_menu(self, name, position):
         menu = QMenu(self)
         menu.addAction("Imprimer la liste", lambda: self.print_list(name))
-        present = [m for m in marks() if any(
+        organize = modes.visible("organize")
+        present = [m for m in marks() if organize and any(
             m in doc_marks(self.docs[self.number[k]]) for k in self.lists[name] if k in self.number)]
         if present:
             sub_menu = menu.addMenu("Imprimer un sous-groupe")
             for mark in present:
                 sub_menu.addAction(mark.replace("&", "&&"), lambda m=mark: self.print_list(name, m))
-        menu.addAction("Renommer la liste…", lambda: self.rename_list(name))
-        menu.addAction("Réorganiser la liste…", lambda: self.reorder_list(name))
-        menu.addAction("Partager la liste (ZIP)…", lambda: self.share_list(name))
-        menu.addAction("Exporter la liste en un PDF…", lambda: self.export_list_pdf(name))
-        menu.addAction("Exporter le sommaire (CSV, Markdown, HTML)…",
-                       lambda: exports.export_syllabus(self, self, name, self.list_entries(name)))
-        menu.addAction("Supprimer la liste", lambda: self.delete_list(name))
+        if organize:
+            menu.addAction("Renommer la liste…", lambda: self.rename_list(name))
+            menu.addAction("Réorganiser la liste…", lambda: self.reorder_list(name))
+        if modes.visible("output"):
+            menu.addAction("Partager la liste (ZIP)…", lambda: self.share_list(name))
+            menu.addAction("Exporter la liste en un PDF…", lambda: self.export_list_pdf(name))
+            menu.addAction("Exporter le sommaire (CSV, Markdown, HTML)…",
+                           lambda: exports.export_syllabus(self, self, name, self.list_entries(name)))
+        if organize:
+            menu.addAction("Supprimer la liste", lambda: self.delete_list(name))
         menu.exec(position)
         menu.deleteLater()
 
     def document_menu(self, menu, i, chosen, selected, parent):
         """Actions on a document, shared by the library and the planner."""
+        organize, projects = modes.visible("organize"), modes.visible("projects")
         actions.add_actions(menu, self, i, chosen, parent)
         menu.addSeparator()
         menu.addAction("★ Ajouter ou retirer des favoris", lambda: (self.toggle_fav(self.docs[i]), self.redraw()))
         menu.addAction("Imprimer la sélection" if selected else "Imprimer",
                        lambda: self.print_paths([self.docs[x]["path"] for x in chosen], parent))
-        menu.addAction("Documents similaires", lambda key=self.docs[i]["key"]: self.show_similar(key, parent))
-        menu.addAction("Ajouter à une liste…", lambda: self.add_to_list(chosen, parent))
+        teaching = modes.teaching()
+        if teaching:
+            for text, options in (("Imprimer le corrigé", {"content": "answers"}),
+                                  ("Imprimer les exercices", {"content": "exercises"}),
+                                  ("Imprimer en livret", {"layout": "book"})):
+                menu.addAction(text, lambda o=options: self.print_paths(
+                    [self.docs[x]["path"] for x in chosen], parent, **o))
+        if modes.visible("search"):
+            menu.addAction("Documents similaires", lambda key=self.docs[i]["key"]: self.show_similar(key, parent))
+        if organize:
+            menu.addAction("Ajouter à une liste…", lambda: self.add_to_list(chosen, parent))
         if self.docs[i]["kind"] == filetypes.PROJECT:
-            menu.addAction("Ouvrir dans VS Code", lambda p=self.docs[i]["path"]: self.open_in_vscode(p, parent))
+            if projects:
+                menu.addAction("Ouvrir dans VS Code", lambda p=self.docs[i]["path"]: self.open_in_vscode(p, parent))
             menu.addAction("Ouvrir le dossier dans l’Explorateur", lambda d=self.docs[i]: self.open_with_system(d))
-        if len(chosen) == 1:
-            menu.addAction("Renommer le fichier…", lambda key=self.docs[i]["key"]: self.ask_rename(key, parent))
-        if any(not self.docs[x]["source"] for x in chosen):
-            menu.addAction("Ranger dans un groupe (déplacer)…", lambda: self.choose_group(chosen, parent))
-        tag_menu = menu.addMenu(marks_title())
-        for mark in marks():
-            action = tag_menu.addAction(mark.replace("&", "&&"))
-            action.setCheckable(True)
-            action.setChecked(all(mark in doc_marks(self.docs[x]) for x in chosen))
-            action.triggered.connect(lambda on, m=mark: self.set_mark(chosen, m, on, parent))
-        tag_menu.addSeparator()
-        tag_menu.addAction("Nouveau marqueur…", lambda: self.new_mark_for(chosen, parent))
-        menu.addAction("Exporter la sélection en ZIP…" if selected else "Exporter en ZIP…",
-                       lambda: self.share_selection(chosen, parent))
-        fields = "titre, étiquettes, pages de corrigé" if self.docs[i]["kind"] == filetypes.PDF else "titre, étiquettes, notes"
-        menu.addAction(f"Modifier ({fields})…", lambda: self.edit_document(i, parent))
-        menu.addAction("Suivi (dates, lecture, garantie…)", lambda: (
-            trackers.edit(self, i, parent), trackers.badge(self, self.tracked_button)))
-        if self.docs[i]["kind"] == filetypes.PDF:
+        if organize:
+            if len(chosen) == 1:
+                menu.addAction("Renommer le fichier…", lambda key=self.docs[i]["key"]: self.ask_rename(key, parent))
+            if any(not self.docs[x]["source"] for x in chosen):
+                menu.addAction("Ranger dans un groupe (déplacer)…", lambda: self.choose_group(chosen, parent))
+            tag_menu = menu.addMenu(marks_title())
+            for mark in marks():
+                action = tag_menu.addAction(mark.replace("&", "&&"))
+                action.setCheckable(True)
+                action.setChecked(all(mark in doc_marks(self.docs[x]) for x in chosen))
+                action.triggered.connect(lambda on, m=mark: self.set_mark(chosen, m, on, parent))
+            tag_menu.addSeparator()
+            tag_menu.addAction("Nouveau marqueur…", lambda: self.new_mark_for(chosen, parent))
+        if modes.visible("output"):
+            menu.addAction("Exporter la sélection en ZIP…" if selected else "Exporter en ZIP…",
+                           lambda: self.share_selection(chosen, parent))
+        if organize or (teaching and self.docs[i]["kind"] == filetypes.PDF):
+            fields = "titre, étiquettes, pages de corrigé" if self.docs[i]["kind"] == filetypes.PDF else "titre, étiquettes, notes"
+            menu.addAction(f"Modifier ({fields})…", lambda: self.edit_document(i, parent))
+        if organize:
+            menu.addAction("Suivi (dates, lecture, garantie…)", lambda: (
+                trackers.edit(self, i, parent), trackers.badge(self, self.tracked_button)))
+        if (projects or teaching) and self.docs[i]["kind"] == filetypes.PDF:
             menu.addAction("Outils PDF…", lambda: lifecycle.tools(self, i, parent))
-        keys = [self.docs[x]["key"] for x in chosen]
-        hidden = all(k in self.archived for k in keys)
-        menu.addAction("Désarchiver" if hidden else "Archiver",
-                       lambda: lifecycle.set_archived(self, keys, not hidden))
-        menu.addAction("Mettre à la corbeille…", lambda: self.trash(
-            list(dict.fromkeys(self.docs[x]["path"] for x in chosen)), parent))
+        if organize:
+            keys = [self.docs[x]["key"] for x in chosen]
+            hidden = all(k in self.archived for k in keys)
+            menu.addAction("Désarchiver" if hidden else "Archiver",
+                           lambda: lifecycle.set_archived(self, keys, not hidden))
+            menu.addAction("Mettre à la corbeille…", lambda: self.trash(
+                list(dict.fromkeys(self.docs[x]["path"] for x in chosen)), parent))
 
     def targets(self, index):
         chosen = self.view.selectedIndexes()
@@ -1860,13 +1933,20 @@ class Library(QWidget):
     def build_toolbar(self):
         while self.tools.count():
             self.tools.takeAt(0)
-        wanted = [b for b in CFG["buttons"] if b in BUTTONS]
+        wanted = [b for b in CFG["buttons"] if b in BUTTONS and modes.visible(modes.BUTTONS.get(b))]
         if "settings" not in wanted:
             wanted.append("settings")
         for key, widget in self.controls.items():
             widget.setVisible(key in wanted)
         for key in wanted:
             self.tools.addWidget(self.controls[key])
+        for button in self.teacher_buttons:
+            button.setVisible(modes.teaching())
+            if modes.teaching():
+                self.tools.addWidget(button)
+        self.all_button.setVisible(modes.CURRENT["mode"] != "advanced")
+        if modes.CURRENT["mode"] != "advanced":
+            self.tools.addWidget(self.all_button)
         self.tools.invalidate()
 
     def all_subjects(self):
@@ -2405,6 +2485,11 @@ class Library(QWidget):
         layout.setSpacing(10)
         layout.addWidget(tabs)
         loaders = []
+        page = QWidget()
+        QVBoxLayout(page).addWidget(choice := modes.Choice())
+        page.layout().addStretch()
+        tabs.addTab(page, "Interface")
+        shown_rows, extras, shortcut_rows = {}, [], []  # what each setting and button needs to be shown
         for tab, key, text, _, choices in SETTINGS:
             if tab not in forms:
                 page = QWidget()
@@ -2507,15 +2592,18 @@ class Library(QWidget):
                     f()
                 restore.clicked.connect(defaults)
                 rows.addRow(restore)
+                shortcut_rows.append((rows, edits["export"]))
                 fill()
                 loaders.append(fill)
             elif choices == "buttons":
-                widget = QListWidget(dragDropMode=QListWidget.InternalMove, minimumHeight=260)
+                widget = buttons_list = QListWidget(dragDropMode=QListWidget.InternalMove, minimumHeight=260)
 
                 def fill(w=widget):
                     w.blockSignals(True)
                     w.clear()
                     for name in CFG["buttons"] + [b for b in BUTTONS if b not in CFG["buttons"]]:
+                        if not modes.visible(modes.BUTTONS.get(name)):
+                            continue
                         item = QListWidgetItem(BUTTONS.get(name, name), w)
                         item.setData(Qt.UserRole, name)
                         if name != "settings":
@@ -2524,8 +2612,9 @@ class Library(QWidget):
 
                 def changed(*_, w=widget):
                     items = [w.item(i) for i in range(w.count())]
-                    self.set_setting("buttons", [x.data(Qt.UserRole) for x in items
-                                     if x.data(Qt.UserRole) == "settings" or x.checkState() == Qt.Checked])
+                    chosen = [x.data(Qt.UserRole) for x in items
+                              if x.data(Qt.UserRole) == "settings" or x.checkState() == Qt.Checked]
+                    self.set_setting("buttons", modes.merge_buttons(CFG["buttons"], chosen))
                 fill()
                 loaders.append(fill)
                 widget.itemChanged.connect(changed)
@@ -2551,15 +2640,39 @@ class Library(QWidget):
                 widget.currentIndexChanged.connect(lambda _, w=widget, k=key: self.set_setting(k, w.currentData()))
             widget.setObjectName(key)
             forms[tab].addRow(text, widget)
+            shown_rows[key] = forms[tab], widget
         for text, action in (("Chercher les doublons…", self.show_duplicates), ("Faire / refaire l’indexation…", self.build_index), ("Supprimer l’index…", self.delete_index), ("Synonymes de recherche…", self.edit_synonyms), *([] if self.project else [("Espaces de travail…", self.manage_spaces)]), ("Vider le cache…", self.clear_cache)):
             button = QPushButton(text, autoDefault=False)
             button.clicked.connect(action)
             forms["Bibliothèque"].addRow(button)
+            if action in (self.show_duplicates, self.edit_synonyms):
+                extras.append((button, "search"))
         forms["Indexation"].addRow(QLabel(tesseract_status(), wordWrap=True))
         forms["Indexation"].addRow(QLabel(f"Index actuel : {megabytes(self.index_size())}"))
 
+        def show_rows():
+            for key, (form, widget) in shown_rows.items():
+                form.setRowVisible(widget, modes.visible(modes.SETTINGS.get(key)))
+            for form, widget in shortcut_rows:
+                form.setRowVisible(widget, modes.visible("output"))
+            for button, feature in extras:
+                button.setVisible(modes.visible(feature))
+            for tab, form in forms.items():
+                shown = any(modes.visible(modes.SETTINGS.get(key)) for name, key, *_ in SETTINGS if name == tab)
+                tabs.setTabVisible(tabs.indexOf(form.parentWidget()), shown)
+
+        def change_mode(mode, features):
+            self.set_mode(mode, features)
+            show_rows()
+            for load in loaders:
+                load()
+        choice.changed = change_mode
+        show_rows()
+
         def reset():
             for key, value in DEFAULTS.items():
+                if not modes.visible(modes.SETTINGS.get(key)):  # hidden settings are left as they are
+                    continue
                 if key == "folders":  # keep the list; the default scope ignores it
                     continue
                 if key == "schemes":  # keep personal schemes, restore built-in colours
@@ -2641,9 +2754,10 @@ class Library(QWidget):
             about = quickview.message(quickview.details(doc))
             about.setTextInteractionFlags(Qt.TextSelectableByMouse)
             layout.addWidget(about)
-            related = QPushButton("Documents similaires", autoDefault=False)
-            related.clicked.connect(lambda _, key=doc["key"]: self.show_similar(key, related.window()))
-            layout.addWidget(related)
+            if modes.visible("search"):
+                related = QPushButton("Documents similaires", autoDefault=False)
+                related.clicked.connect(lambda _, key=doc["key"]: self.show_similar(key, related.window()))
+                layout.addWidget(related)
             if doc["source"]:
                 layout.addWidget(QLabel(f"Source : {doc['path'].parent}", wordWrap=True, textFormat=Qt.PlainText))
             if doc["kind"] != filetypes.PDF:
@@ -3140,14 +3254,17 @@ class Library(QWidget):
             return
         lifecycle.tools(self, next(i for i, d in enumerate(self.docs) if d["path"] == paths[0]))
 
-    def print_selection(self):
+    def print_selection(self, **options):
         paths = self.selection()
         if paths:
-            self.print_paths(paths)
+            self.print_paths(paths, **options)
 
-    def print_paths(self, paths, parent=None):
+    def print_paths(self, paths, parent=None, content="all", layout="one"):
         corrected_pages = {str(doc["path"]): doc["corrige_pages"] for doc in self.docs if doc["path"] in paths}
-        print_files(parent or self, paths, corrected_pages, self.office)
+        if content == "answers" and not any(corrected_pages.values()):
+            return QMessageBox.information(parent or self, "Corrigé", "Aucune page de corrigé n’est indiquée pour cette "
+                                           "sélection. Ajoute-les avec ⋮ › Modifier sur le document.")
+        print_files(parent or self, paths, corrected_pages, self.office, content, layout)
 
     def add_to_list(self, chosen, parent):
         keys = [self.docs[i]["key"] for i in chosen]
@@ -3310,7 +3427,8 @@ class Library(QWidget):
             self.thumbs.stop()
 
     def closeEvent(self, event):
-        self.settings.setValue("panel_detached", "1" if self.preview_window else "0")
+        if modes.visible("windows"):  # hidden: the choice made before is kept
+            self.settings.setValue("panel_detached", "1" if self.preview_window else "0")
         panel_shown = not self.panel.isHidden()
         if self.preview_window:
             self.preview_window.close()
@@ -3411,7 +3529,10 @@ def run():
         app.installEventFilter(app.wording)
         if len(sys.argv) > 2 and sys.argv[1] == "--project":
             sys.exit(run_project(app, Path(sys.argv[2])))
+        newcomer = modes.needs_onboarding()
         workspaces.first_launch()
+        if newcomer:
+            modes.onboard()
         app.window = window = open_window(Path(sys.argv[1] if len(sys.argv) > 1 else "."))
         store = window.settings
     except (OSError, StopIteration, ValueError) as error:

@@ -1,0 +1,150 @@
+"""Simple, Advanced and Custom interface modes: which groups of features are shown.
+A mode only hides or shows controls. It never changes another setting, an index or a file."""
+# Path from repository root: bureau/modes.py
+import json
+
+from . import workspaces
+from ._qt import QCheckBox, QDialog, QDialogButtonBox, QLabel, QRadioButton, QVBoxLayout, QWidget
+
+FEATURES = {
+    "teacher": "Enseignement : imprimer le corrigé, les exercices ou un livret, pages de corrigé, outils PDF",
+    "organize": "Organisation : listes, marqueurs, déplacements, suivi, archives et corbeille",
+    "search": "Recherche avancée : vues enregistrées, filtres d’état, similaires, synonymes, doublons",
+    "output": "Impression et export avancés : livret, en-têtes, export PDF, ZIP et sommaires",
+    "ocr": "Réglages de reconnaissance de texte (OCR)",
+    "planner": "Planificateur de la semaine",
+    "windows": "Aperçu détaché et comparaison de documents",
+    "projects": "Projets, code et outils PDF",
+    "routing": "Choix des applications par format (« Ouvrir avec »)",
+    "customize": "Personnalisation : couleurs, police, barre d’outils et raccourcis",
+}
+MODES = {
+    "simple": ("Simple", "Parcourir, chercher, apercevoir et imprimer."),
+    "teacher": ("Enseignant", "Corrigés, livrets, listes, planificateur, exports et outils PDF."),
+    "advanced": ("Avancé", "Toutes les fonctions."),
+    "custom": ("Personnalisé", "Les fonctions que tu coches."),
+}
+# The groups of the Enseignant mode
+TEACHER = ("teacher", "organize", "search", "output", "ocr", "planner", "windows")
+# What needs a feature group. Anything not listed is always shown.
+BUTTONS = {"export": "output", "importzip": "output", "plist": "organize", "backup": "organize",
+           "restore": "organize", "planner": "planner"}
+SETTINGS = {"ocr": "ocr", "synonyms": "search", "best": "search", "ask_app": "routing", "app_routes": "routing",
+            "categories": "organize", "buttons": "customize", "schemes": "customize", "light_scheme": "customize",
+            "dark_scheme": "customize", "shortcuts": "customize", "font": "customize", "bold": "customize",
+            "lines": "customize"}
+
+# How this computer account shows the application, for every workspace and user
+CURRENT = {"mode": "advanced", "features": list(FEATURES)}
+
+
+def load():
+    """Unknown or unreadable choices show everything."""
+    try:
+        saved = json.loads(workspaces.registry().value("interface", "{}"))
+        mode, features = saved.get("mode"), saved.get("features")
+    except (ValueError, TypeError, AttributeError):
+        mode, features = None, None
+    CURRENT["mode"] = mode if mode in MODES else "advanced"
+    CURRENT["features"] = [f for f in FEATURES if f in features] if isinstance(features, list) else list(FEATURES)
+
+
+def save(mode, features=None):
+    """features: the Custom choice. It is kept while another mode is used."""
+    CURRENT["mode"] = mode
+    if features is not None:
+        CURRENT["features"] = [f for f in FEATURES if f in features]
+    store = workspaces.registry()
+    store.setValue("interface", json.dumps(CURRENT))
+    store.sync()
+
+
+def visible(feature):
+    """True if the group is shown. None is for what is always there."""
+    if feature is None or CURRENT["mode"] == "advanced":
+        return True
+    if CURRENT["mode"] == "teacher":
+        return feature in TEACHER
+    return CURRENT["mode"] == "custom" and feature in CURRENT["features"]
+
+
+def teaching():
+    """True if the teacher actions are shown. The advanced mode keeps them to the Enseignant workspace."""
+    return visible("teacher") and (CURRENT["mode"] != "advanced" or workspaces.is_teacher())
+
+
+def merge_buttons(before, chosen):
+    """The toolbar buttons after editing the ones shown. Hidden ones keep their place."""
+    merged = list(chosen)
+    for at, name in enumerate(before):
+        if not visible(BUTTONS.get(name)) and name not in merged:
+            merged.insert(min(at, len(merged)), name)
+    return merged
+
+
+class Choice(QWidget):
+    """The modes and the Custom groups. changed(mode, features) is called on a click."""
+    def __init__(self, changed=None):
+        super().__init__()
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.changed, self.modes, self.boxes = changed, {}, {}
+        for key, (name, about) in MODES.items():
+            self.modes[key] = button = QRadioButton(f"{name} : {about}")
+            button.setChecked(key == CURRENT["mode"])
+            button.clicked.connect(lambda _: self.apply())
+            layout.addWidget(button)
+        self.details = QWidget()
+        column = QVBoxLayout(self.details)
+        column.setContentsMargins(24, 0, 0, 0)
+        for key, text in FEATURES.items():
+            self.boxes[key] = box = QCheckBox(text)
+            box.setChecked(key in CURRENT["features"])
+            box.clicked.connect(lambda _: self.apply())
+            column.addWidget(box)
+        layout.addWidget(self.details)
+        self.details.setVisible(self.mode() == "custom")
+
+    def mode(self):
+        return next(key for key, button in self.modes.items() if button.isChecked())
+
+    def features(self):
+        return [key for key, box in self.boxes.items() if box.isChecked()]
+
+    def apply(self):
+        self.details.setVisible(self.mode() == "custom")
+        if self.changed:
+            self.changed(self.mode(), self.features())
+
+
+def needs_onboarding():
+    """True on a first installation. Call before the workspaces are set up. An installation
+    that predates the modes keeps showing everything, without being asked."""
+    registry = workspaces.registry()
+    if registry.value("interface", ""):
+        return False
+    if workspaces.all_spaces() or workspaces.store_for("enseignant", workspaces.primary_user()).allKeys():
+        save("advanced")
+        return False
+    return True
+
+
+def onboard(parent=None):
+    dialog = QDialog(parent)
+    dialog.setWindowTitle("Bienvenue")
+    dialog.setMinimumWidth(560)
+    layout = QVBoxLayout(dialog)
+    layout.addWidget(QLabel("Quelle interface veux-tu ? Le choix ne change que ce qui est affiché. "
+                            "Tu peux en changer dans Paramètres › Interface.", wordWrap=True))
+    load()
+    CURRENT["mode"] = "teacher" if workspaces.is_teacher() else "simple"  # suggested to newcomers
+    choice = Choice()
+    layout.addWidget(choice)
+    buttons = QDialogButtonBox(QDialogButtonBox.Ok)
+    buttons.accepted.connect(dialog.accept)
+    layout.addWidget(buttons)
+    if dialog.exec() == QDialog.Accepted:
+        save(choice.mode(), choice.features())
+    else:  # closed without choosing
+        save("advanced")
+    dialog.deleteLater()

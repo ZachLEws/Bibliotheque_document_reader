@@ -146,6 +146,33 @@ titles, groups, subjects, page and copy counts, tags and notes. Page counts are
 for PDFs only: other entries show `n/d`, and missing, unreadable or protected
 files are named as such. An export never overwrites a listed document.
 
+## Interface modes
+
+On a first installation the app asks which interface to show; installations that
+already existed keep showing everything. Change it in Settings › Interface.
+
+- **Simple**: browsing, search, quick preview, favourites, adding files and
+  basic printing (1 or 2 pages per side).
+- **Enseignant**: Simple plus printing the corrigé, the exercises or a booklet
+  from the toolbar and the menu, corrigé pages, PDF tools, lists and
+  differentiation tags, saved views, advanced printing and export, OCR settings,
+  Planner and side-by-side comparison. Suggested on a first installation in the
+  Enseignant workspace.
+- **Avancé**: every feature.
+- **Personnalisé**: Simple plus the groups you tick: organization, advanced
+  search, advanced printing and export, OCR settings, Planner, detached preview
+  and comparison, projects and PDF tools, applications by format, and
+  customization, and teaching.
+
+Outside the advanced mode, « Afficher toutes les fonctions » under the grid
+brings everything back. The choice is shared by every workspace and user of the
+computer account.
+
+A mode only shows or hides controls: indexes, metadata, overrides, lists,
+settings and files are left as they are. Indexing (OCR included) and the
+applications already chosen for a format keep working. A filter, or a header and
+footer, that is still in use stays visible so that it can be turned off.
+
 ## Groups are folders
 
 A folder inside `bibliothèque\` is a group and its subfolders are sub-groups:

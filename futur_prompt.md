@@ -52,13 +52,13 @@ Add a **Programmer** workspace preset alongside the teacher and other existing p
 
 Reuse workspace isolation and taxonomy conventions; do not change the teacher preset or existing workspaces. Keep user data and workspace settings backward-compatible. Add focused tests for the preset and verify switching workspaces does not leak categories or settings.
 
-~~
-
 ## 10. Add Simple/Advanced/Custom interface modes
 
 Add first-launch onboarding and a Settings selector for **Simple**, **Advanced**, and **Custom** UI modes. Simple should emphasize browsing, basic search, quick preview, and basic printing; Advanced exposes the full feature set; Custom lets users choose feature groups such as OCR, advanced search, Planner, detached windows, project/multi-format tools, routing, and advanced print/export.
 
 Apply visibility consistently to menus, toolbar, cards, Settings, detached windows, and Planner, with an obvious path back to Advanced. Changing modes must affect only interface visibility and ergonomics: never delete or alter indexes, metadata, overrides, or files. Migrate existing settings conservatively and test mode persistence and data preservation.
+
+~~
 
 ## 11. Make appearance settings global
 

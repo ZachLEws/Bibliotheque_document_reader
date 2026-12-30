@@ -9,7 +9,7 @@ from pathlib import Path
 from ._qt import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
                   QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPlainTextEdit,
                   QPushButton, QSettings, QTimer, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget, Qt)
-from . import cards, filetypes, routes
+from . import cards, filetypes, modes, routes
 from .config import CFG
 from .indexing import file_text, needle_spans
 from .paths import norm
@@ -215,9 +215,9 @@ def report(parent, extension, message):
     """An application could not be started: say why and offer to change the choice."""
     box = QMessageBox(QMessageBox.Warning, TITLE, message, QMessageBox.Close, parent)
     box.setTextFormat(Qt.PlainText)
-    change = box.addButton("Changer d’application…", QMessageBox.ActionRole)
+    change = box.addButton("Changer d’application…", QMessageBox.ActionRole) if modes.visible("routing") else None
     box.exec()
-    if box.clickedButton() is change:
+    if change and box.clickedButton() is change:
         result = choose(parent, [extension], load().get(extension))
         if result:
             save([extension], result[0])
@@ -241,7 +241,7 @@ def open_entry(library, doc, needles=()):
     extension = path.suffix.lower()
     route = load().get(extension)
     if route is None:
-        if not CFG["ask_app"]:
+        if not CFG["ask_app"] or not modes.visible("routing"):  # nothing is asked or recorded
             return library.open_with_system(doc)
         result = choose(QApplication.activeWindow() or library, [extension], asking=True)
         if not result:

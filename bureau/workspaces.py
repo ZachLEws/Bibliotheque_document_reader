@@ -60,9 +60,11 @@ def enter_project(folder, data):
     global PROJECT
     real = store_for()
     cfg = json.loads(real.value("cfg", "{}"))
+    interface = registry().value("interface", "")
     roots = [x for x in (*other_roots(), real.value("root", "")) if x]  # real libraries stay protected
     PROJECT = {"folder": Path(folder), "data": Path(data), "roots": roots}
     save_spaces(["utilisateur"], {})
+    registry().setValue("interface", interface)
     if cfg:  # same look and behaviour; group names and colours belong to the other workspace
         cfg["categories"] = {k: v for k, v in cfg.get("categories", {}).items() if k in ("subjects", "removed", "marks")}
         store_for().setValue("cfg", json.dumps(cfg))

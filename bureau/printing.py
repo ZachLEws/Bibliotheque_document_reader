@@ -6,7 +6,7 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import cards, workspaces
+from . import cards, modes, workspaces
 from .config import CFG, keys
 from .filetypes import ONLINE_ONLY, is_pdf
 from .indexing import font_trouble
@@ -194,7 +194,7 @@ def ask_stamps(parent, current):
 
 class Preview(QDialog):
     """Renders only the sheet on screen."""
-    def __init__(self, parent, paths, corrected_pages=None):
+    def __init__(self, parent, paths, corrected_pages=None, content="all", layout="one"):
         super().__init__(parent)
         self.setWindowTitle("Aperçu avant impression")
         self.resize(800, 900)
@@ -220,10 +220,13 @@ class Preview(QDialog):
         self.mode = QComboBox()
         for text, value in (("1 page par face", "one"), ("2 pages par face", "two"), ("Livret", "book"),
                             ("Dépliant 3 volets", "trifold"), ("Mini-zine 8 pages", "zine"), ("Planche contact", "contact")):
-            self.mode.addItem(text, value)
+            if value in ("one", "two") or modes.visible("output") or (value == "book" and modes.teaching()):
+                self.mode.addItem(text, value)
         self.content = QComboBox()
         for text, value in (("Tout", "all"), ("Exercices", "exercises"), ("Corrigé", "answers")):
             self.content.addItem(text, value)
+        self.mode.setCurrentIndex(max(0, self.mode.findData(layout)))
+        self.content.setCurrentIndex(max(0, self.content.findData(content)))
         self.copies = QSpinBox(minimum=1, maximum=99)
         self.set_default_copies()
         self.content.currentIndexChanged.connect(self.set_default_copies)
@@ -255,6 +258,12 @@ class Preview(QDialog):
         second.addWidget(self.stamp_button)
         second.addStretch()
         layout.addLayout(second)
+        if not modes.visible("output"):
+            for index in range(second.count()):
+                widget = second.itemAt(index).widget()
+                # a header or footer already in use stays shown, so that it can be turned off
+                if widget and not (widget is self.stamp_button and stamped(self.stamps)):
+                    widget.hide()
         layout.addWidget(scroll)
         nav = QHBoxLayout()
         nav.setSpacing(10)
@@ -501,13 +510,13 @@ def printable_pairs(parent, paths, office, folder, title):
     return [(p, p if is_pdf(p) else made[p]) for p in paths if is_pdf(p) or p in made]
 
 
-def print_files(parent, paths, corrected_pages=None, office=None):
+def print_files(parent, paths, corrected_pages=None, office=None, content="all", layout="one"):
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
         pdfs = printable(parent, paths, office, folder, "Impression")
         if not pdfs:
             return
         try:
-            dialog = Preview(parent, pdfs, corrected_pages)
+            dialog = Preview(parent, pdfs, corrected_pages, content, layout)
         except Exception as error:
             return QMessageBox.warning(parent, "Impression", f"Aperçu impossible.\n{error}")
         dialog.exec()

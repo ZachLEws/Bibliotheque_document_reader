@@ -6,7 +6,7 @@ from datetime import date, timedelta
 from .constants import DAYS, DOCUMENTS, MONTHS
 from .config import keys, scheme, title_lines
 from .agenda import ask_copy, copy_week, print_schedule, schedule_html, time_order
-from . import actions, exports
+from . import actions, exports, modes
 from .printing import print_files
 from .windows import restore_geometry, save_geometry
 
@@ -184,7 +184,8 @@ class Planner(QDialog):
         second = QHBoxLayout()
         second.addWidget(button("Copier la semaine…", self.copy))
         second.addWidget(button("Imprimer l’horaire", self.print_schedule))
-        second.addWidget(button("Exporter le sommaire…", self.export_week))
+        self.export_button = button("Exporter le sommaire…", self.export_week)
+        second.addWidget(self.export_button)
         self.hide_times = QCheckBox("Masquer les heures")
         self.hide_times.setChecked(library.settings.value("hide_times", "0") == "1")
         self.hide_times.toggled.connect(self.toggle_times)
@@ -213,7 +214,13 @@ class Planner(QDialog):
         layout.addLayout(columns, 1)
         QShortcut(keys("close"), self, self.reject)
         restore_geometry(library.settings, self, "planner_geometry")
+        self.apply_mode()
         self.go(None)
+
+    def apply_mode(self):
+        self.export_button.setVisible(modes.visible("output"))
+        self.previewed = None
+        self.preview_delay.start()
 
     def go(self, days):
         if days is None:  # this week; next week on weekends

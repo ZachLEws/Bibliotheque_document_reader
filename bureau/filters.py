@@ -3,7 +3,7 @@
 from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import QInputDialog, QMenu, QMessageBox, QPushButton
 
-from . import exports, programmer, workspaces
+from . import exports, modes, programmer, workspaces
 from .config import CFG, default_label, subject_color
 from .models import FlowLayout
 from .paths import nfc, norm
@@ -202,21 +202,31 @@ class FilterBar:
             button.setIcon(dot_icon(subject_color(subject)))
             button.clicked.connect(lambda _, s=subject: self.toggle_subject(s))
             self.add(self.legend, button)
+        # a filter in use stays shown, whatever the mode: it can always be seen and unchecked
         for key, text in programmer.smart_views().items():
+            if not modes.visible("search") and key != self.smart:
+                continue
             button = pill(text, key == self.smart)
             button.clicked.connect(lambda _, k=key: self.toggle_smart(k))
             self.add(self.chips, button)
         for key, text in statuses().items():
+            if not modes.visible("ocr" if key == "ocr" else "search") and key not in self.status:
+                continue
             button = self.status_pills[key] = pill(text, key in self.status)
             button.clicked.connect(lambda _, k=key: self.flip(self.status, k))
             self.add(self.chips, button)
+        organize = modes.visible("organize")
         for mark in marks():
+            if not organize and mark not in self.marks:
+                continue
             button = self.mark_pills[mark] = pill(mark, mark in self.marks)
             button.setToolTip(f"{marks_title()} · clic droit : imprimer, renommer, retirer")
             button.clicked.connect(lambda _, m=mark: self.flip(self.marks, m))
-            button.setContextMenuPolicy(Qt.CustomContextMenu)
+            button.setContextMenuPolicy(Qt.CustomContextMenu if organize else Qt.NoContextMenu)
             button.customContextMenuRequested.connect(lambda p, m=mark, b=button: self.mark_menu(m, b.mapToGlobal(p)))
             self.add(self.chips, button)
+        if not organize:
+            return
         add = QPushButton("+ Marqueur", autoDefault=False)
         add.setObjectName("pill")
         add.setToolTip(f"Nouveau marqueur ({marks_title().lower()})")
