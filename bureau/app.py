@@ -29,6 +29,7 @@ from .config import BASE_LOOK, CFG, DEFAULTS, build_stylesheet, contrast, defaul
 from .indexing import index_job, pymupdf, tesseract_status, work
 from .models import Delegate, FlowLayout, read_backup
 from .viewer import Viewer
+from . import search, similar
 from .planner import Planner
 from .agenda import merge_week, print_schedule
 from .categories import PALETTES, CategoryTree, palette_colors, tree_html
@@ -66,9 +67,14 @@ class Library(QWidget):
         self.planner_window = None
         self.views = json.loads(self.settings.value("views", "{}"))
         self.ocr_checked, self.shown_ids = {}, []
+        self.synonyms, self.similarity = search.Synonyms(root), None
         self.open_database()
 
         self.search = QLineEdit(placeholderText="Chercher un titre, un mot, une matière…", clearButtonEnabled=True)
+        self.search.setToolTip(
+            "\"fractions équivalentes\" : expression exacte\n-corrigé : exclure un mot\n"
+            "addition OU somme : l’un ou l’autre\nmatiere:math   tag:dys   groupe:secondaire\n"
+            "page:3 : chercher à la page 3\npage:énergie : dans le texte des pages seulement")
         self.search.setMinimumHeight(34)
         self.filters = FilterBar(self)
         self.year, self.cycle = self.filters.year, self.filters.cycle
@@ -306,7 +312,9 @@ class Library(QWidget):
             years += norm(" ".join([title, *mine.get("tags", []), mine.get("notes", "")])).split()
             self.docs.append(dict(path=path, key=nfc(filename), mtime=mtime, png=self.cache / f"{path.stem}.{mtime}.png",
                                   added=seen[filename][2], meta=set(norm(" ".join([*levels, *subjects, *years])).split()), title=title, levels=levels, subjects=subjects, name=set(norm(title).split()),
-                                  corrige_pages=corrected_pages, tags=[str(t) for t in mine.get("tags", [])]))
+                                  corrige_pages=corrected_pages, tags=[str(t) for t in mine.get("tags", [])],
+                                  about=[norm(title), norm(path.stem), *(norm(str(t)) for t in mine.get("tags", [])),
+                                         norm(mine.get("notes", ""))]))
             self.add_words(len(self.docs) - 1, norm(" ".join([path.stem, *levels, *subjects, *years])))
         self.number = {d["key"]: i for i, d in enumerate(self.docs)}
 
@@ -399,32 +407,6 @@ class Library(QWidget):
         self.bar.setVisible(bool(left))
         self.bar.setMaximum(max(1, self.total))
         self.bar.setValue(self.total - left)
-
-    def lookup(self, word):
-        self.terms.add(word)
-        self.current.add(word)
-        ids = set().union(*(v for k, v in self.words.items() if word == k or (len(word) > 2 and word in k)))
-        sql = "SELECT name, page, snippet(pages, 2, '', '', '…', 12) FROM pages WHERE pages MATCH ?" + ("" if CFG["content"] else " AND 0")
-        for name, page, text in self.db.execute(sql, (f'"{word}"*',)):
-            if name in self.number:
-                ids.add(self.number[name])
-                self.hits.setdefault(self.number[name], (page, " ".join(text.split())))
-        return ids
-
-    def matches(self, query):
-        """Every word must match; typo correction only when a word finds nothing."""
-        self.hits, self.terms, found, self.variants = {}, set(), None, {}
-        for w in query.split():
-            self.current = self.variants[w] = set()
-            ids = self.lookup(w)
-            if not ids and len(w) > 3 and CFG["typos"]:
-                vocab = set(self.words)
-                if CFG["content"]:
-                    vocab |= {r[0] for r in self.db.execute("SELECT term FROM vocab")}
-                for close, *_ in process.extract(w, vocab, scorer=fuzz.ratio, score_cutoff=75, limit=10):
-                    ids |= self.lookup(close)
-            found = ids if found is None else found & ids
-        return found
 
     def incomplete_ocr(self):
         """Keys of unreadable documents and of those with a scanned page that has no text."""
@@ -526,6 +508,101 @@ class Library(QWidget):
         if mark:
             self.set_mark(chosen, mark, True, parent)
 
+    def page_search(self, expression, record):
+        """Documents whose indexed pages match an FTS5 expression."""
+        sql = "SELECT name, page, snippet(pages, 2, '', '', '…', 12) FROM pages WHERE pages MATCH ?"
+        ids = set()
+        for name, page, text in self.db.execute(sql, (expression,)):
+            if name in self.number and (self.page_wanted is None or page == self.page_wanted):
+                ids.add(self.number[name])
+                if record:
+                    self.hits.setdefault(self.number[name], (page, " ".join(text.split())))
+        return ids
+
+    def lookup(self, word, record=True, begins=False, content_only=False):
+        """One word, in titles and categories and in the page text. With begins,
+        only word beginnings count, so that excluding a word stays predictable."""
+        if record:
+            self.terms.add(word)
+            self.current.add(word)
+        ids = set()
+        if self.page_wanted is None and not content_only:
+            ids = set().union(*(v for k, v in self.words.items()
+                                if word == k or (len(word) > 2 and (k.startswith(word) if begins else word in k))))
+        if CFG["content"] or content_only or self.page_wanted is not None:
+            ids |= self.page_search(f'"{word}"*', record)
+        return ids
+
+    def phrase(self, words, exact, record=True, content_only=False):
+        if record:
+            self.current.add(" ".join(words))
+            self.terms.update(w for w in words if len(w) > 2)
+        ids = set()
+        if self.page_wanted is None and not content_only:
+            ids = {i for i, d in enumerate(self.docs) if any(search.phrase_in(words, t, exact) for t in d["about"])}
+        if CFG["content"] or content_only or self.page_wanted is not None:
+            ids |= self.page_search(search.fts_query(words, exact), record)
+        return ids
+
+    def field_matches(self, field, value):
+        """Documents with a subject, tag or group that starts like the value."""
+        def names(d):
+            if field in ("subject", "tag"):
+                for s in d["subjects"]:
+                    yield from (s, default_label(s))
+            if field in ("tag", "group"):
+                yield from d["tags"]
+            if field == "group":
+                for level in d["levels"]:
+                    for part in chain(level):
+                        yield from (part, label(part))
+        return {i for i, d in enumerate(self.docs) if any(f" {value}" in f" {norm(x)}" for x in names(d))}
+
+    def term_ids(self, term):
+        record, content_only = not term.negated, term.field == "page"
+        if term.field == "page" and term.text.isdigit():
+            number = int(term.text) - 1
+            return {self.number[r[0]] for r in self.db.execute("SELECT name FROM pages WHERE page = ?", (number,))
+                    if r[0] in self.number}
+        if term.field in ("subject", "tag", "group"):
+            return self.field_matches(term.field, term.text)
+        self.current = self.variants.setdefault(term.text, set()) if record else set()
+        if term.quoted or (content_only and len(term.words) > 1):
+            return self.phrase(term.words, term.quoted, record, content_only)
+        each = [self.lookup(w, record, term.negated, content_only) for w in term.words]
+        ids = set.intersection(*each)
+        for words in term.alternatives:
+            ids |= self.phrase(words, False, record)
+        if not ids and term.plain and len(term.words) == 1 and len(term.text) > 3 and CFG["typos"]:
+            vocab = set(self.words)
+            if CFG["content"]:
+                vocab |= {r[0] for r in self.db.execute("SELECT term FROM vocab")}
+            for close, *_ in process.extract(term.text, vocab, scorer=fuzz.ratio, score_cutoff=75, limit=10):
+                ids |= self.lookup(close)
+        return ids
+
+    def matches(self, clauses):
+        """Every clause must match, and no excluded term. None when there is nothing to search."""
+        self.hits, self.terms, self.variants, self.scored = {}, set(), {}, []
+        if not clauses:
+            return None
+        # "page:3 mot" looks for the other words on that page
+        pages = [int(c[0].text) - 1 for c in clauses
+                 if len(c) == 1 and c[0].field == "page" and c[0].text.isdigit() and not c[0].negated]
+        self.page_wanted = pages[0] if pages else None
+        found = set(range(len(self.docs)))
+        for clause in clauses:
+            either = set()
+            for term in clause:
+                ids = self.term_ids(term)
+                if term.negated:
+                    ids = set(range(len(self.docs))) - ids
+                elif not term.field or (term.field == "page" and not term.text.isdigit()):
+                    self.scored.append(term.text)
+                either |= ids
+            found &= either
+        return found
+
     def score(self, i, query):
         """(tier, number of inexact words, title length): smaller is better."""
         d = self.docs[i]
@@ -534,12 +611,13 @@ class Library(QWidget):
         if title == query:
             return 1, 0, 0
         in_title, inexact = 0, 0
-        for w in query.split():
-            exact = w in words
-            partial = any(v in t if len(v) > 2 else v == t for v in self.variants[w] for t in words)
+        for w in self.scored:
+            exact = w in words or (" " in w and f" {w} " in f" {title} ")
+            partial = any((v in title) if " " in v else any(v in t if len(v) > 2 else v == t for t in words)
+                          for v in self.variants.get(w, ()))
             in_title += exact or partial
             inexact += not (exact or (not partial and w in d["meta"]))
-        total = len(query.split())
+        total = len(self.scored)
         if in_title == total:
             return 2, inexact, len(title)
         if in_title:
@@ -547,28 +625,125 @@ class Library(QWidget):
         in_meta = any(v in m for vs in self.variants.values() for v in vs for m in d["meta"])
         return (4 if in_meta else 5), inexact, 0
 
+    def similar_to(self, key):
+        """[(key, score, shared words)] from the text already indexed."""
+        groups = self.synonyms.load() if CFG["synonyms"] else []
+        # rebuilt only after the index, the documents or the synonyms change
+        state = (self.db.total_changes, tuple((d["key"], d["mtime"], d["title"]) for d in self.docs), repr(groups))
+        if not self.similarity or self.similarity[0] != state:
+            texts = {}
+            for name, body in self.db.execute("SELECT name, body FROM pages"):
+                if name in self.number:
+                    texts.setdefault(name, []).append(body)
+            titles = {d["key"]: d["title"] for d in self.docs}
+            self.similarity = state, similar.Index({k: " ".join(v) for k, v in texts.items()}, titles, groups)
+        return self.similarity[1].similar(key)
+
+    def show_similar(self, key, parent=None):
+        parent = parent or self
+        if key not in self.number:
+            return
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            found = self.similar_to(key)
+        finally:
+            QApplication.restoreOverrideCursor()
+        if not found:
+            later = "\nL’indexation n’est pas terminée." if self.jobs else ""
+            return QMessageBox.information(parent, "Documents similaires",
+                                           "Aucun document assez proche. Un PDF sans texte est comparé par son titre." + later)
+        dialog = QDialog(parent)
+        dialog.setWindowTitle("Documents similaires")
+        dialog.resize(620, 480)
+        layout = QVBoxLayout(dialog)
+        layout.setContentsMargins(14, 14, 14, 14)
+        layout.setSpacing(10)
+        layout.addWidget(QLabel(f"Proches de « {self.docs[self.number[key]]['title']} ». "
+                                "Double-clic pour ouvrir.", wordWrap=True, textFormat=Qt.PlainText))
+        items = QListWidget(selectionMode=QListWidget.ExtendedSelection)
+        for other, value, shared in found:
+            item = QListWidgetItem(f"{self.docs[self.number[other]]['title']}\n"
+                                   f"    {round(value * 100)} %  ·  mots communs : {', '.join(shared)}", items)
+            item.setData(Qt.UserRole, other)
+        layout.addWidget(items)
+
+        def chosen():
+            """Indexes of the selected documents, or of all of them."""
+            picked = items.selectedItems() or [items.item(n) for n in range(items.count())]
+            return [self.number[x.data(Qt.UserRole)] for x in picked if x.data(Qt.UserRole) in self.number]
+
+        def open_item(item):
+            if item.data(Qt.UserRole) in self.number:
+                self.open_document(self.number[item.data(Qt.UserRole)])
+        items.itemDoubleClicked.connect(open_item)
+        row = QHBoxLayout()
+        for text, action in (("Ajouter à une liste…", lambda: self.add_to_list([self.number[key], *chosen()], dialog)),
+                             ("Imprimer", lambda: self.print_paths([self.docs[i]["path"] for i in chosen()], dialog)),
+                             ("Fermer", dialog.accept)):
+            button = QPushButton(text, autoDefault=False)
+            button.clicked.connect(lambda _, a=action: a())
+            row.addWidget(button)
+        layout.addWidget(QLabel("Sans sélection, les boutons prennent tous les documents affichés.", wordWrap=True))
+        layout.addLayout(row)
+        dialog.exec()
+        dialog.deleteLater()
+
+    def edit_synonyms(self):
+        parent = QApplication.activeModalWidget() or self
+        self.synonyms.load()
+        if self.synonyms.error:
+            return QMessageBox.warning(parent, "Synonymes",
+                                       f"Corrige ou renomme ce fichier :\n{self.synonyms.path}\n\n{self.synonyms.error}")
+        dialog = QDialog(parent)
+        dialog.setWindowTitle("Synonymes de recherche")
+        dialog.resize(560, 520)
+        layout = QVBoxLayout(dialog)
+        layout.setContentsMargins(14, 14, 14, 14)
+        layout.setSpacing(10)
+        layout.addWidget(QLabel("Un groupe d’équivalents par ligne, séparés par des virgules.", wordWrap=True))
+        text = QPlainTextEdit("\n".join(", ".join(g) for g in self.synonyms.groups))
+        layout.addWidget(text)
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        if dialog.exec() == QDialog.Accepted:
+            groups = [[t.strip() for t in line.split(",") if t.strip()] for line in text.toPlainText().splitlines()]
+            try:
+                self.synonyms.save([g for g in groups if len(g) > 1])
+                self.redraw()
+            except OSError as error:
+                QMessageBox.warning(parent, "Synonymes", f"Non enregistré : {error}")
+        dialog.deleteLater()
+
     def refresh(self):
         self.delay.stop()
-        query = norm(self.search.text())
+        typed_text = self.search.text().strip()
+        clauses = search.parse(typed_text)
         state = self.filters.state()
         years, cycles, subjects, chosen_marks, status = (state[n] for n in ("years", "cycles", "subjects", "marks", "status"))
-        key = (query, *(tuple(v) for v in state.values()))
+        key = (typed_text if clauses else "", *(tuple(v) for v in state.values()))
         new_filter = key != self.filter_key
         if new_filter:
             self.filter_key, self.temp, self.picked = key, set(), set()
-        typed = re.search(r"\b([1-6]) ?(?:re|ere|er|e|eme) annee\b", query)
-        if typed:
-            query, years = query.replace(typed[0], "").strip(), years or [typed[1]]
-        ids = self.matches(query)
-        query = " ".join(query.split())
+        clauses, typed_year = search.take_year(clauses)
+        if typed_year:
+            years = years or [typed_year]
+        if CFG["synonyms"]:
+            clauses = search.add_synonyms(clauses, self.synonyms.load())
+        ids = self.matches(clauses)
+        query = " ".join(self.scored)  # the words that results are ranked by
         scores = {}
-        if ids is None:
+        if not query:  # nothing to rank: only categories, exclusions or a year
+            found_ids = None if ids is None else ids
             order_by = self.sort.currentData()
             ids = list(range(len(self.docs)))
             if order_by == "added":
                 ids.sort(key=lambda i: -self.docs[i]["added"])
             elif order_by == "opens":
                 ids.sort(key=lambda i: -self.opens.get(self.docs[i]["key"], 0))
+            if found_ids is not None:
+                ids = [i for i in ids if i in found_ids]
         else:
             scores = {i: self.score(i, query) for i in ids}
             ids = sorted(ids, key=lambda i: (scores[i], i))
@@ -588,7 +763,7 @@ class Library(QWidget):
             if not levels:
                 continue
             levels = [l for l in levels if not set(chain(l)) & set(CFG["categories"].get("hidden", []))]
-            if not query:
+            if not clauses:
                 for group, keys in ([("*fav", self.favs)] if CFG["show_fav"] else []) + ([("*recent", self.recent[:CFG["recent_count"]])] if CFG["show_recent"] else []) + [("*list:" + n, k) for n, k in self.lists.items()]:
                     if d["key"] in keys:
                         groups.setdefault(group, []).append(i)
@@ -760,6 +935,7 @@ class Library(QWidget):
         menu.addAction("★ Ajouter ou retirer des favoris", lambda: (self.toggle_fav(self.docs[i]), self.redraw()))
         menu.addAction("Imprimer la sélection" if selected else "Imprimer",
                        lambda: self.print_paths([self.docs[x]["path"] for x in chosen], parent))
+        menu.addAction("Documents similaires", lambda key=self.docs[i]["key"]: self.show_similar(key, parent))
         menu.addAction("Ajouter à une liste…", lambda: self.add_to_list(chosen, parent))
         tag_menu = menu.addMenu(marks_title())
         for mark in marks():
@@ -1545,7 +1721,7 @@ class Library(QWidget):
                 widget.currentIndexChanged.connect(lambda _, w=widget, k=key: self.set_setting(k, w.currentData()))
             widget.setObjectName(key)
             forms[tab].addRow(text, widget)
-        for text, action in (("Chercher les doublons…", self.show_duplicates), ("Réindexer", self.reindex), ("Espaces de travail…", self.manage_spaces), ("Vider le cache…", self.clear_cache)):
+        for text, action in (("Chercher les doublons…", self.show_duplicates), ("Réindexer", self.reindex), ("Synonymes de recherche…", self.edit_synonyms), ("Espaces de travail…", self.manage_spaces), ("Vider le cache…", self.clear_cache)):
             button = QPushButton(text, autoDefault=False)
             button.clicked.connect(action)
             forms["Bibliothèque"].addRow(button)
@@ -1595,6 +1771,9 @@ class Library(QWidget):
         title.setStyleSheet("font-weight: 600; font-size: 14px;")
         layout.addWidget(title)
         if doc:
+            related = QPushButton("Documents similaires", autoDefault=False)
+            related.clicked.connect(lambda _, key=doc["key"]: self.show_similar(key, related.window()))
+            layout.addWidget(related)
             try:
                 with pymupdf.open(doc["path"]) as pdf:
                     widths = [pdf[n].rect.width for n in range(min(3, len(pdf)))]

@@ -39,6 +39,7 @@ SETTINGS = [
      [("Nombre d’élèves", "students"), ("1 exemplaire", "one")]),
     ("Recherche", "content", "Chercher dans les documents", True, bool),
     ("Recherche", "typos", "Tolérer les fautes de frappe", True, bool),
+    ("Recherche", "synonyms", "Chercher aussi les synonymes", True, bool),
     ("Recherche", "best", "Afficher « Meilleurs résultats »", True, bool),
     ("Affichage", "sort", "Trier par", "title", [("Titre", "title"), ("Date d’ajout", "added"), ("Plus ouverts", "opens")]),
     ("Affichage", "dots", "Afficher les matières sur les vignettes", True, bool),
