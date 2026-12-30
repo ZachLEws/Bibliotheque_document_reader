@@ -1,6 +1,7 @@
 """PDF print setup, preview, page layout, and output helpers."""
 # Path from repository root: bureau/printing.py
 from .config import CFG, keys
+from .filetypes import is_pdf
 from .indexing import font_trouble
 import pymupdf
 
@@ -284,7 +285,18 @@ class Preview(QDialog):
             box.close()
         return ok
 
+def only_pdfs(parent, paths, title):
+    """The PDFs among these paths. Says how many other entries are left out."""
+    kept = [p for p in paths if is_pdf(p)]
+    others = len(set(paths) - set(kept))
+    if others:
+        QMessageBox.information(parent, title, f"{others} élément(s) non PDF ignoré(s).")
+    return kept
+
 def print_files(parent, paths, corrected_pages=None):
+    paths = only_pdfs(parent, paths, "Impression")
+    if not paths:
+        return
     try:
         dialog = Preview(parent, paths, corrected_pages)
     except Exception as error:

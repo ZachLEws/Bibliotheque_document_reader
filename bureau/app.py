@@ -37,10 +37,10 @@ from .agenda import merge_week, print_schedule
 from .categories import PALETTES, CategoryTree, palette_colors, tree_html
 from . import workspaces
 from .dialogs import ImportDialog
-from .printing import page_image, print_files, progress
+from .printing import only_pdfs, page_image, print_files, progress
 from .filters import FilterBar, clean_mark, clean_view, doc_marks, marks, marks_title
 from .view import View
-from . import lifecycle, trackers
+from . import filetypes, lifecycle, trackers
 
 class Library(QWidget):
     def __init__(self, root):
@@ -73,6 +73,7 @@ class Library(QWidget):
         self.synonyms, self.similarity = search.Synonyms(root), None
         self.bookmarks, self.viewers, self.preview_window = Bookmarks(root), {}, None
         self.tracked = trackers.Store(root)
+        self.unreadable = set()
         self.archived = lifecycle.archived(root)
         self.open_database()
 
@@ -282,10 +283,14 @@ class Library(QWidget):
         self.saved = time.monotonic()
 
     def signature(self):
-        with os.scandir(self.lib) as entries:
-            found = {e.name: (e.stat().st_mtime_ns, e.stat().st_size, getattr(e.stat(), "st_birthtime", e.stat().st_ctime)) for e in entries if e.name.lower().endswith(".pdf") and not e.name.startswith("._")}
-        found["index.json"] = (self.root / "index.json").stat().st_mtime_ns,
+        found = filetypes.scan(self.lib, self.skipped_entry)
+        found[None] = (self.root / "index.json").stat().st_mtime_ns,  # None: never a file name
         return found
+
+    def skipped_entry(self, path, error):
+        if path not in self.unreadable:
+            self.unreadable.add(path)
+            print(f"Ignoré (illisible) : {path} : {error}", flush=True)
 
     def report(self, path):
         if path.name not in self.reported:
@@ -327,23 +332,31 @@ class Library(QWidget):
             self.edits = {}
         except (OSError, ValueError):
             self.edits = None  # unreadable: never overwrite it
-        for filename in sorted((n for n in seen if n != "index.json"), key=norm):
-            path, mtime = self.lib / filename, seen[filename][0]
+        for filename in sorted((n for n in seen if n is not None), key=norm):
+            path, mtime, kind = self.lib / filename, seen[filename][0], seen[filename][3]
             mine = (self.edits or {}).get(nfc(filename), {})
             saved_corrections = mine.get("corrige_pages", [])
             corrected_pages = {page for page in saved_corrections if type(page) is int} if isinstance(saved_corrections, list) else set()
             info = {**meta.get(nfc(filename), {}), **mine}
-            title = re.sub(r"_\d+$", "", nfc(path.stem)).replace("_", " ").replace("-", " ")
+            stem = path.name if kind == filetypes.PROJECT else path.stem
+            title = stem if kind == filetypes.PROJECT else re.sub(r"_\d+$", "", nfc(stem)).replace("_", " ").replace("-", " ")
+            title = nfc(title)
             title = mine.get("title") or title
             levels, subjects = info.get("niveaux") or ["autres"], info.get("matieres") or ["autres"]
             years = [f"{n}{'re 1ere' if n == '1' else 'e'} annee" for n in (l.rsplit("_", 1)[-1] for l in levels) if n.isdigit()]
             years += norm(" ".join([title, *mine.get("tags", []), mine.get("notes", "")])).split()
-            self.docs.append(dict(path=path, key=nfc(filename), mtime=mtime, png=self.cache / f"{path.stem}.{mtime}.png",
+            cached = path.stem
+            if kind != filetypes.PDF or "/" in filename:  # two entries may share a name without extension
+                cached += "-" + hashlib.sha1(nfc(filename).encode("utf-8")).hexdigest()[:8]
+            if kind != filetypes.PDF:  # searchable by type: "xlsx", "image", "projet"
+                label_ = "projet" if kind == filetypes.PROJECT else f"{filetypes.KINDS[kind][0]} {path.suffix}"
+                years += norm(label_).split()
+            self.docs.append(dict(path=path, key=nfc(filename), kind=kind, mtime=mtime, png=self.cache / f"{cached}.{mtime}.png",
                                   added=seen[filename][2], meta=set(norm(" ".join([*levels, *subjects, *years])).split()), title=title, levels=levels, subjects=subjects, name=set(norm(title).split()),
-                                  corrige_pages=corrected_pages, tags=[str(t) for t in mine.get("tags", [])],
-                                  about=[norm(title), norm(path.stem), *(norm(str(t)) for t in mine.get("tags", [])),
+                                  corrige_pages=corrected_pages if kind == filetypes.PDF else set(), tags=[str(t) for t in mine.get("tags", [])],
+                                  about=[norm(title), norm(stem), *(norm(str(t)) for t in mine.get("tags", [])),
                                          norm(mine.get("notes", ""))]))
-            self.add_words(len(self.docs) - 1, norm(" ".join([path.stem, *levels, *subjects, *years])))
+            self.add_words(len(self.docs) - 1, norm(" ".join([stem, *levels, *subjects, *years])))
         self.number = {d["key"]: i for i, d in enumerate(self.docs)}
         trackers.badge(self, self.tracked_button)
 
@@ -352,13 +365,15 @@ class Library(QWidget):
             if re.fullmatch(r".*\.\d{12,}\.png", png.name) and png.name not in valid:
                 png.unlink(missing_ok=True)
         known = {r[0]: r[1:] for r in self.db.execute("SELECT name, mtime, hash, failed FROM files")}
-        gone = [n for n in known if n not in self.number]
+        gone = [n for n in known if n not in self.number]  # only PDFs are ever indexed
         for name in gone:
             self.forget(name)
         if gone:
             self.db.execute("INSERT INTO pages(pages) VALUES ('optimize')")  # purge vocabulary
         self.db.commit()
         for d in self.docs:
+            if d["kind"] != filetypes.PDF:
+                continue
             row = known.get(d["key"])
             if row is None:
                 self.submit(d, "new")
@@ -788,7 +803,7 @@ class Library(QWidget):
                 continue
             if chosen_marks and not set(chosen_marks) & set(doc_marks(d)):
                 continue
-            if ("nokey" in status and d["corrige_pages"]) or ("unopened" in status and self.opens.get(d["key"])) \
+            if ("nokey" in status and (d["corrige_pages"] or d["kind"] != filetypes.PDF)) or ("unopened" in status and self.opens.get(d["key"])) \
                     or ("ocr" in status and d["key"] not in incomplete):
                 continue
             levels = [l for l in d["levels"] if (not cycles or l.startswith(tuple(cycles))) and (
@@ -900,6 +915,9 @@ class Library(QWidget):
         self.recent = [key] + [k for k in self.recent if k != key][:29]
         self.opens[key] = self.opens.get(key, 0) + 1
         self.save_state()
+        if self.docs[i]["kind"] != filetypes.PDF:
+            self.open_with_system(self.docs[i])
+            return self.redraw()
         if CFG["open"] == "external":
             if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.docs[i]["path"].resolve()))):
                 QMessageBox.warning(self, "Ouverture", "Impossible d’ouvrir le fichier.")
@@ -916,6 +934,18 @@ class Library(QWidget):
             self.viewers[key] = viewer
         bring_to_front(viewer)
         QTimer.singleShot(0, self, self.redraw)  # "recent" and "most opened"
+
+    def open_with_system(self, doc):
+        """Everything that is not a PDF: the computer's own application, or its file manager."""
+        path = doc["path"].resolve()
+        if doc["kind"] != filetypes.PROJECT and path.suffix.lower() in filetypes.RUNNABLE:
+            question = (f"« {path.name} » est un script : l’ouvrir pourrait l’exécuter.\n"
+                        "Ouvrir plutôt le dossier qui le contient ?")
+            if QMessageBox.question(self, "Ouverture", question) != QMessageBox.Yes:
+                return
+            path = path.parent
+        if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))):
+            QMessageBox.warning(self, "Ouverture", f"Impossible d’ouvrir :\n{path}")
 
     def star(self, index):
         """Toggle a favourite while keeping the clicked cover where it is."""
@@ -990,10 +1020,12 @@ class Library(QWidget):
         tag_menu.addAction("Nouveau marqueur…", lambda: self.new_mark_for(chosen, parent))
         menu.addAction("Exporter la sélection en ZIP…" if selected else "Exporter en ZIP…",
                        lambda: self.share_selection(chosen, parent))
-        menu.addAction("Modifier (titre, étiquettes, pages de corrigé)…", lambda: self.edit_document(i, parent))
+        fields = "titre, étiquettes, pages de corrigé" if self.docs[i]["kind"] == filetypes.PDF else "titre, étiquettes, notes"
+        menu.addAction(f"Modifier ({fields})…", lambda: self.edit_document(i, parent))
         menu.addAction("Suivi (dates, lecture, garantie…)", lambda: (
             trackers.edit(self, i, parent), trackers.badge(self, self.tracked_button)))
-        menu.addAction("Outils PDF…", lambda: lifecycle.tools(self, i, parent))
+        if self.docs[i]["kind"] == filetypes.PDF:
+            menu.addAction("Outils PDF…", lambda: lifecycle.tools(self, i, parent))
         keys = [self.docs[x]["key"] for x in chosen]
         hidden = all(k in self.archived for k in keys)
         menu.addAction("Désarchiver" if hidden else "Archiver",
@@ -1638,7 +1670,7 @@ class Library(QWidget):
         self.redraw()
 
     def clear_cache(self):
-        question = "Effacer les vignettes et l’index ? Les PDF, favoris et listes sont conservés."
+        question = "Effacer les vignettes et l’index ? Les fichiers, favoris et listes sont conservés."
         if QMessageBox.question(self, "Vider le cache", question) != QMessageBox.Yes:
             return
         for png in self.cache.glob("*.png"):
@@ -1857,6 +1889,11 @@ class Library(QWidget):
             related = QPushButton("Documents similaires", autoDefault=False)
             related.clicked.connect(lambda _, key=doc["key"]: self.show_similar(key, related.window()))
             layout.addWidget(related)
+            if doc["kind"] != filetypes.PDF:
+                kind = "Projet" if doc["kind"] == filetypes.PROJECT else filetypes.KINDS[doc["kind"]][0]
+                layout.addWidget(QLabel(f"{kind}\n{doc['path']}", wordWrap=True, textFormat=Qt.PlainText))
+                layout.addStretch()
+                return content, True
             try:
                 with pymupdf.open(doc["path"]) as pdf:
                     widths = [pdf[n].rect.width for n in range(min(3, len(pdf)))]
@@ -1894,20 +1931,26 @@ class Library(QWidget):
             self.redraw()
         dialog.deleteLater()
 
+    @staticmethod
+    def importable(name):
+        """A local file of a supported kind. Folders are not copied into the library."""
+        return bool(name) and filetypes.kind_of(name) is not None and Path(name).is_file()
+
     def dragEnterEvent(self, event):
-        if event.source() is None and any(u.toLocalFile().lower().endswith(".pdf") for u in event.mimeData().urls()):
+        if event.source() is None and any(self.importable(u.toLocalFile()) for u in event.mimeData().urls()):
             event.setDropAction(Qt.CopyAction)  # never move the original
             event.accept()
 
     def dropEvent(self, event):
-        paths = [Path(u.toLocalFile()) for u in event.mimeData().urls() if u.toLocalFile().lower().endswith(".pdf")]
-        paths = [p for p in paths if not p.name.startswith("._")]
+        paths = [Path(u.toLocalFile()) for u in event.mimeData().urls() if self.importable(u.toLocalFile())]
         event.setDropAction(Qt.CopyAction)
         event.accept()
         QTimer.singleShot(0, self, lambda: self.ask_import(paths))  # let Explorer finish the drop
 
     def add_pdfs(self):
-        files = QFileDialog.getOpenFileNames(self, "Ajouter des PDF", "", "PDF (*.pdf)")[0]
+        patterns = " ".join("*" + extension for extension in filetypes.EXTENSIONS)
+        files = QFileDialog.getOpenFileNames(self, "Ajouter des fichiers", "",
+                                             f"Fichiers pris en charge ({patterns});;PDF (*.pdf)")[0]
         if files:
             self.ask_import([Path(f) for f in files])
 
@@ -1917,11 +1960,11 @@ class Library(QWidget):
             per_file = {path: (sorted(levels, key=order) or ["autres"], sorted(subjects, key=norm) or ["autres"])
                         for path, (levels, subjects) in dialog.rows.items()}
             added, skipped = self.import_files(list(per_file), ["autres"], ["autres"], per_file)
-            QMessageBox.information(self, "Ajout", f"{len(added)} PDF ajouté(s)." + ("\nNon ajoutés :\n" + "\n".join(skipped) if skipped else ""))
+            QMessageBox.information(self, "Ajout", f"{len(added)} fichier(s) ajouté(s)." + ("\nNon ajoutés :\n" + "\n".join(skipped) if skipped else ""))
         dialog.deleteLater()
 
     def import_files(self, paths, levels, subjects, per_file=None, placed=None):
-        """Copy PDFs into the library and record them. Returns (added names, problems)."""
+        """Copy files into the library and record them. Returns (added names, problems)."""
         index, added, skipped = self.root / "index.json", [], []
         try:
             data = json.loads(index.read_text(encoding="utf-8"))
@@ -1933,14 +1976,19 @@ class Library(QWidget):
         for source in paths:
             target = None
             try:
-                if source.resolve().parent == self.lib.resolve():
+                if self.lib.resolve() in source.resolve().parents:
                     raise ValueError("déjà dans la bibliothèque")
-                with pymupdf.open(source) as pdf:
-                    if not pdf.is_pdf or not len(pdf):
-                        raise ValueError("PDF vide ou invalide")
-                name, n = source.stem + ".pdf", 2
+                kind = filetypes.kind_of(source.name)
+                if kind is None or not source.is_file():
+                    raise ValueError("type de fichier non pris en charge")
+                if kind == filetypes.PDF:
+                    with pymupdf.open(source) as pdf:
+                        if not pdf.is_pdf or not len(pdf):
+                            raise ValueError("PDF vide ou invalide")
+                extension = ".pdf" if kind == filetypes.PDF else source.suffix
+                name, n = source.stem + extension, 2
                 while nfc(name).casefold() in taken:
-                    name, n = f"{source.stem} ({n}).pdf", n + 1
+                    name, n = f"{source.stem} ({n}){extension}", n + 1
                 with open(source, "rb") as original, open(self.lib / name, "xb") as copy:  # "x": never overwrite
                     target = self.lib / name
                     shutil.copyfileobj(original, copy)
@@ -1994,6 +2042,10 @@ class Library(QWidget):
     def write_zip(self, target, name, found, counts, parent, missing=0):
         """ZIP with the PDFs and liste.json describing them."""
         docs = [self.docs[self.number[k]] for k in found]
+        others = sum(d["kind"] != filetypes.PDF for d in docs)
+        docs = [d for d in docs if d["kind"] == filetypes.PDF]
+        if not docs:
+            return QMessageBox.warning(parent, "Partager", "Le ZIP ne prend que des PDF : aucun dans cette sélection.")
         mine = self.edits or {}
         manifest = {"format": "bureau-liste", "version": 1, "name": name, "documents": [
             {"file": d["key"], "title": d["title"], "niveaux": d["levels"], "matieres": d["subjects"],
@@ -2016,7 +2068,8 @@ class Library(QWidget):
             box.close()
             temp.unlink(missing_ok=True)
         QMessageBox.information(parent, "Partager", f"{len(docs)} PDF dans le ZIP." +
-                                (f"\n{missing} document(s) introuvable(s) non inclus." if missing else ""))
+                                (f"\n{missing} document(s) introuvable(s) non inclus." if missing else "") +
+                                (f"\n{others} élément(s) non PDF non inclus." if others else ""))
 
     def import_zip(self):
         source = QFileDialog.getOpenFileName(self, "Importer une liste", "", "ZIP (*.zip)")[0]
@@ -2049,8 +2102,8 @@ class Library(QWidget):
             if sum(x.file_size for x in archive.infolist()) > 2 * 1024 ** 3:
                 raise ValueError("le contenu dépasse 2 Go")
             sizes = {}
-            for path in self.lib.glob("*"):
-                if path.suffix.lower() == ".pdf" and path.is_file():
+            for path in (d["path"] for d in self.docs if d["kind"] == filetypes.PDF):
+                if path.is_file():
                     sizes.setdefault(path.stat().st_size, []).append(path)
             for n, doc in enumerate(manifest["documents"]):
                 original = str(doc["file"])
@@ -2077,7 +2130,8 @@ class Library(QWidget):
 
         members, counts, new_edits = [], {}, {}
         for path, doc in entries:
-            key = nfc(placed[path]) if path in placed else nfc(path.name) if path not in per_file else None
+            key = nfc(placed[path]) if path in placed else \
+                nfc(path.relative_to(self.lib).as_posix()) if path not in per_file else None
             if key is None or key not in self.number:
                 continue
             members.append(key)
@@ -2126,8 +2180,10 @@ class Library(QWidget):
         form, row = QFormLayout(editor), QHBoxLayout()
         title, tags = QLineEdit(doc["title"]), QLineEdit(", ".join(mine.get("tags", [])))
         notes = QPlainTextEdit(mine.get("notes", ""))
+        is_pdf = doc["kind"] == filetypes.PDF
         pdf = QPdfDocument(dialog)
-        pdf.load(str(doc["path"]))
+        if is_pdf:
+            pdf.load(str(doc["path"]))
         page_count = pdf.pageCount()
         saved_corrections = mine.get("corrige_pages", [])
         corrected_pages = {page for page in saved_corrections
@@ -2189,11 +2245,14 @@ class Library(QWidget):
         form.addRow(buttons)
         layout.addWidget(editor)
         layout.addWidget(preview, 1)
+        if not is_pdf:  # no pages to show or to mark as answers
+            preview.hide()
+            dialog.resize(700, 650)
         if dialog.exec() == QDialog.Accepted:
             levels, subjects = ([x.data(Qt.UserRole) for x in b.selectedItems()] or ["autres"] for b in boxes)
             edits = {**self.edits, key: {"title": title.text().strip(), "niveaux": levels, "matieres": subjects,
                      "tags": [t.strip() for t in tags.text().split(",") if t.strip()], "notes": notes.toPlainText().strip(),
-                     "corrige_pages": sorted(corrected_pages)}}
+                     "corrige_pages": sorted(corrected_pages) if is_pdf else mine.get("corrige_pages", [])}}
             try:
                 temp = self.root / "modifications.json.tmp"
                 temp.write_text(json.dumps(edits, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -2207,7 +2266,9 @@ class Library(QWidget):
     def trash(self, paths, parent=None):
         parent = parent or self
         names = "\n".join(p.name for p in paths[:10]) + ("\n…" if len(paths) > 10 else "")
-        if QMessageBox.question(parent, "Corbeille", f"Envoyer {len(paths)} PDF à la corbeille ?\n{names}") != QMessageBox.Yes:
+        if any(p.is_dir() for p in paths):
+            names += "\nAttention : un projet est envoyé avec tout son dossier."
+        if QMessageBox.question(parent, "Corbeille", f"Envoyer {len(paths)} élément(s) à la corbeille ?\n{names}") != QMessageBox.Yes:
             return
         failed = []
         for path in paths:
@@ -2323,7 +2384,7 @@ class Library(QWidget):
             self.print_list(name)
 
     def export(self):
-        paths = self.selection()
+        paths = only_pdfs(self, self.selection(), "Exporter")
         if not paths:
             return
         target = QFileDialog.getSaveFileName(self, "Exporter", "selection.pdf", "PDF (*.pdf)")[0]
@@ -2378,6 +2439,8 @@ class Library(QWidget):
         self.view.viewport().update()
 
     def thumbnail(self, doc):
+        if doc["kind"] != filetypes.PDF:
+            return None  # the card shows the file type instead
         path = doc["png"]
         if path not in self.pixmaps and path not in self.running:
             self.queue[path] = doc
@@ -2471,15 +2534,15 @@ def run():
     if not window.settings.value("geometry"):
         window.resize(1150, 800)
     window.show()
-    if (not any(path.suffix.lower() == ".pdf" for path in window.lib.iterdir())
+    if (not window.docs
             and not store.value("pdf_setup_prompted", False, type=bool)):
         pdf_folder = window.lib
         answer = QMessageBox.question(
             window,
             "Bibliothèque prête",
             f"Votre bibliothèque a été créée.\n\n"
-            f"Ajoutez vos fichiers PDF ici :\n{pdf_folder}\n\n"
-            "L’application détectera automatiquement les PDF ajoutés.\n"
+            f"Ajoutez vos fichiers ici :\n{pdf_folder}\n\n"
+            "L’application détectera automatiquement les fichiers ajoutés.\n"
             "Voulez-vous ouvrir ce dossier dans l’Explorateur ?",
             QMessageBox.Yes | QMessageBox.No,
             QMessageBox.No,

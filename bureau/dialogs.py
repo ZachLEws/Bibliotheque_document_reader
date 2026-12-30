@@ -4,6 +4,7 @@ from pathlib import Path
 
 from .constants import LEVELS, MAC
 from .config import default_label, label, order
+from .filetypes import is_pdf
 from .models import guess_categories
 from .paths import norm
 from .printing import page_image
@@ -11,11 +12,11 @@ from .printing import page_image
 from ._qt import QAbstractItemView, QDialog, QDialogButtonBox, QHBoxLayout, QHeaderView, QKeySequence, QLabel, QListWidget, QListWidgetItem, QPixmap, QPushButton, QShortcut, QTreeWidget, QTreeWidgetItem, QVBoxLayout, Qt
 
 class ImportDialog(QDialog):
-    """One row per PDF. A box checked on the right applies to every selected row."""
+    """One row per file. A box checked on the right applies to every selected row."""
     def __init__(self, library, paths):
         super().__init__(library)
         self.library = library
-        self.setWindowTitle(f"Ajouter {len(paths)} PDF")
+        self.setWindowTitle(f"Ajouter {len(paths)} fichier(s)")
         self.setWindowFlag(Qt.WindowMaximizeButtonHint)
         self.resize(1250, 650)
         layout = QVBoxLayout(self)
@@ -129,7 +130,9 @@ class ImportDialog(QDialog):
 
     def show_page(self, item):
         self.preview.clear()
-        if item:
+        if item and not is_pdf(item.data(0, Qt.UserRole)):
+            self.preview.setText(Path(item.data(0, Qt.UserRole)).suffix[1:].upper())
+        elif item:
             try:
                 image = page_image(item.data(0, Qt.UserRole), 0, 50, False)
                 self.preview.setPixmap(QPixmap.fromImage(image).scaled(170, 240, Qt.KeepAspectRatio, Qt.SmoothTransformation))

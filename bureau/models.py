@@ -6,6 +6,7 @@ import re
 from .constants import DOC, HEADER, LEVEL, LEVELS
 from .config import CFG, default_label, level_color, order, scheme, subject_color, title_lines
 from .paths import norm
+from .filetypes import KINDS, PDF, PROJECT
 from .agenda import clean_agenda
 
 from ._qt import QColor, QFont, QLayout, QPainter, QPainterPath, QPoint, QRect, QSize, QStyle, QStyledItemDelegate, Qt
@@ -113,9 +114,21 @@ class Delegate(QStyledItemDelegate):
                 painter.drawPixmap(box.x() + (box.width() - pix.width()) // 2, box.y(), pix)
             else:
                 painter.fillRect(box, QColor(colors["field"]))
+            if doc["kind"] != PDF:
+                project = doc["kind"] == PROJECT
+                tag = "PROJET" if project else doc["path"].suffix[1:].upper()
+                big = QFont(font)
+                big.setBold(True)
+                big.setPixelSize(max(14, box.width() // (7 if project else 6)))
+                painter.setFont(big)
+                painter.setPen(QColor(colors["accent"] if project else colors["text"]))
+                painter.drawText(box, Qt.AlignCenter, tag)
+                if not project:
+                    painter.setFont(font)
+                    painter.drawText(box.adjusted(4, 0, -4, -10), Qt.AlignHCenter | Qt.AlignBottom, KINDS[doc["kind"]][0])
             painter.restore()
 
-            # Hairline border around the PDF cover itself
+            # Hairline border around the cover itself
             painter.setPen(QColor(colors["accent"]) if selected else hairline)
             painter.setBrush(Qt.NoBrush)
             painter.drawRoundedRect(box, 3, 3)

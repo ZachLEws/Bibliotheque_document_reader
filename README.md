@@ -63,6 +63,19 @@ PyInstaller bundle. On a new computer, copy/sync your PDFs into the library's
 `bibliothèque\` folder; the build can only transfer PDFs that are explicitly
 included in the project or release.
 
+## Supported files and projects
+
+Besides PDFs, the `bibliothèque\` folder can hold documents, presentations,
+spreadsheets, images, code and text files, archives, audio and video. Subfolders
+are scanned. A subfolder containing `.git`, `.vscode`, `pyproject.toml`,
+`package.json`, `Cargo.toml`, `go.mod` or a `.sln` file is listed as a single
+project. Dependency, build, cache and version-control folders are skipped, and
+links to other folders are not followed.
+
+Text indexing, OCR, the built-in viewer, printing, PDF export, PDF tools and ZIP
+sharing apply to PDFs only. Other entries open with the computer's default
+application (a project opens its folder).
+
 ## Use a different PDF collection
 
 The app discovers PDFs placed in the library's `bibliothèque\` folder; they do

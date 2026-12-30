@@ -13,6 +13,8 @@ from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFormLayout, QLineEdit, QListWidget, QMessageBox,
                                QPushButton, QVBoxLayout)
 
+from .filetypes import is_pdf
+
 
 def load(path):
     """A list. Raises if unreadable, so that the file is never overwritten."""
@@ -143,6 +145,8 @@ def rotate(path, numbers, angle, backups):
 def tools(library, i, parent=None):
     parent = parent or library
     path = Path(library.docs[i]["path"])
+    if not is_pdf(path):
+        return QMessageBox.information(parent, "Outils PDF", "Ces outils ne s’appliquent qu’aux PDF.")
     try:
         with pymupdf.open(path) as pdf:
             if pdf.needs_pass:

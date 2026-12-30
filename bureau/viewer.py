@@ -7,6 +7,7 @@ from PySide6.QtWidgets import QCompleter
 
 from .bookmarks import excerpt_pdf, markdown
 from .config import CFG, keys
+from .filetypes import PDF
 from .indexing import find_occurrences, needle_spans
 from .models import FlowLayout
 from .paths import norm
@@ -336,7 +337,7 @@ class Viewer(QDialog):
         if not self.other.count():
             self.other.addItem(f"Ce document : {self.doc['title']}", self.key)
             for d in sorted(self.library.docs, key=lambda d: norm(d["title"])):
-                if d["key"] != self.key:
+                if d["key"] != self.key and d["kind"] == PDF:
                     self.other.addItem(d["title"], d["key"])
         self.load_other()
         width = self.split.width() - (self.sidebar.width() if self.sidebar.isVisible() else 0)

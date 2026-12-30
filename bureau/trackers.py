@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QFileDialog, QFormLayout, QHB
 
 from . import workspaces
 from .constants import MONTHS
+from .filetypes import is_pdf
 from .paths import norm
 from ._qt import Qt
 
@@ -227,7 +228,10 @@ def edit(library, i, parent=None):
         dialog.accept()
 
     bar = QHBoxLayout()
-    for text, action in (("Analyser", analyse), ("Ajouter une citation…", quote), ("Enregistrer", save)):
+    actions = [("Analyser", analyse), ("Ajouter une citation…", quote), ("Enregistrer", save)]
+    if not is_pdf(doc["path"]):  # both read the pages of a PDF
+        actions = actions[2:]
+    for text, action in actions:
         button = QPushButton(text, autoDefault=False)
         button.clicked.connect(lambda _, a=action: a())
         bar.addWidget(button)
@@ -285,6 +289,9 @@ def overview(library):
         failed, toc = [], []
         with pymupdf.open() as out:
             for d in sources:
+                if not is_pdf(d["path"]):
+                    failed.append(d["title"])
+                    continue
                 try:
                     with pymupdf.open(d["path"]) as source:
                         start = len(out) + 1
@@ -292,6 +299,8 @@ def overview(library):
                         toc.append([1, d["title"], start])
                 except Exception:
                     failed.append(d["title"])
+            if not toc:
+                return QMessageBox.warning(dialog, "Export", "Aucun PDF à réunir dans cette liste.")
             try:
                 out.set_toc(toc)
                 out.save(target)
