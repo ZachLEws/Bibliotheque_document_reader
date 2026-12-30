@@ -26,7 +26,7 @@ from ._qt import (
 )
 from .constants import ACTIONS, BUILTIN, BUTTONS, CMD, COLORS, DOC, HEADER, LEVEL, LEVELS, SETTINGS, SUBJECT_COLORS
 from .paths import cache_path, create_default_library, find_root, nfc, norm, resource_path
-from .config import BASE_LOOK, CFG, DEFAULTS, FOLDERS, build_stylesheet, contrast, default_label, keys, label, level_color, load_settings, order, scheme, scheme_names, shortcut_problem, subject_color, SEP, chain
+from .config import BASE_LOOK, CFG, DEFAULTS, FOLDERS, build_stylesheet, contrast, default_label, keys, label, level_color, load_settings, order, scheme, scheme_names, shortcut_problem, style_font, subject_color, SEP, chain
 from .indexing import TEXT_LIMIT, has_text, index_job, pymupdf, tesseract_status, work
 from .models import Delegate, FlowLayout, read_backup
 from .viewer import Viewer
@@ -41,7 +41,7 @@ from .dialogs import ImportDialog
 from .printing import page_image, print_files, progress
 from .filters import FilterBar, clean_mark, clean_view, doc_marks, marks, marks_title
 from .view import View
-from . import actions, cards, exports, filetypes, groups, lifecycle, modes, programmer, quickview, route_dialogs, sources, trackers
+from . import actions, appearance, cards, exports, filetypes, groups, lifecycle, modes, programmer, quickview, route_dialogs, sources, trackers
 
 class Library(QWidget):
     def __init__(self, root):
@@ -72,6 +72,7 @@ class Library(QWidget):
         self.recent = json.loads(self.settings.value("recent", "[]"))
         self.opened = set(json.loads(self.settings.value("opened", "[]")))
         load_settings(self.settings)
+        appearance.load(self.settings)
         modes.load()
         self.size_px = CFG["size"]
         self.docs, self.words, self.pixmaps, self.queue, self.running, self.hits = [], {}, {}, {}, {}, {}
@@ -255,7 +256,8 @@ class Library(QWidget):
         self.source_timer = QTimer(self, interval=200, timeout=self.poll_sources)
         self.home_timer = QTimer(self, interval=200, timeout=self.poll_home)
         self.empty = QLabel("Aucun résultat. Essaie un autre mot ou efface les filtres.", alignment=Qt.AlignCenter)
-        self.empty.setStyleSheet("padding: 24px; font-size: 14px; opacity: 0.85;")
+        self.empty.setStyleSheet("padding: 24px;")
+        style_font(self.empty, "heading")
         layout.addWidget(self.empty)
         self.panel = QWidget(minimumWidth=280)
         panel_layout = QVBoxLayout(self.panel)
@@ -718,7 +720,7 @@ class Library(QWidget):
             if field in cats:
                 cats[field] = [group(x) for x in cats[field]]
         CFG["categories"] = cats
-        self.settings.setValue("cfg", json.dumps(CFG))
+        appearance.save_cfg(self.settings)
         self.refill_year(group)
 
     def refill_year(self, group):
@@ -1916,6 +1918,9 @@ class Library(QWidget):
         QApplication.setPalette(palette)
         QApplication.instance().setStyleSheet(build_stylesheet(c))
         self.view.viewport().update()
+        self.view.update_pinned()
+        if self.planner_window:
+            self.planner_window.apply_look()
 
     def toggle_dark(self):
         self.set_setting("theme", "Clair" if self.dark else "Sombre")
@@ -1928,7 +1933,22 @@ class Library(QWidget):
             font.setPointSize(max(7, CFG["text"]))
         QApplication.setFont(font)
         for widget in QApplication.allWidgets():
-            widget.setFont(font)
+            if widget.property("fontRole"):
+                style_font(widget)
+            else:
+                widget.setFont(font)
+        if self.planner_window:
+            self.planner_window.apply_look()
+
+    def apply_appearance(self):
+        """Show every appearance setting again, after several of them may have changed."""
+        self.apply_theme()
+        self.apply_text()
+        self.slider.blockSignals(True)
+        self.slider.setValue(CFG["size"])
+        self.slider.blockSignals(False)
+        self.resize_thumbs(CFG["size"])
+        self.redraw()
 
     def build_toolbar(self):
         while self.tools.count():
@@ -2221,7 +2241,7 @@ class Library(QWidget):
         dialog.deleteLater()
 
     def edit_colors(self, parent):
-        snapshot = {k: CFG[k] for k in ("schemes", "theme", "light_scheme", "dark_scheme")}
+        before, renames = CFG["schemes"], []
         dialog = QDialog(parent)
         dialog.setWindowTitle("Couleurs")
         layout, names, warning = QVBoxLayout(dialog), QComboBox(), QLabel(wordWrap=True)
@@ -2285,9 +2305,7 @@ class Library(QWidget):
                 return
             others = {k: v for k, v in CFG["schemes"].items() if k != old}
             CFG["schemes"] = {**others, new: scheme(old)} if new else others
-            for key in ("theme", "light_scheme", "dark_scheme"):
-                if CFG[key] == old:
-                    CFG[key] = new or DEFAULTS[key]
+            renames.append((old, new))
             show(new or "Clair")
 
         def reset():
@@ -2341,10 +2359,12 @@ class Library(QWidget):
         layout.addWidget(buttons)
         names.currentTextChanged.connect(lambda name: show(name))
         show(self.scheme_name)
-        if dialog.exec() != QDialog.Accepted:
-            CFG.update(snapshot)
-        self.settings.setValue("cfg", json.dumps(CFG))
-        self.settings.sync()
+        if dialog.exec() == QDialog.Accepted:
+            appearance.save_value(self.settings, "schemes", CFG["schemes"])
+            appearance.rename_schemes([(old, new) for old, new in renames if old not in CFG["schemes"]])
+            appearance.load(self.settings)
+        else:
+            CFG["schemes"] = before
         self.apply_theme()
         dialog.deleteLater()
 
@@ -2352,8 +2372,10 @@ class Library(QWidget):
         if CFG[key] == value:
             return
         CFG[key] = value
-        self.settings.setValue("cfg", json.dumps(CFG))
-        self.settings.sync()
+        if key in appearance.ALL:
+            appearance.save_value(self.settings, key, value)
+        else:
+            appearance.save_cfg(self.settings)
         if key in ("theme", "light_scheme", "dark_scheme", "schemes"):
             self.apply_theme()
         elif key == "buttons":
@@ -2490,14 +2512,41 @@ class Library(QWidget):
         page.layout().addStretch()
         tabs.addTab(page, "Interface")
         shown_rows, extras, shortcut_rows = {}, [], []  # what each setting and button needs to be shown
+        look_boxes, look_buttons = {}, []  # the per-workspace choices of the appearance
+        pages = {}  # tab name: what the tab holds
+
+        def reload():
+            for load in loaders:
+                load()
+            for key, box in look_boxes.items():
+                box.blockSignals(True)
+                box.setChecked(key in appearance.overrides(self.settings))
+                box.blockSignals(False)
+            if look_buttons:
+                look_buttons[0].setEnabled(bool(appearance.overrides(self.settings)))
+
+        def change_look(change, *args):
+            change(self.settings, *args)
+            self.apply_appearance()
+            reload()
         for tab, key, text, _, choices in SETTINGS:
             if tab not in forms:
                 page = QWidget()
                 form = QFormLayout(page)
                 form.setContentsMargins(14, 14, 14, 14)
                 form.setVerticalSpacing(10)
-                forms[tab] = form
-                tabs.addTab(page, tab)
+                forms[tab], pages[tab] = form, page
+                if tab == "Apparence":  # long, and longer with a large text: it scrolls
+                    pages[tab] = QScrollArea(widgetResizable=True)
+                    pages[tab].setObjectName("plain")
+                    pages[tab].setWidget(page)
+                tabs.addTab(pages[tab], tab)
+                if tab == "Apparence":
+                    note = "Apparence globale : ces réglages valent pour tous les espaces de travail."
+                    if not self.project:
+                        note += (" Coche « Cet espace seulement » pour qu’un réglage ne change que "
+                                 f"l’espace « {self.space.currentText()} ».")
+                    form.addRow(QLabel(note, wordWrap=True))
             if choices is bool:
                 widget = QCheckBox()
                 loaders.append(lambda w=widget, k=key: w.setChecked(CFG[k]))
@@ -2639,16 +2688,45 @@ class Library(QWidget):
                 loaders.append(fill)
                 widget.currentIndexChanged.connect(lambda _, w=widget, k=key: self.set_setting(k, w.currentData()))
             widget.setObjectName(key)
-            forms[tab].addRow(text, widget)
-            shown_rows[key] = forms[tab], widget
+            row_widget = widget
+            if key in appearance.KEYS and not self.project:
+                row_widget = QWidget()
+                line = QHBoxLayout(row_widget)
+                line.setContentsMargins(0, 0, 0, 0)
+                line.addWidget(widget, 1)
+                look_boxes[key] = box = QCheckBox("Cet espace seulement")
+                box.setObjectName(f"local_{key}")
+                box.setChecked(key in appearance.overrides(self.settings))
+                box.toggled.connect(lambda on, k=key: change_look(appearance.set_override, k, on))
+                line.addWidget(box)
+            forms[tab].addRow(text, row_widget)
+            shown_rows[key] = forms[tab], row_widget
         for text, action in (("Chercher les doublons…", self.show_duplicates), ("Faire / refaire l’indexation…", self.build_index), ("Supprimer l’index…", self.delete_index), ("Synonymes de recherche…", self.edit_synonyms), *([] if self.project else [("Espaces de travail…", self.manage_spaces)]), ("Vider le cache…", self.clear_cache)):
             button = QPushButton(text, autoDefault=False)
             button.clicked.connect(action)
             forms["Bibliothèque"].addRow(button)
             if action in (self.show_duplicates, self.edit_synonyms):
                 extras.append((button, "search"))
+        if not self.project:
+            def to_all():
+                question = ("Donner à tous les espaces l’apparence affichée ici ?\n"
+                            "Les réglages propres aux autres espaces seront retirés.")
+                if QMessageBox.question(dialog, "Apparence", question) == QMessageBox.Yes:
+                    change_look(appearance.apply_to_all)
+            for name, text, action in (("reset_look", "Revenir à l’apparence globale",
+                                        lambda: change_look(appearance.reset)),
+                                       ("look_to_all", "Appliquer cette apparence à tous les espaces", to_all)):
+                button = QPushButton(text, autoDefault=False)
+                button.setObjectName(name)
+                button.clicked.connect(lambda _, a=action: a())
+                forms["Apparence"].addRow(button)
+                look_buttons.append(button)
+            look_buttons[0].setEnabled(bool(appearance.overrides(self.settings)))
         forms["Indexation"].addRow(QLabel(tesseract_status(), wordWrap=True))
         forms["Indexation"].addRow(QLabel(f"Index actuel : {megabytes(self.index_size())}"))
+
+        look = pages["Apparence"]  # as wide as its rows: only the height scrolls
+        look.setMinimumWidth(look.widget().minimumSizeHint().width() + look.verticalScrollBar().sizeHint().width())
 
         def show_rows():
             for key, (form, widget) in shown_rows.items():
@@ -2659,13 +2737,12 @@ class Library(QWidget):
                 button.setVisible(modes.visible(feature))
             for tab, form in forms.items():
                 shown = any(modes.visible(modes.SETTINGS.get(key)) for name, key, *_ in SETTINGS if name == tab)
-                tabs.setTabVisible(tabs.indexOf(form.parentWidget()), shown)
+                tabs.setTabVisible(tabs.indexOf(pages[tab]), shown)
 
         def change_mode(mode, features):
             self.set_mode(mode, features)
             show_rows()
-            for load in loaders:
-                load()
+            reload()
         choice.changed = change_mode
         show_rows()
 
@@ -2675,15 +2752,19 @@ class Library(QWidget):
                     continue
                 if key == "folders":  # keep the list; the default scope ignores it
                     continue
+                if key in appearance.overrides(self.settings):  # this workspace follows the global one again
+                    appearance.set_override(self.settings, key, False)
                 if key == "schemes":  # keep personal schemes, restore built-in colours
                     value = {k: v for k, v in CFG[key].items() if k not in BUILTIN}
                 elif key == "categories":
                     value = {k: v for k, v in CFG[key].items() if k in ("subjects", "removed", "marks") and (v or k == "marks")}
                 self.set_setting(key, value)
-            for load in loaders:
-                load()
+            self.apply_appearance()
+            reload()
         buttons = QDialogButtonBox(QDialogButtonBox.RestoreDefaults | QDialogButtonBox.Close)
         buttons.button(QDialogButtonBox.RestoreDefaults).setText("Valeurs par défaut")
+        buttons.button(QDialogButtonBox.RestoreDefaults).setToolTip(
+            "Rétablit les valeurs par défaut, y compris l’apparence globale de tous les espaces")
         buttons.button(QDialogButtonBox.RestoreDefaults).clicked.connect(reset)
         buttons.rejected.connect(dialog.reject)
         layout.addWidget(buttons)
@@ -2747,7 +2828,7 @@ class Library(QWidget):
         layout.setContentsMargins(12, 12, 12, 12)
         layout.setSpacing(10)
         title = QLabel(doc["title"] if doc else empty, wordWrap=True, textFormat=Qt.PlainText)
-        title.setStyleSheet("font-weight: 600; font-size: 14px;")
+        style_font(title, "title")
         layout.addWidget(title)
         if doc:
             layout.addWidget(actions.buttons(self, doc))
@@ -3478,6 +3559,7 @@ def open_window(start):
     """The library of the current workspace."""
     store = workspaces.store_for()
     load_settings(store)
+    appearance.load(store)
     if workspaces.PROJECT:
         window = Library(start)
         window.start_folder = start

@@ -201,7 +201,6 @@ class Planner(QDialog):
             column, title, items = QVBoxLayout(), QLabel(alignment=Qt.AlignCenter), DayList(self, day)
             column.addWidget(title)
             note = QPlainTextEdit(placeholderText="Note du jour…", tabChangesFocus=True)
-            note.setFixedHeight(note.fontMetrics().lineSpacing() * 3 + 18)
             note.textChanged.connect(lambda d=day: self.note_changed(d))
             column.addWidget(note)
             self.notes.append(note)
@@ -280,9 +279,6 @@ class Planner(QDialog):
         for day, (title, items) in enumerate(zip(self.titles, self.lists)):
             current = self.monday + timedelta(day) == date.today()
             title.setText(("● " if current else "") + f"{DAYS[day]} {day_text(self.monday + timedelta(day))}")
-            accent = scheme(self.library.scheme_name)["accent"]
-            title.setStyleSheet(f"color: {accent}; font-weight: 700;" if current else "")
-            items.setStyleSheet(f"QListWidget {{ border: 2px solid {accent}; }}" if current else "")
             items.clear()
             note = self.extra().get("notes", {}).get(str(day), "")
             if self.notes[day].toPlainText() != note:
@@ -300,7 +296,18 @@ class Planner(QDialog):
                 item = QListWidgetItem(text, items)
                 item.setData(Qt.UserRole, key)
                 item.setToolTip(text)
+        self.apply_look()
         self.preview_delay.start()
+
+    def apply_look(self):
+        """What the application style does not cover: today's accent and the height of the notes."""
+        accent = scheme(self.library.scheme_name)["accent"]
+        for day, (title, note, items) in enumerate(zip(self.titles, self.notes, self.lists)):
+            current = self.monday + timedelta(day) == date.today()
+            title.setStyleSheet(f"color: {accent}; font-weight: 700;" if current else "")
+            items.setStyleSheet(f"QListWidget {{ border: 2px solid {accent}; }}" if current else "")
+            note.setFixedHeight(note.fontMetrics().lineSpacing() * 3 + 18)
+            items.doItemsLayout()  # the height of an item follows the text size
 
     def extra(self):
         return self.library.agenda.get(self.monday.isoformat(), {})

@@ -173,6 +173,26 @@ settings and files are left as they are. Indexing (OCR included) and the
 applications already chosen for a format keep working. A filter, or a header and
 footer, that is still in use stays visible so that it can be turned off.
 
+## Appearance
+
+The settings of Settings › Apparence (theme, colour schemes, font, text size,
+thumbnail size, titles under thumbnails, bold categories and subject badges) are
+global: they apply to every workspace of the current user, and to their dialogs,
+detached windows and Planner. Tick « Cet espace seulement » next to a setting to
+give the current workspace its own value. Each value comes from the workspace's
+own setting if ticked, else the global one, else the built-in default.
+
+« Revenir à l'apparence globale » unticks everything in the current workspace.
+« Appliquer cette apparence à tous les espaces » makes what is shown global and
+removes the other workspaces' own values. The colour schemes themselves are
+always shared; group and subject colours stay with their workspace.
+
+On the first start after this change, the appearance of the current workspace
+becomes the global one. Another workspace keeps as its own the values that
+differ from both the global value and the built-in default; a value left at its
+default now follows the global one. Schemes with the same name but different
+colours are both kept, the second with the workspace's name added.
+
 ## Groups are folders
 
 A folder inside `bibliothèque\` is a group and its subfolders are sub-groups:

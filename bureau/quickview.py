@@ -12,10 +12,10 @@ from pathlib import Path
 import pymupdf
 
 from . import filetypes, programmer
-from .config import keys
+from .config import keys, style_font
 from .indexing import TEXT_LIMIT, file_text, has_text
 from .printing import page_image
-from ._qt import (QAbstractItemView, QDialog, QFontDatabase, QHBoxLayout, QImage, QImageReader, QKeySequence, QLabel,
+from ._qt import (QAbstractItemView, QDialog, QHBoxLayout, QImage, QImageReader, QKeySequence, QLabel,
                   QPixmap, QPlainTextEdit, QPushButton, QScrollArea, QShortcut, QSize, QTableWidget, QTableWidgetItem, QTabWidget,
                   QTextBrowser, QTextDocument, QVBoxLayout, QWidget, Qt)
 
@@ -158,7 +158,7 @@ def plain(text, truncated=False):
     widget = QPlainTextEdit()
     widget.setReadOnly(True)
     widget.setLineWrapMode(QPlainTextEdit.NoWrap)
-    widget.setFont(QFontDatabase.systemFont(QFontDatabase.FixedFont))
+    style_font(widget, "mono")
     widget.setPlainText(text)
     if not truncated:
         return widget
@@ -270,7 +270,7 @@ class QuickView(QDialog):
         layout.setContentsMargins(14, 14, 14, 14)
         layout.setSpacing(10)
         title = QLabel(doc["title"], wordWrap=True, textFormat=Qt.PlainText)
-        title.setStyleSheet("font-weight: 600; font-size: 15px;")
+        style_font(title, "title")
         layout.addWidget(title)
         info = message(details(doc))
         info.setTextInteractionFlags(Qt.TextSelectableByMouse)

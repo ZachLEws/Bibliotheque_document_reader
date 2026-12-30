@@ -58,13 +58,16 @@ def enter_project(folder, data):
     """Make this process a temporary workspace over one project folder. Nothing it records
     outlives the folder `data`; the real settings are only read."""
     global PROJECT
+    from . import appearance  # imports this module
     real = store_for()
+    look = appearance.snapshot(real)
     cfg = json.loads(real.value("cfg", "{}"))
     interface = registry().value("interface", "")
     roots = [x for x in (*other_roots(), real.value("root", "")) if x]  # real libraries stay protected
     PROJECT = {"folder": Path(folder), "data": Path(data), "roots": roots}
     save_spaces(["utilisateur"], {})
     registry().setValue("interface", interface)
+    registry().setValue(appearance.record_key(), json.dumps(look))
     if cfg:  # same look and behaviour; group names and colours belong to the other workspace
         cfg["categories"] = {k: v for k, v in cfg.get("categories", {}).items() if k in ("subjects", "removed", "marks")}
         store_for().setValue("cfg", json.dumps(cfg))

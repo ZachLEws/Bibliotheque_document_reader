@@ -5,7 +5,7 @@ import re
 
 from .constants import ACTIONS, BUILTIN, COLORS, LEVELS, MAC, SETTINGS, SUBJECT_COLORS, CMD
 
-from ._qt import QColor, QKeySequence, Qt
+from ._qt import QApplication, QColor, QFont, QFontDatabase, QKeySequence, Qt
 
 def scheme(name):
     return {**BUILTIN.get(name, BUILTIN["Clair"]), **CFG["schemes"].get(name, {})}
@@ -84,6 +84,10 @@ def build_stylesheet(c):
         background-color: {panel_bg};
         border: none;
         border-left: 1px solid {hairline};
+    }}
+    QScrollArea#plain {{
+        background-color: {c["window"]};
+        border: none;
     }}
     QSplitter::handle {{
         background-color: {hairline};
@@ -199,7 +203,26 @@ CFG = dict(DEFAULTS)
 
 BASE_LOOK = []
 
-def load_settings(store):
+def style_font(widget, role=None):
+    """Give a widget a font that follows the text settings. role: "mono", "title" or "heading".
+    Without one, the widget's recorded role is applied again."""
+    if role:
+        widget.setProperty("fontRole", role)
+    role = widget.property("fontRole")
+    font = QFont(QApplication.font())
+    if role == "mono":
+        mono, size = QFontDatabase.systemFont(QFontDatabase.FixedFont), font.pointSizeF()
+        if size > 0:
+            mono.setPointSizeF(size)
+        font = mono
+    elif role in ("title", "heading"):
+        if font.pointSizeF() > 0:
+            font.setPointSizeF(font.pointSizeF() * (1.25 if role == "title" else 1.15))
+        font.setBold(role == "title")
+    widget.setFont(font)
+
+def read_saved(store):
+    """The settings saved in a workspace's store, as written there."""
     try:
         saved = json.loads(store.value("cfg", "{}"))
     except ValueError:
@@ -207,6 +230,10 @@ def load_settings(store):
     if not saved:  # settings from the previous version
         saved = {"size": int(store.value("size", 165)), "sort": store.value("sort", "title"),
                  "theme": "dark" if store.value("dark", "0") == "1" else "system"}
+    return saved
+
+def load_settings(store):
+    saved = read_saved(store)
     CFG.clear()
     CFG.update(DEFAULTS)
     CFG.update({k: v for k, v in saved.items() if k in DEFAULTS and type(v) is type(DEFAULTS[k])})

@@ -58,13 +58,13 @@ Add first-launch onboarding and a Settings selector for **Simple**, **Advanced**
 
 Apply visibility consistently to menus, toolbar, cards, Settings, detached windows, and Planner, with an obvious path back to Advanced. Changing modes must affect only interface visibility and ergonomics: never delete or alter indexes, metadata, overrides, or files. Migrate existing settings conservatively and test mode persistence and data preservation.
 
-~~
-
 ## 11. Make appearance settings global
 
 Audit visual settings (theme/colors, fonts/scaling, density, badges, and card styling) and make global appearance the default across workspaces, dialogs, detached windows, and Planner. Existing workspace appearance values must be migrated safely or treated as explicit overrides. Define and implement precedence: explicitly enabled workspace override → global value → built-in default.
 
 Label global controls clearly; make workspace-specific appearance opt-in with reset-to-global and, where relevant, apply-to-all actions. Apply changes live and persist atomically. Preserve all existing workspace and UI-mode data; add focused migration/precedence tests.
+
+~~
 
 ## 12. Add syntax highlighting to code previews
 
