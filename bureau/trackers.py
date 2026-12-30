@@ -149,7 +149,7 @@ def badge(library, button):
         data = library.tracked.read()
     except (OSError, ValueError):
         return button.setText("Suivi (illisible)")
-    soon = sum(is_soon(v) for k, v in data.items() if k in library.number)
+    soon = sum(is_soon(v) for k, v in data.items() if k in library.number and k not in library.archived)
     button.setText(f"Suivi · {soon} à échéance" if soon else "Suivi")
     button.setVisible(bool(data) or preset() in FIRST_TAB)
 

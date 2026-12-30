@@ -40,7 +40,7 @@ from .dialogs import ImportDialog
 from .printing import page_image, print_files, progress
 from .filters import FilterBar, clean_mark, clean_view, doc_marks, marks, marks_title
 from .view import View
-from . import trackers
+from . import lifecycle, trackers
 
 class Library(QWidget):
     def __init__(self, root):
@@ -73,6 +73,7 @@ class Library(QWidget):
         self.synonyms, self.similarity = search.Synonyms(root), None
         self.bookmarks, self.viewers, self.preview_window = Bookmarks(root), {}, None
         self.tracked = trackers.Store(root)
+        self.archived = lifecycle.archived(root)
         self.open_database()
 
         self.search = QLineEdit(placeholderText="Chercher un titre, un mot, une matière…", clearButtonEnabled=True)
@@ -144,6 +145,15 @@ class Library(QWidget):
         self.tracked_button.setObjectName("pill")
         self.tracked_button.clicked.connect(lambda _: (trackers.overview(self), trackers.badge(self, self.tracked_button)))
         filters.addWidget(self.tracked_button)
+        self.archive_button = QPushButton("Archivés", checkable=True)
+        self.archive_button.toggled.connect(lambda _: self.refresh())
+        tools_button, history_button = QPushButton("Outils PDF"), QPushButton("Corbeille")
+        tools_button.clicked.connect(lambda _: self.pdf_tools())
+        history_button.clicked.connect(lambda _: lifecycle.history(self))
+        for button in (self.archive_button, tools_button, history_button):
+            button.setObjectName("pill")
+            button.setAutoDefault(False)
+            filters.addWidget(button)
         self.sort.currentIndexChanged.connect(self.refresh)
         self.sort.currentIndexChanged.connect(lambda: self.set_setting("sort", self.sort.currentData()))
         layout = QVBoxLayout(self)
@@ -772,6 +782,8 @@ class Library(QWidget):
         incomplete = self.incomplete_ocr() if "ocr" in status else set()
         for i in ids:
             d = self.docs[i]
+            if (d["key"] in self.archived) != self.archive_button.isChecked():
+                continue
             if subjects and not set(subjects) & set(d["subjects"]):
                 continue
             if chosen_marks and not set(chosen_marks) & set(doc_marks(d)):
@@ -981,6 +993,11 @@ class Library(QWidget):
         menu.addAction("Modifier (titre, étiquettes, pages de corrigé)…", lambda: self.edit_document(i, parent))
         menu.addAction("Suivi (dates, lecture, garantie…)", lambda: (
             trackers.edit(self, i, parent), trackers.badge(self, self.tracked_button)))
+        menu.addAction("Outils PDF…", lambda: lifecycle.tools(self, i, parent))
+        keys = [self.docs[x]["key"] for x in chosen]
+        hidden = all(k in self.archived for k in keys)
+        menu.addAction("Désarchiver" if hidden else "Archiver",
+                       lambda: lifecycle.set_archived(self, keys, not hidden))
         menu.addAction("Mettre à la corbeille…", lambda: self.trash(
             list(dict.fromkeys(self.docs[x]["path"] for x in chosen)), parent))
 
@@ -2192,7 +2209,13 @@ class Library(QWidget):
         names = "\n".join(p.name for p in paths[:10]) + ("\n…" if len(paths) > 10 else "")
         if QMessageBox.question(parent, "Corbeille", f"Envoyer {len(paths)} PDF à la corbeille ?\n{names}") != QMessageBox.Yes:
             return
-        failed = [p.name for p in paths if not QFile(str(p)).moveToTrash()]
+        failed = []
+        for path in paths:
+            file = QFile(str(path))
+            if file.moveToTrash():  # the file object then holds the place in the trash, if known
+                lifecycle.record_trash(self, path.name, file.fileName())
+            else:
+                failed.append(path.name)
         if failed:
             QMessageBox.warning(parent, "Corbeille", "Impossible de déplacer (fichier ouvert ?) :\n" + "\n".join(failed))
         self.scan()
@@ -2252,6 +2275,14 @@ class Library(QWidget):
         if not paths:
             QMessageBox.information(self, "Sélection", f"Sélectionne des documents avec {CMD}clic.")
         return paths
+
+    def pdf_tools(self):
+        paths = self.selection()
+        if len(paths) != 1:
+            if paths:
+                QMessageBox.information(self, "Outils PDF", "Sélectionne un seul document.")
+            return
+        lifecycle.tools(self, next(i for i, d in enumerate(self.docs) if d["path"] == paths[0]))
 
     def print_selection(self):
         paths = self.selection()
