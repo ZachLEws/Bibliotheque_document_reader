@@ -2844,7 +2844,7 @@ class Library(QWidget):
             if doc["kind"] != filetypes.PDF:
                 kind = "Projet" if doc["kind"] == filetypes.PROJECT else filetypes.KINDS[doc["kind"]][0]
                 layout.addWidget(QLabel(kind))
-                shown = quickview.body(doc, page_width)
+                shown = quickview.body(doc, page_width, actions.editor_opener(self, doc))
                 shown.setMinimumHeight(360)
                 layout.addWidget(shown, 1)
                 return content, True

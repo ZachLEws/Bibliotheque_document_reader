@@ -31,6 +31,34 @@ def quick_preview(library, key, parent=None):
     return library.quick
 
 
+def open_in_editor(library, key, path, line=1, parent=None):
+    """Open a text file shown by a preview: a file entry, or a file of a project entry. The
+    application chosen for the format is used, else an installed editor, else the computer's
+    own. A code file of a project follows the project choice of its route."""
+    i = library.number.get(key)
+    if i is None:
+        return
+    doc = library.docs[i]
+    if doc["kind"] == filetypes.PROJECT:
+        doc = as_file(doc, path)
+    path = Path(path).resolve()
+    route = route_dialogs.load().get(path.suffix.lower())
+    if route is None:
+        suffix = path.suffix.lower()
+        route = next((found for _, found in routes.detect_apps(suffix if suffix in filetypes.EXTENSIONS else ".txt")), None)
+    library.record_open(doc["key"])
+    if not (route and route["program"]):
+        return library.open_with_system(doc)
+    scope = None if modes.visible("projects") else False
+    route_dialogs.launch_route(library, doc, path, route, search_needles(library), scope, line if line > 1 else None)
+
+
+def editor_opener(library, doc, parent=None):
+    """edit(path, line) for the preview of this entry."""
+    key = doc["key"]
+    return lambda path, line=1: open_in_editor(library, key, path, line, parent)
+
+
 def can_open_with(doc):
     return doc["kind"] == filetypes.PDF or routes.routable(doc["path"], doc["kind"])
 

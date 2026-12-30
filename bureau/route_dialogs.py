@@ -254,9 +254,9 @@ def open_entry(library, doc, needles=()):
     launch_route(library, doc, path, route, needles)
 
 
-def launch_route(library, doc, path, route, needles=(), scope=None):
+def launch_route(library, doc, path, route, needles=(), scope=None, line=None):
     """Start a program on an entry. scope: True for its project, False for the file only,
-    None to follow the route."""
+    None to follow the route. Without a line, the first one matching the search is used."""
     extension = path.suffix.lower()
     if not path.is_file():
         return QMessageBox.warning(library, TITLE, f"Ce fichier n’existe plus :\n{path}")
@@ -270,7 +270,8 @@ def launch_route(library, doc, path, route, needles=(), scope=None):
         if use_project is None:
             return
     template = route["project_args"] if use_project else route["args"]
-    line = first_line(path, needles) if any("{line}" in x for x in template) else 1
+    if line is None:
+        line = first_line(path, needles) if any("{line}" in x for x in template) else 1
     try:
         allow_foreground()  # Windows otherwise opens another program's window behind this one
         process = routes.launch(route, path, root or path.parent, line, use_project)

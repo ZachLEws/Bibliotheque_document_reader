@@ -64,13 +64,13 @@ Audit visual settings (theme/colors, fonts/scaling, density, badges, and card st
 
 Label global controls clearly; make workspace-specific appearance opt-in with reset-to-global and, where relevant, apply-to-all actions. Apply changes live and persist atomically. Preserve all existing workspace and UI-mode data; add focused migration/precedence tests.
 
-~~
-
 ## 12. Add syntax highlighting to code previews
 
 Upgrade the internal code/text preview with VS Code-like syntax highlighting. Prefer Pygments when installed and use a lightweight fallback otherwise. Choose a lexer by extension, then shebang/content where appropriate. Include Dark+ and Light+ colors matching the app theme, monospace font, four-space tabs, optional line numbers, current-line highlight, read-only selection/copy, and Ctrl+F.
 
 Keep large files responsive: cap immediate preview size and show a clear message plus an editor-launch action for oversized files. Respect UI mode, global font/scale settings, and project-root routing. Add tests for language selection, missing optional dependencies, and large-file handling.
+
+~~
 
 ## 13. Add safe in-app text and code editing
 
@@ -96,11 +96,7 @@ Let users make basic edits to PPTX and ODP presentations inside Bibliothèque, s
 
 Reuse Prompt 13's save protections. Test text edits, slide reordering, presentations with images and notes, and preservation of unsupported content.
 
-## 17. Add an optional private document assistant
-
-Offer an optional assistant that can summarize a selected document or answer questions such as "Which file explains the deployment steps?" Ground every answer in indexed content and link to the source file and matching passage; say clearly when the answer is not found. Keep the existing search useful without this feature.
-
-Process content on-device when a supported local model is configured. Do not send files or extracted text to a remote service unless the user explicitly enables and configures that service; explain the privacy implications before enabling it. The app must work normally when no model is installed. Add focused tests for citations, missing-model behavior, and the no-answer case.
+## 17.
 
 ## 18. Integrate with the operating system's file explorer
 
@@ -144,8 +140,48 @@ Before analyzing, check whether content indexing is complete for the selected it
 
 Extend the existing ZIP list export/import, which currently packages PDFs and a list manifest, to supported non-PDF files and richer metadata. Include titles, filenames, tags/categories, and relevant notes in the manifest. Keep old ZIP lists importable. Never move or change originals; prevent accidental overwrite and clearly report files that could not be included. Test old-format compatibility, manifest contents, missing files, and overwrite cancellation.
 
-## 27. Run a cross-feature regression pass
+## 27. Improve accessibility and language support
 
-Review the completed file-explorer-helper work as one application. Run the relevant automated tests and build checks; fix only issues caused by these changes. Verify the essential user journeys: existing teacher PDF search/OCR/print, finding a non-PDF by content, previewing and editing a code file in-app, editing Word, spreadsheet, and presentation files without losing supported content, reviewing and undoing group-reorganization suggestions, temporary group indexing that cleans up without changing the permanent index, project-root launch, scope switching without data loss, and use of both Teacher and Programmer workspaces.
+Make Bibliothèque usable with keyboard-only navigation and assistive technology. Audit the main library, search, preview/editors, dialogs, Settings, and Planner for logical tab order, visible focus, accessible names/states, screen-reader announcements, and shortcuts that do not conflict with text editing. Check contrast, font scaling, and layout at larger text sizes. Provide consistent French and English UI wording, including dialogs, errors, onboarding, and format-support messages; use the project's existing localization patterns or introduce a small maintainable approach if none exist.
+
+Do not change file or metadata behavior. Test key journeys by keyboard, validate accessible labels and focus behavior in representative widgets, and check both languages for missing or clipped text.
+
+## 28. Prepare a safe public release and beta feedback
+
+Prepare Bibliothèque for people outside the development environment. Verify clean install, upgrade from an existing version with user data, and uninstall on each supported platform; uninstall must not remove user libraries or settings without explicit consent. Document system requirements, supported file formats, optional dependencies, known limitations, and safe backup/recovery steps. Check that release packages contain required resources and no development-only files or secrets.
+
+Add a simple, optional way to send feedback or report a problem. Keep it disabled unless the user initiates it, show exactly what will be shared, and exclude document contents, paths, and personal data by default. If diagnostics are attached, let users review them first and redact sensitive values. Test install/upgrade/uninstall scenarios, feedback cancellation, and privacy defaults.
+
+## 29. Add a read-only programmer project dashboard
+
+Give each detected Programmer project a home view showing its README, important manifests, recently changed files, detected languages/frameworks, and Git branch/status when Git metadata is available. Keep the dashboard informational: do not run project commands, modify repository files, or require Git to be installed. Handle missing, inaccessible, or non-Git project folders with clear fallbacks. Test projects with and without Git, missing README/manifests, and inaccessible paths.
+
+## 30. Add safe batch file renaming
+
+Let users preview and apply batch filename changes using simple patterns such as date, project name, or document title. Show old and proposed names, invalid names, duplicate/colliding destinations, and any effects on file extensions before confirmation. Never rename without explicit confirmation. Preserve file contents and update all affected metadata, indexes, saved lists, and references consistently; provide undo or a safe rollback if any rename fails. Keep this distinct from metadata-only editing. Test collisions, cancellation, partial failures, undo, and preservation of existing references.
+
+## 31. Add a file-type support center
+
+Add a searchable Settings/help view describing what Bibliothèque supports for each file type: indexing/search, preview, in-app editing, external opening, and printing/export. Clearly explain optional dependencies and their availability (for example OCR or office conversion), and provide setup guidance without installing anything automatically. Keep the support matrix in sync with actual capabilities and platform limitations; avoid claiming support when a feature is unavailable. Test representative formats and missing optional dependencies.
+
+## 32. Add a read-only Project TODO dashboard
+
+For detected projects, collect `TODO` and `FIXME` comments from supported, indexed code files and show each item with project, file, line number, and a short excerpt. Selecting an item should open the file at that location through the configured editor route. Exclude dependency/build/VCS directories and binary or oversized files; do not modify code or run project commands. Make scanning incremental and handle encoding errors. Test comment extraction, line numbers, exclusions, large files, and missing/unreadable files.
+
+## 33. Add Simple/Advanced/Custom interface modes
+
+Add first-launch onboarding and a Settings selector for **Simple**, **Advanced**, and **Custom** UI modes. Simple should emphasize browsing, basic search, quick preview, and basic printing; Advanced exposes the full feature set; Custom lets users choose feature groups such as OCR, advanced search, Planner, detached windows, project/multi-format tools, routing, and advanced print/export.
+
+Apply visibility consistently to menus, toolbar, cards, Settings, detached windows, and Planner, with an obvious path back to Advanced. Changing modes must affect only interface visibility and ergonomics: never delete or alter indexes, metadata, overrides, or files. Migrate existing settings conservatively and test mode persistence and data preservation.
+
+## 34. Add basic, safe Git actions to projects
+
+When Git is available and a detected project contains a Git repository, offer a small Git panel for common actions: view status and diffs, inspect recent commits, fetch, pull, stage selected files, create a commit with a user-written message, and push. Keep the existing project dashboard read-only; put repository-changing actions in this separate, clearly labeled panel. Show the repository root, current branch, and exact files/changes involved before each action.
+
+Never run arbitrary project commands, expose credentials, stage or commit files without explicit user selection/confirmation, or force-push. Before pull or other actions that may conflict with local changes, warn and require confirmation; report conflicts without attempting risky automatic resolution. Use the user's configured Git authentication and do not store credentials. Handle missing Git, detached HEAD, conflicts, and remote errors clearly. Test actions in a temporary local repository, including uncommitted changes, cancelled operations, and failed push/pull; ensure no command runs against a non-Git folder.
+
+## 35. Run a cross-feature regression pass
+
+Review the completed file-explorer-helper work as one application. Run the relevant automated tests and build checks; fix only issues caused by these changes. Verify the essential user journeys: existing teacher PDF search/OCR/print, finding a non-PDF by content, previewing and editing a code file in-app, editing Word, spreadsheet, and presentation files without losing supported content, reviewing and undoing group-reorganization suggestions, temporary group indexing that cleans up without changing the permanent index, project dashboard and TODO navigation, safe batch rename with metadata/reference preservation, basic Git actions with confirmation and conflict handling, project-root launch, scope switching without data loss, and use of both Teacher and Programmer workspaces.
 
 Report exactly what was tested, any failures that remain, and any optional system dependencies or limitations. Do not claim a feature works unless you exercised or tested it.

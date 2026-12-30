@@ -3,6 +3,8 @@ import os
 import sys
 from pathlib import Path
 
+from PyInstaller.utils.hooks import collect_submodules
+
 project_root = Path(SPECPATH)
 src_dir = project_root / "src"
 icon_file = project_root / "assets" / "images" / ("biblio.ico" if sys.platform == "win32" else "biblio.icns")
@@ -20,7 +22,7 @@ a = Analysis(
     pathex=[str(project_root), str(src_dir)],
     binaries=[],
     datas=datas,
-    hiddenimports=[],
+    hiddenimports=collect_submodules("pygments.lexers"),  # loaded by name
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

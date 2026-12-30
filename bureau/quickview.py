@@ -11,12 +11,12 @@ from pathlib import Path
 
 import pymupdf
 
-from . import filetypes, programmer
+from . import codeview, filetypes, highlight, programmer
 from .config import keys, style_font
-from .indexing import TEXT_LIMIT, file_text, has_text
+from .indexing import PACKED, TEXT_LIMIT, file_text, has_text
 from .printing import page_image
 from ._qt import (QAbstractItemView, QDialog, QHBoxLayout, QImage, QImageReader, QKeySequence, QLabel,
-                  QPixmap, QPlainTextEdit, QPushButton, QScrollArea, QShortcut, QSize, QTableWidget, QTableWidgetItem, QTabWidget,
+                  QPixmap, QPushButton, QScrollArea, QShortcut, QSize, QTableWidget, QTableWidgetItem, QTabWidget,
                   QTextBrowser, QTextDocument, QVBoxLayout, QWidget, Qt)
 
 TABLES = frozenset((".csv", ".tsv"))
@@ -154,15 +154,31 @@ def parse_csv(text, suffix):
     return list(csv.reader(io.StringIO(text, newline=""), delimiter=delimiter))
 
 
-def plain(text, truncated=False):
-    widget = QPlainTextEdit()
-    widget.setReadOnly(True)
-    widget.setLineWrapMode(QPlainTextEdit.NoWrap)
-    style_font(widget, "mono")
-    widget.setPlainText(text)
-    if not truncated:
-        return widget
-    return stack(widget, message("Fichier long : seul le début est affiché."))
+def plain(text, language=highlight.TEXT):
+    return codeview.CodeView(text, language)
+
+
+def oversized(widget, path, edit):
+    """Say that only the start is shown, and offer to open the whole file. edit(path, line) does it."""
+    packed = path.suffix.lower() in PACKED
+    note = message(f"Fichier trop volumineux pour l’aperçu : seuls les {TEXT_LIMIT // 1000} 000 premiers "
+                   "caractères au plus sont affichés.")
+    if not edit:
+        return stack(note, widget)
+    button = QPushButton("Ouvrir le fichier" if packed else "Ouvrir dans l’éditeur", autoDefault=False)
+
+    def run():
+        editor = widget.findChild(codeview.CodeEdit) if not isinstance(widget, codeview.CodeView) else widget.editor
+        edit(path, editor.textCursor().blockNumber() + 1 if editor and not packed else 1)
+    button.clicked.connect(lambda _: run())
+    row = QWidget()
+    layout = QHBoxLayout(row)
+    layout.setContentsMargins(0, 0, 0, 0)
+    layout.addWidget(note, 1)
+    layout.addWidget(button)
+    box = stack(row, widget)
+    box.layout().setStretch(1, 1)
+    return box
 
 
 class Markdown(QTextBrowser):
@@ -177,36 +193,41 @@ class Markdown(QTextBrowser):
         return None
 
 
-def text_preview(path):
-    suffix = path.suffix.lower()
+def text_preview(path, edit=None):
     text = file_text(path)
-    truncated = len(text) >= TEXT_LIMIT or path.stat().st_size > TEXT_LIMIT and suffix not in (
-        ".docx", ".pptx", ".xlsx", ".odt", ".odp", ".ods", ".epub")
+    truncated = len(text) >= TEXT_LIMIT or path.stat().st_size > TEXT_LIMIT and path.suffix.lower() not in PACKED
     if not text.strip():
         return message("Fichier vide, binaire ou illisible : aucun texte à afficher.")
+    widget = shown_text(path, text, truncated)
+    return oversized(widget, path, edit) if truncated else widget
+
+
+def shown_text(path, text, truncated):
+    """A table, formatted Markdown or highlighted text, from what the file holds."""
+    suffix = path.suffix.lower()
     if suffix in TABLES:
         try:
             rows = parse_csv(text, suffix)
             return table(rows[1:], rows[0])  # the first line names the columns
         except csv.Error:
-            return plain(text, truncated)
+            return plain(text)
     if suffix == ".json" and not truncated:
         try:
             data = json.loads(text)
         except (ValueError, RecursionError):
-            return plain(text)
+            return plain(text, "json")
         if isinstance(data, list) and data and all(isinstance(x, dict) for x in data):
             header = list(dict.fromkeys(k for row in data[:ROWS] for k in row))
             return table([[row.get(k, "") for k in header] for row in data], header)
         if isinstance(data, dict) and data and not any(isinstance(x, (dict, list)) for x in data.values()):
             return table([list(item) for item in data.items()], ["Clé", "Valeur"])
-        return plain(json.dumps(data, ensure_ascii=False, indent=2))
+        return plain(json.dumps(data, ensure_ascii=False, indent=2), "json")
     if suffix in (".md", ".markdown"):
         return Markdown(text)
-    return plain(text, truncated)
+    return plain(text, highlight.TEXT if suffix in PACKED else highlight.language_of(path, text))
 
 
-def project_preview(folder):
+def project_preview(folder, edit=None):
     """The project's README, else the list of what is at its top. The Programmer workspace adds
     a tab for each manifest."""
     if programmer.active():
@@ -214,7 +235,7 @@ def project_preview(folder):
         if files:
             tabs = QTabWidget()
             for path in files:
-                tabs.addTab(text_preview(path), path.name.replace("&", "&&"))
+                tabs.addTab(text_preview(path, edit), path.name.replace("&", "&&"))
             return tabs
     try:
         with os.scandir(folder) as listing:
@@ -224,7 +245,7 @@ def project_preview(folder):
     files = {x.name.casefold(): x.path for x in entries if x.is_file(follow_symlinks=False)}
     readme = next((Path(files[name]) for name in filetypes.READMES if name in files), None)
     if readme and readable(readme):
-        return text_preview(readme)
+        return text_preview(readme, edit)
     names = sorted((x.name + ("/" if x.is_dir(follow_symlinks=False) else "") for x in entries), key=str.casefold)
     return stack(message("Aucun README. Contenu du projet :"), plain("\n".join(names[:ROWS])))
 
@@ -234,12 +255,21 @@ def readable(path):
     return os.path.isfile(path) and not getattr(os.stat(path), "st_file_attributes", 0) & filetypes.ONLINE_ONLY
 
 
-def body(doc, width=700):
-    """The widget showing the content of an entry, whatever its kind."""
+def script(path):
+    """A file without extension that starts with #!, shown as the script it is."""
+    if path.suffix:
+        return False
+    with open(path, "rb") as file:
+        return file.read(2) == b"#!"
+
+
+def body(doc, width=700, edit=None):
+    """The widget showing the content of an entry, whatever its kind. edit(path, line) opens a
+    text file too long to be shown whole."""
     path, kind = Path(doc["path"]), doc["kind"]
     try:
         if kind == filetypes.PROJECT:
-            widget = project_preview(path)
+            widget = project_preview(path, edit)
         elif not path.is_file():
             widget = message("Ce fichier n’existe plus.")
         elif not readable(path):
@@ -248,8 +278,8 @@ def body(doc, width=700):
             widget = pages(path, width)
         elif kind == "image":
             widget = picture(path, width)
-        elif kind == "code" or has_text(path):
-            widget = text_preview(path)
+        elif kind == "code" or has_text(path) or script(path):
+            widget = text_preview(path, edit)
         else:
             widget = message("Pas d’aperçu intégré pour ce format. Utilise « Ouvrir ».")
     except Exception as error:  # a damaged file must not stop the window
@@ -260,6 +290,7 @@ def body(doc, width=700):
 class QuickView(QDialog):
     """A look at one entry. Space or Escape closes it, Enter opens the entry."""
     def __init__(self, parent, library, doc):
+        from . import actions  # actions imports this module
         super().__init__(parent)
         self.setAttribute(Qt.WA_DeleteOnClose)
         self.setWindowFlags(Qt.Window)
@@ -275,7 +306,7 @@ class QuickView(QDialog):
         info = message(details(doc))
         info.setTextInteractionFlags(Qt.TextSelectableByMouse)
         layout.addWidget(info)
-        layout.addWidget(body(doc, 760), 1)
+        layout.addWidget(body(doc, 760, actions.editor_opener(library, doc, self)), 1)
         row = QHBoxLayout()
         row.addStretch()
         for text, action in (("Ouvrir", self.open), ("Fermer", self.close)):
