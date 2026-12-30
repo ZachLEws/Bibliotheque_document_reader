@@ -6,7 +6,7 @@ import sys
 from PySide6.QtCore import QByteArray
 
 from .config import keys
-from ._qt import QDialog, QShortcut, QVBoxLayout, Qt
+from ._qt import QDialog, QKeySequence, QShortcut, QVBoxLayout, Qt
 
 
 def bring_to_front(window):
@@ -71,6 +71,11 @@ class PreviewWindow(QDialog):
         if not restore_geometry(library.settings, self, "preview_geometry"):
             self.resize(520, 800)
         QShortcut(keys("close"), self, self.reject)
+        QShortcut(QKeySequence(Qt.Key_Space), self, self.quick_preview)
+
+    def quick_preview(self):
+        from . import actions  # actions imports this module
+        actions.quick_preview(self.library, self.library.preview_key, self)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)

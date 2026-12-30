@@ -15,6 +15,7 @@ from PySide6.QtGui import QColor, QImage, QPainter
 from PySide6.QtWidgets import QApplication, QStyleOptionViewItem
 
 from bureau import app, cards, workspaces
+from dispose import dispose
 from bureau.constants import DOC, SIZE
 
 
@@ -105,7 +106,7 @@ class CardTests(unittest.TestCase):
             patcher.start()
             cls.addClassCleanup(patcher.stop)
         cls.window = app.Library(cls.root)
-        cls.addClassCleanup(cls.window.close)
+        cls.addClassCleanup(dispose, cls.window)
         (lib / "gone.jpg").unlink()  # deleted before the next scan
 
     def doc(self, key):

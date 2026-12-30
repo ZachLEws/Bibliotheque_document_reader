@@ -6,6 +6,7 @@ from datetime import date, timedelta
 from .constants import DAYS, DOCUMENTS, MONTHS
 from .config import keys, scheme, title_lines
 from .agenda import ask_copy, copy_week, print_schedule, schedule_html, time_order
+from . import actions
 from .printing import print_files
 from .windows import restore_geometry, save_geometry
 
@@ -56,6 +57,7 @@ class DayList(QListWidget):
         for key in (Qt.Key_Return, Qt.Key_Enter):
             QShortcut(QKeySequence(key), self, lambda: self.currentItem() and self.open(self.currentItem()),
                       context=Qt.WidgetShortcut)
+        QShortcut(QKeySequence(Qt.Key_Space), self, self.preview, context=Qt.WidgetShortcut)
         self.setContextMenuPolicy(Qt.CustomContextMenu)
         self.customContextMenuRequested.connect(self.menu)
         for key in (Qt.Key_Delete, Qt.Key_Backspace):
@@ -72,6 +74,10 @@ class DayList(QListWidget):
         i = library.number.get(item.data(Qt.UserRole))
         if i is not None:
             library.open_document(i)
+
+    def preview(self):
+        if self.currentItem():
+            actions.quick_preview(self.planner.library, self.currentItem().data(Qt.UserRole), self.planner)
 
     def menu(self, point):
         item = self.itemAt(point)
@@ -399,4 +405,4 @@ class Planner(QDialog):
             QMessageBox.warning(self, "Planificateur", f"{len(planned) - len(docs)} document(s) introuvable(s) seront ignorés.")
         if not docs:
             return QMessageBox.information(self, "Planificateur", "Rien à imprimer.")
-        print_files(self, [d["path"] for d in docs], {str(d["path"]): d["corrige_pages"] for d in docs})
+        print_files(self, [d["path"] for d in docs], {str(d["path"]): d["corrige_pages"] for d in docs}, library.office)

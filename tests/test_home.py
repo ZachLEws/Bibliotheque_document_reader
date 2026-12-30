@@ -13,6 +13,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QMessageBox
 
 from bureau import app, indexing, sources, workspaces
+from dispose import dispose
 from bureau.config import FOLDERS, label
 from bureau.constants import HEADER, LEVELS
 
@@ -37,7 +38,7 @@ class HomeTests(Settings):
         workspaces.save_spaces(["utilisateur"], {})
         workspaces.store_for().setValue("index_consent", "always")
         self.window = app.Library(self.data)
-        self.addCleanup(self.window.close)
+        self.addCleanup(dispose, self.window)
         self.wait()
 
     def wait(self):
@@ -111,9 +112,9 @@ class HomeTests(Settings):
     def test_the_user_folder_is_only_indexed_after_agreeing(self):
         window = self.window
         window.settings.setValue("index_consent", "")
-        window.close()
+        dispose(window)
         window = self.window = app.Library(self.data)
-        self.addCleanup(window.close)
+        self.addCleanup(dispose, window)
         with mock.patch.object(window, "ask_indexing"):
             self.wait()
         rows = lambda: window.db.execute("SELECT count(*) FROM files").fetchone()[0]
@@ -212,7 +213,7 @@ class LibraryRenameTests(Settings):
         (root / "index.json").write_text("{}", encoding="utf-8")
         workspaces.save_spaces(["enseignant"], {})
         window = app.Library(root)
-        self.addCleanup(window.close)
+        self.addCleanup(dispose, window)
         with mock.patch.object(app.QMessageBox, "question", return_value=QMessageBox.Yes):
             self.assertTrue(window.rename_group("cours du mardi", "cours du jeudi"))
         self.assertTrue((root / "bibliothèque" / "cours_du_jeudi" / "notes.txt").is_file())
@@ -238,7 +239,7 @@ class ProjectTests(Settings):
         workspaces.enter_project(project, data)
         window = app.open_window(data)
         self.addCleanup(window.db.close)
-        self.addCleanup(window.close)
+        self.addCleanup(dispose, window)
         window.home_scan.thread.join(10)
         window.poll_home()
         self.assertEqual(sorted(d["key"] for d in window.docs), ["package.json", "src/main.js"])

@@ -12,6 +12,7 @@ from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from bureau import app, groups, workspaces
+from dispose import dispose
 from bureau.constants import LEVELS
 
 
@@ -85,7 +86,7 @@ class MoveTests(Settings):
         self.write("signets.json", {"avoir.txt": []})
         self.write("archives.json", [])
         self.window = app.Library(self.root)
-        self.addCleanup(self.window.close)
+        self.addCleanup(dispose, self.window)
 
     def write(self, name, data):
         (self.root / name).write_text(json.dumps(data), encoding="utf-8")

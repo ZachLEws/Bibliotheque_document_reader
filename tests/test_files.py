@@ -13,7 +13,8 @@ import pymupdf
 from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QApplication, QMessageBox
 
-from bureau import app, filetypes, lifecycle, printing, workspaces
+from bureau import app, filetypes, lifecycle, printing, route_dialogs, workspaces
+from dispose import dispose
 
 
 def touch(path, content="x"):
@@ -95,12 +96,16 @@ class LibraryTests(unittest.TestCase):
             return QSettings(str(folder / f"{name}.ini"), QSettings.IniFormat)
         for target, name, value in ((workspaces, "store_for", lambda *_: store("bureau")),
                                     (workspaces, "registry", lambda: store("workspaces")),
-                                    (app, "cache_path", lambda root: folder / "cache")):
+                                    (app, "cache_path", lambda root: folder / "cache"),
+                                    (route_dialogs, "store", lambda: store("apps"))):
             patcher = mock.patch.object(target, name, value)
             patcher.start()
             cls.addClassCleanup(patcher.stop)
         cls.window = app.Library(cls.root)
-        cls.addClassCleanup(cls.window.close)
+        cls.addClassCleanup(dispose, cls.window)
+        silent = mock.patch.dict(app.CFG, {"ask_app": False})  # no "which application?" dialog
+        silent.start()
+        cls.addClassCleanup(silent.stop)
 
     def doc(self, key):
         return self.window.docs[self.window.number[key]]

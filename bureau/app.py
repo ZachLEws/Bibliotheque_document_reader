@@ -38,14 +38,17 @@ from .agenda import merge_week, print_schedule
 from .categories import PALETTES, CategoryTree, palette_colors, tree_html
 from . import workspaces
 from .dialogs import ImportDialog
-from .printing import only_pdfs, page_image, print_files, progress
+from .printing import page_image, print_files, printable, progress
 from .filters import FilterBar, clean_mark, clean_view, doc_marks, marks, marks_title
 from .view import View
-from . import cards, filetypes, groups, lifecycle, sources, trackers
+from . import actions, cards, filetypes, groups, lifecycle, quickview, route_dialogs, sources, trackers
 
 class Library(QWidget):
     def __init__(self, root):
         super().__init__()
+        # a closed window is destroyed: after a switch of user or workspace, the old ones
+        # would stay alive with all their widgets, and restyling them crashed Qt
+        self.setAttribute(Qt.WA_DeleteOnClose)
         self.start_folder = root
         if not (root / "index.json").exists():
             root = root / "ressources"
@@ -273,6 +276,8 @@ class Library(QWidget):
                          (("year", "years"), ("cycle", "cycles"), ("subject", "subjects")) if self.settings.value(name)}
             self.filters.set_state(state)
         QShortcut(QKeySequence(Qt.Key_Escape), self, self.search.clear)
+        self.quick = None  # the quick preview window
+        QShortcut(QKeySequence(Qt.Key_Space), self.view, self.quick_preview, context=Qt.WidgetShortcut)
         for key in (Qt.Key_Return, Qt.Key_Enter):
             QShortcut(QKeySequence(key), self.view, lambda: self.open(self.view.currentIndex()), context=Qt.WidgetShortcut)
         self.search.returnPressed.connect(self.focus_first)
@@ -816,6 +821,7 @@ class Library(QWidget):
                                   source=Path(source).name or source if source else None,
                                   added=seen[filename][2], meta=set(norm(" ".join([*levels, *subjects, *years])).split()), title=title, levels=levels, subjects=subjects, name=set(norm(title).split()),
                                   corrige_pages=corrected_pages if kind == filetypes.PDF else set(), tags=[str(t) for t in mine.get("tags", [])],
+                                  notes=str(mine.get("notes", "")),
                                   about=[norm(title), norm(stem), *(norm(str(t)) for t in mine.get("tags", [])),
                                          norm(mine.get("notes", ""))]))
             self.add_words(len(self.docs) - 1, norm(" ".join([stem, *levels, *subjects, *years])))
@@ -1496,16 +1502,25 @@ class Library(QWidget):
             i = index.data(DOC)
             self.open_document(i, self.hits.get(i), self.needles if self.filter_key[0] else ())
 
-    def open_document(self, i, hit=None, needles=()):
-        key = self.docs[i]["key"]
+    def quick_preview(self):
+        index = self.view.currentIndex()
+        i = index.data(DOC) if index.isValid() else None
+        if i is not None and i < len(self.docs):
+            actions.quick_preview(self, self.docs[i]["key"])
+
+    def record_open(self, key):
         self.recent = [key] + [k for k in self.recent if k != key][:29]
         self.opens[key] = self.opens.get(key, 0) + 1
         self.save_state()
+
+    def open_document(self, i, hit=None, needles=()):
+        key = self.docs[i]["key"]
+        self.record_open(key)
         if self.docs[i]["kind"] == filetypes.PROJECT:
             self.open_project(self.docs[i]["path"])
             return self.redraw()
         if self.docs[i]["kind"] != filetypes.PDF:
-            self.open_with_system(self.docs[i])
+            route_dialogs.open_entry(self, self.docs[i], needles)
             return self.redraw()
         if CFG["open"] == "external":
             if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.docs[i]["path"].resolve()))):
@@ -1638,6 +1653,8 @@ class Library(QWidget):
 
     def document_menu(self, menu, i, chosen, selected, parent):
         """Actions on a document, shared by the library and the planner."""
+        actions.add_actions(menu, self, i, chosen, parent)
+        menu.addSeparator()
         menu.addAction("★ Ajouter ou retirer des favoris", lambda: (self.toggle_fav(self.docs[i]), self.redraw()))
         menu.addAction("Imprimer la sélection" if selected else "Imprimer",
                        lambda: self.print_paths([self.docs[x]["path"] for x in chosen], parent))
@@ -2431,6 +2448,9 @@ class Library(QWidget):
                     for load in loaders:
                         load()
                 widget.clicked.connect(edit)
+            elif choices == "apps":
+                widget = QPushButton("Modifier…", autoDefault=False)
+                widget.clicked.connect(lambda _: route_dialogs.edit_routes(self, dialog))
             elif choices == "categories":
                 widget = QPushButton("Modifier…", autoDefault=False)
                 widget.clicked.connect(lambda _: self.edit_categories(dialog))
@@ -2594,6 +2614,10 @@ class Library(QWidget):
         title.setStyleSheet("font-weight: 600; font-size: 14px;")
         layout.addWidget(title)
         if doc:
+            layout.addWidget(actions.buttons(self, doc))
+            about = quickview.message(quickview.details(doc))
+            about.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            layout.addWidget(about)
             related = QPushButton("Documents similaires", autoDefault=False)
             related.clicked.connect(lambda _, key=doc["key"]: self.show_similar(key, related.window()))
             layout.addWidget(related)
@@ -2601,8 +2625,10 @@ class Library(QWidget):
                 layout.addWidget(QLabel(f"Source : {doc['path'].parent}", wordWrap=True, textFormat=Qt.PlainText))
             if doc["kind"] != filetypes.PDF:
                 kind = "Projet" if doc["kind"] == filetypes.PROJECT else filetypes.KINDS[doc["kind"]][0]
-                layout.addWidget(QLabel(f"{kind}\n{doc['path']}", wordWrap=True, textFormat=Qt.PlainText))
-                layout.addStretch()
+                layout.addWidget(QLabel(kind))
+                shown = quickview.body(doc, page_width)
+                shown.setMinimumHeight(360)
+                layout.addWidget(shown, 1)
                 return content, True
             try:
                 with pymupdf.open(doc["path"]) as pdf:
@@ -3098,7 +3124,7 @@ class Library(QWidget):
 
     def print_paths(self, paths, parent=None):
         corrected_pages = {str(doc["path"]): doc["corrige_pages"] for doc in self.docs if doc["path"] in paths}
-        print_files(parent or self, paths, corrected_pages)
+        print_files(parent or self, paths, corrected_pages, self.office)
 
     def add_to_list(self, chosen, parent):
         keys = [self.docs[i]["key"] for i in chosen]
@@ -3130,7 +3156,7 @@ class Library(QWidget):
             self.print_list(name)
 
     def export(self):
-        paths = only_pdfs(self, self.selection(), "Exporter")
+        paths = self.selection()
         if not paths:
             return
         target = QFileDialog.getSaveFileName(self, "Exporter", "selection.pdf", "PDF (*.pdf)")[0]
@@ -3138,21 +3164,27 @@ class Library(QWidget):
             return
         if Path(target).resolve().parent == self.lib.resolve():
             return QMessageBox.warning(self, "Exporter", "Choisis un dossier hors de la bibliothèque.")
-        box = progress(self, "Exportation…", len(paths))
-        try:
-            with pymupdf.open() as out:
-                for n, path in enumerate(paths):
-                    QApplication.processEvents()
-                    if box.wasCanceled():
-                        return
-                    with pymupdf.open(path) as source:
-                        out.insert_pdf(source)
-                    box.setValue(n + 1)
-                out.save(target)
-        except Exception as error:
-            QMessageBox.warning(self, "Exporter", f"Échec de l’exportation.\n{error}")
-        finally:
-            box.close()
+        if Path(target).resolve() in {p.resolve() for p in paths}:
+            return QMessageBox.warning(self, "Exporter", "Ce fichier fait partie de la sélection : choisis un autre nom.")
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            pdfs = printable(self, paths, self.office, folder, "Exporter")
+            if not pdfs:
+                return
+            box = progress(self, "Exportation…", len(pdfs))
+            try:
+                with pymupdf.open() as out:
+                    for n, path in enumerate(pdfs):
+                        QApplication.processEvents()
+                        if box.wasCanceled():
+                            return
+                        with pymupdf.open(path) as source:
+                            out.insert_pdf(source)
+                        box.setValue(n + 1)
+                    out.save(target)
+            except Exception as error:
+                QMessageBox.warning(self, "Exporter", f"Échec de l’exportation.\n{error}")
+            finally:
+                box.close()
 
     def clear(self):
         self.search.clear()
@@ -3273,11 +3305,18 @@ class Library(QWidget):
         panel_shown = not self.panel.isHidden()
         if self.preview_window:
             self.preview_window.close()
+        if self.quick:
+            try:
+                self.quick.close()
+            except RuntimeError:  # already deleted by Qt
+                pass
         for viewer in list(self.viewers.values()):
             viewer.close()
             viewer.done(0)  # also when it was never shown
         if self.planner_window:
             self.planner_window.close()
+            self.planner_window.deleteLater()  # it has no parent to be destroyed with
+            self.planner_window = None
         for window in QApplication.topLevelWidgets():  # e.g. a list of similar documents left open
             if isinstance(window, QDialog) and window is not self and window.isVisible():
                 window.close()

@@ -123,16 +123,22 @@ def make_office(path, png, program):  # runs in a worker process
         if not _usable(path, OFFICE_LIMIT):
             return False
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
-            # its own profile: a LibreOffice that is already open would swallow the request
-            profile = (Path(folder) / "profile").as_uri()
-            source = Path(folder) / ("source" + Path(path).suffix.lower())
-            shutil.copyfile(path, source)  # no lock file next to the original
-            if not _run([program, f"-env:UserInstallation={profile}", "--headless", "--norestore",
-                         "--convert-to", "pdf", "--outdir", folder, str(source)], OFFICE_TIMEOUT):
-                return False
-            return _page_picture(str(Path(folder) / "source.pdf"), png)
+            converted = office_pdf(path, folder, program)
+            return bool(converted) and _page_picture(converted, png)
     except Exception:
         return False
+
+
+def office_pdf(path, folder, program):
+    """The PDF LibreOffice makes of a document in this empty folder, or None."""
+    # its own profile: a LibreOffice that is already open would swallow the request
+    profile = (Path(folder) / "profile").as_uri()
+    source = Path(folder) / ("source" + Path(path).suffix.lower())
+    shutil.copyfile(path, source)  # no lock file next to the original
+    converted = Path(folder) / "source.pdf"
+    if _run([program, f"-env:UserInstallation={profile}", "--headless", "--norestore",
+             "--convert-to", "pdf", "--outdir", str(folder), str(source)], OFFICE_TIMEOUT) and converted.is_file():
+        return str(converted)
 
 
 # --- projects ---------------------------------------------------------------

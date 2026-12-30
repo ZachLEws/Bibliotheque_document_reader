@@ -19,7 +19,6 @@ Show a source-root indicator when useful. Broad scans must run incrementally/asy
 Extend indexing and search to non-PDF files and Project entries while preserving current PDF text extraction, Tesseract OCR, and FTS5 behavior. Index plain text, Markdown, code, CSV, JSON, and XML. Support DOCX/PPTX/XLSX only when suitable optional packages are installed, with an explicit, safe fallback when unavailable. For Project entries, index README files and key manifests. Store kind, extension, and applicable project root/language metadata so entries can be filtered.
 
 Users must be able to find a file by words inside it (for example, searching `cucumber` should find a code or document file even if its filename lacks that word). Show the matching passage as a result snippet, with useful filters for kind, folder/project, and date. Integrate these new filters into the existing saved views, which already preserve queries and filters; do not build a separate saved-search system. Use the active roots and exclusions configured in Prompt 2. Keep indexing local and incremental, and do not silently upload file contents. Preserve existing search syntax and test content matches, unsupported/unreadable files, and unchanged PDF/OCR search.
-~~
 
 ## 4. Create format-aware thumbnails and cards
 
@@ -39,15 +38,13 @@ Bring multi-format actions consistently to the main grid, detached windows, and 
 
 Printing/export must continue to handle PDFs as before. Convert supported document/image formats where available; otherwise clearly warn or skip unsupported formats and Project entries rather than failing silently. Test the shared actions and ensure no PDF-only code is called for other entry types.
 
-## 7. Make teacher-library organization easier
+~~
 
-Improve the existing teacher workflow for catching up after a long time without organizing. Add a review inbox for uncategorized, recently added, and stale items, plus short, resumable review sessions. Link to the existing duplicate and similar-document tools rather than implementing separate detectors. Offer explainable category/tag suggestions based on filenames and indexed content. Let teachers review and apply suggestions in batches, with a clear preview and undo or a safe way to reverse changes.
+## 7.
 
-Never move, rename, or delete user files automatically. Keep existing teacher categories, correction-page behavior, Planner, and metadata intact. Add focused tests for suggestions and ensure dismissing or applying them does not alter file contents.
+## 8. Expand printing and exports
 
-## 8. Expand teacher printing and exports
-
-Upgrade teacher PDF printing/export while keeping existing 1-up, 2-up, and booklet behavior. Add optional configurable header/footer stamps (class/project, date, page X/Y, draft/corrected); zine/brochure layout; contact sheets; page/hidden-annex filtering; and merging with a cover and generated table of contents. From lists, Smart Views, and Planner weeks, export a clean CSV, Markdown table, or standalone HTML syllabus with titles, categories/subjects, page/copy counts, tags, and notes.
+Upgrade PDF printing/export while keeping existing 1-up, 2-up, and booklet behavior. Add optional configurable header/footer stamps (class/project, date, page X/Y, draft/corrected); zine/brochure layout; contact sheets; page/hidden-annex filtering; and merging with a cover and generated table of contents. From lists, Smart Views, and Planner weeks, export a clean CSV, Markdown table, or standalone HTML syllabus with titles, categories/subjects, page/copy counts, tags, and notes.
 
 Keep current PDF and correction-page semantics. Make unsupported sources explicit, prevent overwriting an input by accident, and test page filtering/imposition and representative syllabus output.
 

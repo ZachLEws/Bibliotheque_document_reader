@@ -25,7 +25,7 @@ jobs:
         run: |
           missing=0
           for file in src/main.py index.json assets/images/biblio.png assets/images/biblio.${{ matrix.icon }} \
-                      installer/Bibliotheque.iss bureau/{__init__,__main__,_qt,agenda,app,config,constants,dialogs,filetypes,groups,indexing,models,paths,planner,printing,sources,view,viewer,workspaces}.py; do
+                      installer/Bibliotheque.iss bureau/{__init__,__main__,_qt,actions,agenda,app,config,constants,dialogs,filetypes,groups,indexing,models,paths,planner,printing,quickview,route_dialogs,routes,sources,view,viewer,workspaces}.py; do
             [[ -f "$file" ]] || { echo "::error::Missing file: $file"; missing=1; }
           done
           exit $missing

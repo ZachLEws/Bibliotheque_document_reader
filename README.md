@@ -72,9 +72,29 @@ are scanned. A subfolder containing `.git`, `.vscode`, `pyproject.toml`,
 project. Dependency, build, cache and version-control folders are skipped, and
 links to other folders are not followed.
 
-Text indexing, OCR, the built-in viewer, printing, PDF export, PDF tools and ZIP
-sharing apply to PDFs only. Other entries open with the computer's default
-application (a project opens its folder).
+OCR, the built-in viewer, PDF tools and ZIP sharing
+apply to PDFs only. A project opens in a window of its own.
+
+### Applications by format
+
+The first time a file of a format other than PDF is opened, the app asks which
+application to use, among the computer's default one, the installed applications
+that handle the format, or a program you choose. The answer is remembered for
+everyone using this computer account, and changed in Settings › Ouverture ›
+« Applications par format ». Turn off « Demander l’application… » to use the
+default application for everything not chosen. PDFs keep « Ouvrir les
+documents ».
+
+A program takes one argument per line, with `{file}`, `{project_root}` and
+`{line}` (the first line matching the search, else 1). No shell is involved, and
+`.bat` and `.cmd` programs are refused. In an argument that is a URL, such as
+`obsidian://open?path={file}`, the values are percent-encoded; Obsidian opens
+only files that are inside one of its vaults.
+
+For a code file inside a project (the closest folder with a marker listed above,
+up to the library or your user folder), an editor that has project arguments
+offers to open the project or only the file. With the default application, a
+script is never run: the app offers to open its folder.
 
 ### Cards
 
@@ -88,6 +108,22 @@ MIT). Other entries show a drawn symbol, with their type and extension. If
 [LibreOffice](https://www.libreoffice.org/) is installed, Word, PowerPoint,
 OpenDocument and RTF files under 50 MB also show their first page; it is
 optional and is looked for when the app starts.
+
+## Previews and actions
+
+A document's menu (grid and Planner), and the preview panel, attached or not,
+offer « Ouvrir », « Aperçu rapide », « Ouvrir avec… » (once, or remembered for
+the format), « Copier le chemin » and, for a code file in a project, opening the
+project or only the file. Space shows the quick preview of the selected item:
+PDFs and images with zoom (buttons or Ctrl+wheel), text and code, CSV, TSV and
+simple JSON as tables, Markdown and a project's README formatted, and the text
+of Word, PowerPoint, Excel, OpenDocument and EPUB files. It shows the location,
+modified date, size, tags and notes, and never changes a file. Links and pictures
+in Markdown are not loaded.
+
+Printing and PDF export take PDFs as they are and convert images, and, with
+LibreOffice, office documents and spreadsheets, into temporary copies. Projects,
+text and code, and other formats are listed as left out.
 
 ## Groups are folders
 

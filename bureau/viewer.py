@@ -14,7 +14,7 @@ from .paths import norm
 from .printing import print_files
 from .windows import restore_geometry, save_geometry
 
-from ._qt import (QBuffer, QByteArray, QComboBox, QDesktopServices, QDialog, QDialogButtonBox, QFileDialog, QHBoxLayout,
+from ._qt import (QApplication, QBuffer, QByteArray, QComboBox, QDesktopServices, QDialog, QDialogButtonBox, QFileDialog, QHBoxLayout,
                   QIODevice, QKeySequence, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox,
                   QPdfDocument, QPdfView, QPlainTextEdit, QPointF, QPushButton, QShortcut, QSpinBox, QSplitter,
                   QTabWidget, QTimer, QTreeWidget, QTreeWidgetItem, QUrl, QVBoxLayout, QWidget, Qt)
@@ -112,6 +112,7 @@ class Viewer(QDialog):
                                              lambda: self.export(self.occurrences))
         export.setMenu(menu)
         button("Ouvrir avec mon lecteur PDF", self.open_external)
+        button("Copier le chemin", lambda: QApplication.clipboard().setText(str(self.path)))
         button("★ Favori", self.favourite)
 
         self.matches = QWidget()

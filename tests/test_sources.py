@@ -14,6 +14,7 @@ from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QApplication
 
 from bureau import app, filetypes, sources, workspaces
+from dispose import dispose
 from bureau.config import CFG
 
 
@@ -145,7 +146,7 @@ class ScopeSwitchTests(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
         window = app.Library(root)
-        self.addCleanup(window.close)
+        self.addCleanup(dispose, window)
 
         def rows():
             return sorted(r[0] for r in window.db.execute("SELECT name FROM files"))

@@ -1,11 +1,17 @@
 """PDF print setup, preview, page layout, and output helpers."""
 # Path from repository root: bureau/printing.py
+import os
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+from . import cards
 from .config import CFG, keys
-from .filetypes import is_pdf
+from .filetypes import ONLINE_ONLY, is_pdf
 from .indexing import font_trouble
 import pymupdf
 
-from ._qt import QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QImage, QLabel, QMessageBox, QPageLayout, QPageRanges, QPainter, QPixmap, QPrintDialog, QPrinter, QPrinterInfo, QProgressDialog, QPushButton, QRect, QScrollArea, QShortcut, QSpinBox, QVBoxLayout, Qt
+from ._qt import QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QImage, QImageReader, QLabel, QMessageBox, QPageLayout, QPageRanges, QPainter, QPixmap, QPrintDialog, QPrinter, QPrinterInfo, QProgressDialog, QPushButton, QRect, QScrollArea, QShortcut, QSpinBox, QVBoxLayout, Qt
 
 def app_print_dialog(parent, printer, total):
     """Our own print options, without the Windows 11 dialog."""
@@ -285,21 +291,91 @@ class Preview(QDialog):
             box.close()
         return ok
 
-def only_pdfs(parent, paths, title):
-    """The PDFs among these paths. Says how many other entries are left out."""
-    kept = [p for p in paths if is_pdf(p)]
-    others = len(set(paths) - set(kept))
-    if others:
-        QMessageBox.information(parent, title, f"{others} élément(s) non PDF ignoré(s).")
-    return kept
+PICTURES = frozenset(".png .jpg .jpeg .gif .bmp .webp .tif .tiff .svg".split())
+SHEETS = frozenset(".xls .xlsx .xlsm .ods .csv".split())
+PAPER, MARGIN = pymupdf.paper_size("letter"), 36
 
-def print_files(parent, paths, corrected_pages=None):
-    paths = only_pdfs(parent, paths, "Impression")
-    if not paths:
-        return
+
+def image_pdf(path, folder):
+    """A one-page PDF of a picture, fitted on a letter page, or None."""
+    reader = QImageReader(str(path))
+    reader.setAutoTransform(True)  # photos taken sideways
+    image = reader.read()
+    copy, target = os.path.join(folder, "picture.png"), os.path.join(folder, "picture.pdf")
+    if image.isNull() or not image.save(copy, "PNG"):
+        return None
+    width, height = PAPER if image.height() >= image.width() else PAPER[::-1]
+    with pymupdf.open() as pdf:
+        page = pdf.new_page(width=width, height=height)
+        page.insert_image(page.rect + (MARGIN, MARGIN, -MARGIN, -MARGIN), filename=copy)
+        pdf.save(target)
+    return target
+
+
+def converted_pdf(path, folder, office):
+    """(PDF of a document or picture, None), or (None, why it can't be made)."""
+    path = Path(path)
+    suffix = path.suffix.lower()
+    if path.is_dir():
+        return None, "projet ou dossier"
+    if not path.is_file():
+        return None, "fichier introuvable"
+    if getattr(path.stat(), "st_file_attributes", 0) & ONLINE_ONLY:
+        return None, "en ligne seulement"
     try:
-        dialog = Preview(parent, paths, corrected_pages)
-    except Exception as error:
-        return QMessageBox.warning(parent, "Impression", f"Aperçu impossible.\n{error}")
-    dialog.exec()
-    dialog.deleteLater()
+        if suffix in PICTURES:
+            made = image_pdf(path, folder)
+        elif suffix in cards.OFFICE | SHEETS:
+            if not office:
+                return None, "LibreOffice requis"
+            with ThreadPoolExecutor(1) as pool:  # the window stays alive while LibreOffice works
+                job = pool.submit(cards.office_pdf, path, folder, office)
+                while not job.done():
+                    QApplication.processEvents()
+            made = job.result()
+        else:
+            return None, "format non pris en charge"
+    except Exception:
+        made = None
+    return (made, None) if made else (None, "conversion impossible")
+
+
+def printable(parent, paths, office, folder, title):
+    """The paths as PDFs, repeats included: PDFs as they are, the rest converted into folder.
+    Says which entries are left out. None if cancelled."""
+    others = [p for p in dict.fromkeys(paths) if not is_pdf(p)]
+    made, skipped = {}, []
+    box = progress(parent, "Conversion…", len(others)) if others else None
+    try:
+        for n, path in enumerate(others):
+            QApplication.processEvents()
+            if box.wasCanceled():
+                return None
+            own = os.path.join(folder, str(n))
+            os.mkdir(own)
+            result, why = converted_pdf(path, own, office)
+            if result:
+                made[path] = result
+            else:
+                skipped.append(f"- {Path(path).name} : {why}")
+            box.setValue(n + 1)
+    finally:
+        if box:
+            box.close()
+    if skipped:
+        more = f"\n… et {len(skipped) - 15} autre(s)" if len(skipped) > 15 else ""
+        QMessageBox.information(parent, title, f"{len(skipped)} élément(s) ignoré(s) :\n" + "\n".join(skipped[:15]) + more)
+    return [p if is_pdf(p) else made[p] for p in paths if is_pdf(p) or p in made]
+
+
+def print_files(parent, paths, corrected_pages=None, office=None):
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+        pdfs = printable(parent, paths, office, folder, "Impression")
+        if not pdfs:
+            return
+        try:
+            dialog = Preview(parent, pdfs, corrected_pages)
+        except Exception as error:
+            return QMessageBox.warning(parent, "Impression", f"Aperçu impossible.\n{error}")
+        dialog.exec()
+        dialog.deleteLater()

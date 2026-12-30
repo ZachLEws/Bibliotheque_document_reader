@@ -28,6 +28,8 @@ SETTINGS = [
     ("Apparence", "size", "Taille des vignettes", 165, (100, 300)),
     ("Texte", "text", "Taille du texte (0 = système)", 0, (0, 24)),
     ("Ouverture", "open", "Ouvrir les documents", "app", [("Dans l’application", "app"), ("Lecteur PDF de l’ordinateur", "external")]),
+    ("Ouverture", "ask_app", "Demander l’application au premier fichier d’un format", True, bool),
+    ("Ouverture", "app_routes", "Applications par format", {}, "apps"),
     ("Ouverture", "print_dialog", "Fenêtre d’impression", "app" if sys.platform == "win32" else "system",
      [("De l’application", "app"), ("Du système", "system")]),
     ("Impression", "students", "Nombre d’élèves", 1, (1, 99)),
