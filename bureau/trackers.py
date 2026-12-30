@@ -1,0 +1,310 @@
+"""Optional per-document metadata (suivi.json in the library folder): detectors, reminders, packet."""
+# Path from repository root: bureau/trackers.py
+import json
+import os
+import re
+from datetime import date, timedelta
+
+import pymupdf
+from PySide6.QtWidgets import (QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QInputDialog, QLabel,
+                               QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPushButton, QTabWidget,
+                               QVBoxLayout, QWidget)
+
+from . import workspaces
+from .constants import MONTHS
+from .paths import norm
+from ._qt import Qt
+
+SOON = 30  # days
+DATE = "AAAA-MM-JJ"
+# tab: [(key, label, choices or placeholder)]
+TABS = {
+    "Finances": [("kind", "Type", ["", "Facture", "Reçu", "Impôts"]), ("date", "Date", DATE),
+                 ("amount", "Montant total", ""), ("vendor", "Fournisseur", "")],
+    "Lecture": [("reading", "État", ["", "À lire", "En cours", "Terminé"]), ("minutes", "Minutes de lecture", "")],
+    "Garanties": [("model", "Appareil / modèle", ""), ("bought", "Date d’achat", DATE),
+                  ("expiry", "Échéance / renouvellement", DATE)],
+    "Maison": [("every", "Entretien tous les (jours)", ""), ("done", "Fait la dernière fois", DATE),
+               ("meter", "Compteur", ["", "Électricité", "Eau", "Gaz"]), ("index", "Relevé", "")],
+    "Études": [("module", "Cours / module", ""), ("due", "Remise du travail", DATE),
+               ("role", "Examen ou solution", ["", "Examen", "Solution"]), ("pair", "Fichier associé", "")],
+    "Admin": [("end", "Fin du contrat", DATE), ("notice", "Préavis (jours)", ""), ("party", "Contrepartie", ""),
+              ("ref", "Référence", ""), ("signature", "Signature", ["", "À signer", "Signé"]),
+              ("redaction", "Caviardage", ["", "À caviarder", "Caviardé"])],
+}
+FIRST_TAB = {"personnel": "Finances", "etudes": "Lecture", "admin": "Admin"}
+
+
+def preset():
+    return workspaces.all_spaces().get(workspaces.current(), {}).get("preset", "enseignant")
+
+
+class Store:
+    def __init__(self, root):
+        self.path = root / "suivi.json"
+
+    def read(self):
+        """Raises if unreadable, so that a damaged file is never overwritten."""
+        if not self.path.exists():
+            return {}
+        data = json.loads(self.path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict) or not all(isinstance(v, dict) for v in data.values()):
+            raise ValueError("format inattendu")
+        return data
+
+    def put(self, key, values):
+        data = self.read()
+        data[key] = {k: v for k, v in values.items() if v}
+        if not data[key]:
+            del data[key]
+        temp = self.path.with_name(self.path.name + ".tmp")
+        temp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(temp, self.path)
+
+
+def find_dates(text):
+    """Valid dates in order of appearance. Numeric dates are read day first."""
+    months = {norm(m): n for n, m in enumerate(MONTHS, 1)}
+    flat = norm(text)
+    found = [(m.start(), m[1], m[2], m[3]) for m in re.finditer(r"\b(20\d\d) (\d\d) (\d\d)\b", flat)]
+    found += [(m.start(), m[3], m[2], m[1]) for m in re.finditer(r"\b(\d{1,2}) (\d{1,2}) (20\d\d)\b", flat)]
+    found += [(m.start(), m[3], months[m[2]], m[1]) for m in
+              re.finditer(rf"\b(\d{{1,2}})(?:er)? ({'|'.join(months)}) (20\d\d)\b", flat)]
+    out = []
+    for _, y, m, d in sorted(found, key=lambda x: x[0]):
+        try:
+            out.append(date(int(y), int(m), int(d)).isoformat())
+        except ValueError:
+            pass
+    return out
+
+
+def detect(text):
+    """Suggestions only. A value that is not found is left out."""
+    if len(text.strip()) < 30:
+        return {}
+    out, dates = {}, find_dates(text)
+    if dates:
+        out["date"] = dates[0]
+    money = r"(?<![\d.,])(\d{1,3}(?:[ \u00a0\u202f,]\d{3})+|\d+)[.,](\d\d)(?!\d)"
+    totals = []
+    for line in text.splitlines():
+        low = norm(line)
+        if re.search(r"\b(total|montant du|a payer|solde)\b", low) and not re.search(r"\bsous total\b", low):
+            totals += [float(re.sub(r"\D", "", a) + "." + b) for a, b in re.findall(money, line)]
+    if totals:
+        out["amount"] = f"{max(totals):.2f}"
+    words = norm(text)
+    for kind, pattern in (("Impôts", r"\b(impots?|releve 1|t4)\b"), ("Facture", r"\b(facture|invoice)\b"),
+                          ("Reçu", r"\b(recu|receipt)\b")):
+        if re.search(pattern, words):
+            out["kind"] = kind
+            break
+    if "kind" in out:  # a vendor guess only makes sense on a bill
+        for line in text.splitlines()[:8]:
+            if len(re.findall(r"[^\W\d_]", line)) >= 3 and not re.match(r"(facture|recu|invoice|receipt|date)\b", norm(line)):
+                out["vendor"] = line.strip()[:60]
+                break
+    return out
+
+
+def deadlines(values):
+    """[(date, what)] for one document."""
+    def day(name):
+        try:
+            return date.fromisoformat(values.get(name, ""))
+        except ValueError:
+            return None
+
+    def number(name):
+        text = values.get(name, "")
+        return int(text) if text.isdecimal() and int(text) <= 3650 else 0
+
+    out = []
+    if day("expiry"):
+        out.append((day("expiry"), "échéance"))
+    if day("done") and number("every"):
+        out.append((day("done") + timedelta(number("every")), "entretien"))
+    if day("due") and values.get("reading") != "Terminé":
+        out.append((day("due"), "remise"))
+    if day("end"):
+        out.append((day("end") - timedelta(number("notice")), "avis de contrat"))
+    return out
+
+
+def is_soon(values):
+    return any(d <= date.today() + timedelta(SOON) for d, _ in deadlines(values))
+
+
+def read_store(parent, library):
+    try:
+        return library.tracked.read()
+    except (OSError, ValueError) as error:
+        QMessageBox.warning(parent, "Suivi", f"suivi.json est illisible.\n{error}")
+
+
+def badge(library, button):
+    """Count of documents with a near or passed deadline. Never blocks."""
+    try:
+        data = library.tracked.read()
+    except (OSError, ValueError):
+        return button.setText("Suivi (illisible)")
+    soon = sum(is_soon(v) for k, v in data.items() if k in library.number)
+    button.setText(f"Suivi · {soon} à échéance" if soon else "Suivi")
+    button.setVisible(bool(data) or preset() in FIRST_TAB)
+
+
+def edit(library, i, parent=None):
+    parent = parent or library
+    data = read_store(parent, library)
+    if data is None:
+        return
+    doc = library.docs[i]
+    key, values = doc["key"], dict(data.get(doc["key"], {}))
+    dialog = QDialog(parent)
+    dialog.setWindowTitle(f"Suivi : {doc['title']}")
+    dialog.resize(560, 420)
+    layout, tabs, fields = QVBoxLayout(dialog), QTabWidget(), {}
+    for title, rows in TABS.items():
+        page = QWidget()
+        form = QFormLayout(page)
+        for name, text, kind in rows:
+            if isinstance(kind, list):
+                field = fields[name] = QComboBox()
+                field.addItems(kind)
+                field.setCurrentText(values.get(name, ""))
+            else:
+                field = fields[name] = QLineEdit(values.get(name, ""), placeholderText=kind)
+            form.addRow(text, field)
+        tabs.addTab(page, title)
+        if title == FIRST_TAB.get(preset()):
+            tabs.setCurrentWidget(page)
+    layout.addWidget(tabs)
+
+    def body():
+        return "\n".join(r[0] for r in library.db.execute("SELECT body FROM pages WHERE name=? ORDER BY page", (key,)))
+
+    words = len(body().split())
+    if words:
+        fields["minutes"].setPlaceholderText(f"estimation : {max(1, round(words / 220))}")
+
+    def analyse():
+        found = detect(body())
+        filled = 0
+        for name, value in found.items():
+            field = fields[name]
+            current = field.currentText() if isinstance(field, QComboBox) else field.text()
+            if not current:
+                (field.setCurrentText if isinstance(field, QComboBox) else field.setText)(value)
+                filled += 1
+        QMessageBox.information(dialog, "Analyser", f"{filled} champ(s) proposé(s). Vérifie-les avant d’enregistrer."
+                                if found else "Rien détecté : texte absent, trop court ou pas encore indexé.")
+
+    def quote():
+        page, ok = QInputDialog.getInt(dialog, "Citation", "Page du PDF :", 1, 1, 99999)
+        if not ok:
+            return
+        text, ok = QInputDialog.getMultiLineText(dialog, "Citation", "Extrait :")
+        if ok and text.strip():
+            try:  # citations are ordinary bookmarks, so they appear in their export too
+                library.bookmarks.put(key, library.bookmarks.get(key) + [{"page": page - 1, "text": text.strip(), "note": ""}])
+            except (OSError, ValueError, KeyError, TypeError) as error:
+                QMessageBox.warning(dialog, "Citation", str(error))
+
+    def save():
+        new = {n: (f.currentText() if isinstance(f, QComboBox) else f.text().strip()) for n, f in fields.items()}
+        for rows in TABS.values():
+            for name, text, kind in rows:
+                if kind == DATE and new[name]:
+                    try:
+                        date.fromisoformat(new[name])
+                    except ValueError:
+                        return QMessageBox.warning(dialog, "Suivi", f"{text} : écris la date ainsi, {DATE}.")
+        try:
+            library.tracked.put(key, new)
+        except (OSError, ValueError) as error:
+            return QMessageBox.warning(dialog, "Suivi", str(error))
+        dialog.accept()
+
+    bar = QHBoxLayout()
+    for text, action in (("Analyser", analyse), ("Ajouter une citation…", quote), ("Enregistrer", save)):
+        button = QPushButton(text, autoDefault=False)
+        button.clicked.connect(lambda _, a=action: a())
+        bar.addWidget(button)
+    layout.addLayout(bar)
+    dialog.exec()
+    dialog.deleteLater()
+
+
+def overview(library):
+    data = read_store(library, library)
+    if data is None:
+        return
+    rows = [(k, v) for k, v in sorted(data.items(), key=lambda x: x[1].get("date", "")) if k in library.number]
+    groups = {"Tous": lambda v: True, "Échéances proches": is_soon}
+    for _, v in rows:
+        if v.get("kind") and v.get("date"):
+            kind, year = v["kind"], v["date"][:4]
+            groups[f"{kind} {year}"] = lambda x, k=kind, y=year: x.get("kind") == k and x.get("date", "")[:4] == y
+            groups[f"Année {year}"] = lambda x, y=year: x.get("date", "")[:4] == y
+        for name in ("reading", "module", "signature", "redaction", "meter"):
+            if v.get(name):
+                groups[v[name]] = lambda x, n=name, w=v[name]: x.get(n) == w
+    dialog = QDialog(library)
+    dialog.setWindowTitle("Suivi des documents")
+    dialog.resize(800, 500)
+    layout, choice, found = QVBoxLayout(dialog), QComboBox(), QListWidget()
+    choice.addItems(groups)
+    for widget in (choice, found, QLabel("Double-clic : modifier. Pour ajouter : menu d’un document › Suivi.")):
+        layout.addWidget(widget)
+
+    def fill():
+        found.clear()
+        for k, v in rows:
+            if groups[choice.currentText()](v):
+                details = [v.get(n, "") for n in ("date", "vendor", "amount", "model", "module", "party", "ref")]
+                details += [f"{what} {d.isoformat()}" for d, what in deadlines(v)]
+                item = QListWidgetItem(" · ".join(filter(None, [library.docs[library.number[k]]["title"], *details])), found)
+                item.setData(Qt.UserRole, k)
+
+    def open_item(item):
+        dialog.accept()
+        edit(library, library.number[item.data(Qt.UserRole)])
+        badge(library, library.tracked_button)
+
+    def export():
+        keys = [found.item(n).data(Qt.UserRole) for n in range(found.count())]
+        if not keys:
+            return
+        target, _ = QFileDialog.getSaveFileName(dialog, "Exporter le dossier", f"{choice.currentText()}.pdf", "PDF (*.pdf)")
+        if not target:
+            return
+        sources = [library.docs[library.number[k]] for k in keys]
+        if any(os.path.abspath(target) == os.path.abspath(d["path"]) for d in sources):
+            return QMessageBox.warning(dialog, "Export", "Choisis un autre nom que celui d’un document.")
+        failed, toc = [], []
+        with pymupdf.open() as out:
+            for d in sources:
+                try:
+                    with pymupdf.open(d["path"]) as source:
+                        start = len(out) + 1
+                        out.insert_pdf(source)
+                        toc.append([1, d["title"], start])
+                except Exception:
+                    failed.append(d["title"])
+            try:
+                out.set_toc(toc)
+                out.save(target)
+            except Exception as error:
+                return QMessageBox.warning(dialog, "Export", str(error))
+        QMessageBox.information(dialog, "Export", f"{len(toc)} document(s) réunis."
+                                + (f"\nIgnorés : {', '.join(failed)}" if failed else ""))
+
+    choice.currentTextChanged.connect(lambda _: fill())
+    found.itemDoubleClicked.connect(open_item)
+    button = QPushButton("Exporter la liste affichée en un PDF…", autoDefault=False)
+    button.clicked.connect(lambda _: export())
+    layout.addWidget(button)
+    fill()
+    dialog.exec()
+    dialog.deleteLater()

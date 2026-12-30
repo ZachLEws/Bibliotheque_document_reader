@@ -40,6 +40,7 @@ from .dialogs import ImportDialog
 from .printing import page_image, print_files, progress
 from .filters import FilterBar, clean_mark, clean_view, doc_marks, marks, marks_title
 from .view import View
+from . import trackers
 
 class Library(QWidget):
     def __init__(self, root):
@@ -71,6 +72,7 @@ class Library(QWidget):
         self.ocr_checked, self.shown_ids = {}, []
         self.synonyms, self.similarity = search.Synonyms(root), None
         self.bookmarks, self.viewers, self.preview_window = Bookmarks(root), {}, None
+        self.tracked = trackers.Store(root)
         self.open_database()
 
         self.search = QLineEdit(placeholderText="Chercher un titre, un mot, une matière…", clearButtonEnabled=True)
@@ -138,6 +140,10 @@ class Library(QWidget):
         filters.addWidget(self.sort)
         filters.addWidget(self.filters.views)
         filters.addWidget(self.filters.print_button)
+        self.tracked_button = QPushButton("Suivi", autoDefault=False)
+        self.tracked_button.setObjectName("pill")
+        self.tracked_button.clicked.connect(lambda _: (trackers.overview(self), trackers.badge(self, self.tracked_button)))
+        filters.addWidget(self.tracked_button)
         self.sort.currentIndexChanged.connect(self.refresh)
         self.sort.currentIndexChanged.connect(lambda: self.set_setting("sort", self.sort.currentData()))
         layout = QVBoxLayout(self)
@@ -329,6 +335,7 @@ class Library(QWidget):
                                          norm(mine.get("notes", ""))]))
             self.add_words(len(self.docs) - 1, norm(" ".join([path.stem, *levels, *subjects, *years])))
         self.number = {d["key"]: i for i, d in enumerate(self.docs)}
+        trackers.badge(self, self.tracked_button)
 
         valid = {d["png"].name for d in self.docs}
         for png in self.cache.glob("*.png"):
@@ -972,6 +979,8 @@ class Library(QWidget):
         menu.addAction("Exporter la sélection en ZIP…" if selected else "Exporter en ZIP…",
                        lambda: self.share_selection(chosen, parent))
         menu.addAction("Modifier (titre, étiquettes, pages de corrigé)…", lambda: self.edit_document(i, parent))
+        menu.addAction("Suivi (dates, lecture, garantie…)", lambda: (
+            trackers.edit(self, i, parent), trackers.badge(self, self.tracked_button)))
         menu.addAction("Mettre à la corbeille…", lambda: self.trash(
             list(dict.fromkeys(self.docs[x]["path"] for x in chosen)), parent))
 
