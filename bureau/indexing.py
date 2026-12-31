@@ -158,17 +158,22 @@ def file_text(path):
             return "\n".join(parts)[:TEXT_LIMIT]
         with open(path, "rb") as file:
             data = file.read(TEXT_LIMIT)
-        if data.startswith((b"\xff\xfe", b"\xfe\xff")):
-            return data.decode("utf-16", "replace")
-        if b"\0" in data[:4096]:
-            return ""
-        try:
-            return data.decode("utf-8-sig")
-        except UnicodeDecodeError as error:  # an older Windows file, or a character cut by the limit
-            cut = len(data) == TEXT_LIMIT and error.start > len(data) - 4
-            return data.decode("utf-8-sig" if cut else "cp1252", "replace")
+        return decode_text(data, TEXT_LIMIT)
     except Exception:
         return ""
+
+
+def decode_text(data, limit):
+    """The text of the first `limit` bytes of a plain file, "" if it is binary."""
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return data.decode("utf-16", "replace")
+    if b"\0" in data[:4096]:
+        return ""
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeDecodeError as error:  # an older Windows file, or a character cut by the limit
+        cut = len(data) == limit and error.start > len(data) - 4
+        return data.decode("utf-8-sig" if cut else "cp1252", "replace")
 
 
 def file_digest(path):

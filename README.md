@@ -105,6 +105,32 @@ the search index follow the files, and custom titles are not changed. If one
 renaming fails, all are put back. **Annuler un renommage en lot** restores the
 previous names (the last 20 batches are kept). If the app stops partway through a batch, it offers to put the old names back the next time.
 
+### Browsing ZIP archives
+
+Double-click a `.zip` file (or choose **Parcourir l’archive…** in its menu) to see
+its folders and, for each entry, the path, size, date and type (from its name).
+If you chose an application for `.zip` in « Applications par format », the
+double-click still uses it, and the menu entry opens the browser.
+
+- Selecting an image (PNG, JPEG, GIF, BMP, WebP), a PDF, a text or a code file
+  previews it from memory: no temporary file is written and nothing is run. SVG
+  is shown as text. Limits: 20 MB for an image, 50 MB for a PDF (first 10
+  pages); longer text shows its first 400,000 bytes.
+- **Extraire la sélection…** (or **Tout extraire…**) asks for a folder, lists every
+  destination, and writes only after you confirm. Existing files are kept unless
+  you answer yes to replacing them. Entries keep their path inside the archive.
+  Cancelling keeps the files already finished and removes the unfinished one.
+  On Windows, a « downloaded from the Internet » mark on the archive is copied to
+  the extracted files.
+- Refused: absolute paths, `..`, drive letters, names Windows cannot hold, symbolic
+  links, duplicate names, and writing through a folder link or junction.
+  Encrypted entries and compression other than « store » and « deflate » are
+  listed but not read: use an external application.
+- Limits: 50,000 entries to browse; 10,000 files and 2 GB per extraction; a file
+  over 10 MB that expands more than 200 times is refused.
+
+Only ZIP is browsed; 7z, RAR and TAR open in another application.
+
 ### Sharing as ZIP
 
 A list or a selection can be exported as a ZIP with its files (PDFs and every

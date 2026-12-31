@@ -72,6 +72,8 @@ def rows(*, home, programmer, ocr_ready, ocr_on, office, office_missing, image_f
             return "Application de l’ordinateur" if pdf_external else "Visionneuse intégrée"
         if path.suffix in filetypes.RUNNABLE:
             return "Application choisie, sinon le dossier : jamais exécuté"
+        if path.suffix == ".zip":
+            return "Navigateur d’archive intégré, ou l’application choisie"
         return "Application choisie ou celle de l’ordinateur, s’il y en a une"
 
     def output(path):

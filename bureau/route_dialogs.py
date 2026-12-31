@@ -240,6 +240,9 @@ def open_entry(library, doc, needles=()):
         return library.open_with_system(doc)
     extension = path.suffix.lower()
     route = load().get(extension)
+    if route is None and extension == ".zip":  # browsed here unless an application was chosen
+        from . import actions  # actions imports this module
+        return actions.browse_archive(library, doc)
     if route is None:
         if not CFG["ask_app"] or not modes.visible("routing"):  # nothing is asked or recorded
             return library.open_with_system(doc)

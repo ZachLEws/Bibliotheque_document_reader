@@ -5,7 +5,7 @@ from pathlib import Path
 
 from . import (compare, editor, filetypes, indexing, modes, programmer, quickview, richdoc, richeditor, route_dialogs, routes,
                sheeteditor, sheets, slideeditor, slides,
-               textfile)
+               textfile, zipbrowser)
 from ._qt import QApplication, QDesktopServices, QFileDialog, QHBoxLayout, QMenu, QMessageBox, QPushButton, QUrl, QWidget
 from .paths import nfc
 from .windows import bring_to_front
@@ -190,6 +190,11 @@ def open_with(library, i, parent=None):
     route_dialogs.launch_route(library, doc, path, route, search_needles(library))
 
 
+def browse_archive(library, doc, parent=None):
+    """The ZIP browser of an entry. From there the archive can still go to another application."""
+    return zipbrowser.show(library, doc, lambda: open_file(library, doc), parent)
+
+
 def project_of(library, doc):
     """The project holding a code file, or None."""
     if doc["kind"] != "code":
@@ -276,6 +281,9 @@ def add_actions(menu, library, i, chosen, parent):
         return lambda *_: key in library.number and run(library.number[key])
     menu.addAction("Ouvrir", act(lambda n: open_entry(library, n)))
     menu.addAction("Aperçu rapide\tEspace", act(lambda n: quick_preview(library, key, parent)))
+    if doc["kind"] != filetypes.PROJECT and Path(doc["path"]).suffix.lower() == ".zip":
+        menu.addAction("Parcourir l’archive…", act(lambda n: (
+            library.record_open(key), browse_archive(library, library.docs[n], parent))))
     files = editable_files(doc)
     if doc["kind"] == filetypes.PROJECT:
         file_menu(menu.addMenu("Modifier un fichier"), lambda path: edit_file(library, key, path, parent),

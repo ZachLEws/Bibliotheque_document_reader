@@ -1,15 +1,3 @@
-## 37. Browse ZIP archives like folders
-
-Let users open ZIP files in Bibliothèque and browse their directory tree without extracting the whole archive. Show each entry's path, size, modified date, and detected file type; handle nested folders, encrypted entries, malformed archives, and very large archives with clear limits and errors. Treat archive paths as untrusted data: prevent path traversal and do not execute archived files. Keep browsing read-only. Test nested paths, malicious names, corrupt archives, and large-entry limits.
-
-## 38. Preview supported files inside ZIP archives
-
-From the ZIP browser, allow read-only previews of supported images, PDFs, plain text, and code without extracting them into a user-selected folder. Use bounded temporary data or in-memory reads, enforce size and decompression limits, clean up temporary resources after closing or errors, and never execute archive contents. Clearly route unsupported, encrypted, or oversized entries to safe extraction or the external-app workflow. Test each preview type, limits, cancellation, and cleanup.
-
-## 39. Safely extract selected ZIP entries
-
-Let users select files or folders inside an archive and extract only those entries to a chosen destination. Normalize and validate every output path so entries cannot escape the destination through `..`, absolute paths, drive prefixes, or symlinks. Preview destinations, warn about existing files, require confirmation before overwriting, and provide progress, cancellation, and per-file error reporting. Apply limits to entry count, expanded size, and compression ratio to reduce archive-bomb risk. Test malicious paths, overwrite cancellation, partial failures, and cleanup.
-
 ## 41. Add reading mode and text-to-speech
 
 Add a distraction-free reading view for supported text-based documents and PDFs, with adjustable text size, line spacing, and optional text-to-speech using an available local/system voice. Let users pause/resume speech and remember the last reading position per file. Preserve normal preview and external-open behavior, and do not send document text to an online service. Clearly handle scanned PDFs without OCR text and unsupported formats. Test navigation, resume position, speech unavailable, and unchanged source files.
