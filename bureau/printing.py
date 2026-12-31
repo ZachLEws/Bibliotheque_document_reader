@@ -1,12 +1,14 @@
 """PDF print setup, preview, page layout, and output helpers."""
 # Path from repository root: bureau/printing.py
+import csv
+import io
 import json
 import os
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import cards, modes, workspaces
+from . import cards, modes, textfile, workspaces
 from .config import CFG, keys
 from .filetypes import ONLINE_ONLY, is_pdf
 from .indexing import font_trouble
@@ -428,7 +430,7 @@ class Preview(QDialog):
         return ok
 
 PICTURES = frozenset(".png .jpg .jpeg .gif .bmp .webp .tif .tiff .svg".split())
-SHEETS = frozenset(".xls .xlsx .xlsm .ods .csv".split())
+SHEETS = frozenset(".xls .xlsx .xlsm .ods .csv .tsv".split())
 MARGIN = 36
 
 
@@ -448,6 +450,27 @@ def image_pdf(path, folder):
     return target
 
 
+def print_route(suffix):
+    """How a file becomes pages to print or export: "pdf", "picture", "office" (LibreOffice) or None."""
+    suffix = suffix.lower()
+    if suffix == ".pdf":
+        return "pdf"
+    if suffix in PICTURES:
+        return "picture"
+    if suffix in cards.OFFICE | SHEETS:
+        return "office"
+
+
+def as_csv(path, folder):
+    """A comma-separated copy of a TSV file: LibreOffice is not told how to split a .tsv."""
+    text, _ = textfile.decode(path.read_bytes())
+    copy = Path(folder) / "tsv" / f"{path.stem}.csv"
+    copy.parent.mkdir()
+    with open(copy, "w", encoding="utf-8-sig", newline="") as out:
+        csv.writer(out).writerows(csv.reader(io.StringIO(text, newline=""), delimiter="\t"))
+    return copy
+
+
 def converted_pdf(path, folder, office):
     """(PDF of a document or picture, None), or (None, why it can't be made)."""
     path = Path(path)
@@ -459,13 +482,14 @@ def converted_pdf(path, folder, office):
     if getattr(path.stat(), "st_file_attributes", 0) & ONLINE_ONLY:
         return None, "en ligne seulement"
     try:
-        if suffix in PICTURES:
+        if print_route(suffix) == "picture":
             made = image_pdf(path, folder)
-        elif suffix in cards.OFFICE | SHEETS:
+        elif print_route(suffix) == "office":
             if not office:
                 return None, "LibreOffice requis"
+            source = as_csv(path, folder) if suffix == ".tsv" else path
             with ThreadPoolExecutor(1) as pool:  # the window stays alive while LibreOffice works
-                job = pool.submit(cards.office_pdf, path, folder, office)
+                job = pool.submit(cards.office_pdf, source, folder, office)
                 while not job.done():
                     QApplication.processEvents()
             made = job.result()

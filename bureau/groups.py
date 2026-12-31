@@ -94,10 +94,20 @@ def rekey(root, key, level=None):
             continue
         before = path.read_text(encoding="utf-8")
         data = json.loads(before)
+        if name in ("modifications.json", "suivi.json", "signets.json") and isinstance(data, dict):
+            moved = [(k, v, (key(nfc(k)))) for k, v in data.items()]
+            filled = [new for _, v, new in moved if v]
+            twice = next((new for new in filled if filled.count(new) > 1), None)
+            if twice:
+                raise ValueError(f"Des informations sont déjà enregistrées pour « {twice} » ({name}).")
+            # an empty entry must not replace the one that holds something
+            kept = {k: v for k, v, new in moved if v or new not in filled}
+        else:
+            kept = data
         if name == "index.json":  # its keys are not file names
             after = {k: renamed(v) if isinstance(v, dict) else v for k, v in data.items()}
         else:
-            after = renamed(data)
+            after = renamed(kept)
         if after != data:
             changes.append((path, before, json.dumps(after, ensure_ascii=False, indent=2)))
     return changes

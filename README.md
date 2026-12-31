@@ -72,8 +72,38 @@ are scanned. A subfolder containing `.git`, `.vscode`, `pyproject.toml`,
 project. Dependency, build, cache and version-control folders are skipped, and
 links to other folders are not followed.
 
-OCR, the built-in viewer, PDF tools and ZIP sharing
+OCR, the built-in viewer and PDF tools
 apply to PDFs only. A project opens in a window of its own.
+
+**Aide › Formats et outils facultatifs** (also in Settings) shows, for every
+extension, what can be searched, previewed, edited, opened and printed on this
+computer, and how to install the optional tools. It installs nothing.
+
+### Renaming several files
+
+Select several files, then choose **Renommer en lot** and type a pattern made of
+`{nom}` (current name), `{titre}`, `{date}` (last modified), `{projet}`,
+`{dossier}` and `{n}` (a number), plus any text. Every old and new name is shown
+before you confirm. Extensions are kept (optionally in small letters). Invalid
+names, two files getting the same name, and names already in use are refused; so
+swapping names takes two passes. Favorites, lists, planner, notes, bookmarks and
+the search index follow the files, and custom titles are not changed. If one
+renaming fails, all are put back. **Annuler un renommage en lot** restores the
+previous names (the last 20 batches are kept). If the app stops partway through a batch, it offers to put the old names back the next time.
+
+### Sharing as ZIP
+
+A list or a selection can be exported as a ZIP with its files (PDFs and every
+other supported format) and `liste.json`, which records each file's name, title,
+type, groups, subjects, tags and answer-key pages. Your notes are included only
+if you answer yes when asked. Projects, unsupported file types and missing or
+unreadable files are left out and named at the end. Originals are only read, and
+an existing ZIP is replaced only after you confirm.
+
+Importing a ZIP copies its files into the library without replacing any: a taken
+name gets a number, and a file you already have is reused with your own settings.
+ZIP lists made by earlier versions still import; an earlier version importing a
+new ZIP takes its PDFs only.
 
 ### Applications by format
 

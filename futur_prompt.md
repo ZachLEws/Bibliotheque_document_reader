@@ -1,21 +1,3 @@
-## 27. Extend shareable list export to more formats
-
-Extend the existing ZIP list export/import, which currently packages PDFs and a list manifest, to supported non-PDF files and richer metadata. Include titles, filenames, tags/categories, and relevant notes in the manifest. Keep old ZIP lists importable. Never move or change originals; prevent accidental overwrite and clearly report files that could not be included. Test old-format compatibility, manifest contents, missing files, and overwrite cancellation.
-
-## 28. Improve accessibility and language support
-
-Make Bibliothèque usable with keyboard-only navigation and assistive technology. Audit the main library, search, preview/editors, dialogs, Settings, and Planner for logical tab order, visible focus, accessible names/states, screen-reader announcements, and shortcuts that do not conflict with text editing. Check contrast, font scaling, and layout at larger text sizes. Provide consistent French and English UI wording, including dialogs, errors, onboarding, and format-support messages; use the project's existing localization patterns or introduce a small maintainable approach if none exist.
-
-Do not change file or metadata behavior. Test key journeys by keyboard, validate accessible labels and focus behavior in representative widgets, and check both languages for missing or clipped text.
-
-## 31. Add safe batch file renaming
-
-Let users preview and apply batch filename changes using simple patterns such as date, project name, or document title. Show old and proposed names, invalid names, duplicate/colliding destinations, and any effects on file extensions before confirmation. Never rename without explicit confirmation. Preserve file contents and update all affected metadata, indexes, saved lists, and references consistently; provide undo or a safe rollback if any rename fails. Keep this distinct from metadata-only editing. Test collisions, cancellation, partial failures, undo, and preservation of existing references.
-
-## 32. Add a file-type support center
-
-Add a searchable Settings/help view describing what Bibliothèque supports for each file type: indexing/search, preview, in-app editing, external opening, and printing/export. Clearly explain optional dependencies and their availability (for example OCR or office conversion), and provide setup guidance without installing anything automatically. Keep the support matrix in sync with actual capabilities and platform limitations; avoid claiming support when a feature is unavailable. Test representative formats and missing optional dependencies.
-
 ## 33. Add a read-only Project TODO dashboard
 
 For detected projects, collect `TODO` and `FIXME` comments from supported, indexed code files and show each item with project, file, line number, and a short excerpt. Selecting an item should open the file at that location through the configured editor route. Exclude dependency/build/VCS directories and binary or oversized files; do not modify code or run project commands. Make scanning incremental and handle encoding errors. Test comment extraction, line numbers, exclusions, large files, and missing/unreadable files.
@@ -79,6 +61,12 @@ Let users work in multiple folders using tabs or an optional two-pane layout. Ea
 ## 57. Browse drives and USB devices
 
 Provide a drive/location picker for available local drives, removable USB devices, and supported network locations, including locations outside the user folder. Browsing a drive must not automatically add or index it: offer a separate explicit action to add a location to library scope, with exclusions and progress for large roots. Handle disconnection without treating files as deleted, and refresh safely when a device reconnects. Test removable-device disconnect/reconnect, inaccessible/network paths, and scope consent.
+
+## 28. Improve accessibility and language support
+
+Make Bibliothèque usable with keyboard-only navigation and assistive technology. Audit the main library, search, preview/editors, dialogs, Settings, and Planner for logical tab order, visible focus, accessible names/states, screen-reader announcements, and shortcuts that do not conflict with text editing. Check contrast, font scaling, and layout at larger text sizes. Provide consistent French and English UI wording, including dialogs, errors, onboarding, and format-support messages; use the project's existing localization patterns or introduce a small maintainable approach if none exist.
+
+Do not change file or metadata behavior. Test key journeys by keyboard, validate accessible labels and focus behavior in representative widgets, and check both languages for missing or clipped text.
 
 ## 29. Prepare a safe public release and beta feedback
 

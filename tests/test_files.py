@@ -307,12 +307,13 @@ class LibraryTests(unittest.TestCase):
         told.assert_called_once()
         opened.assert_not_called()
 
-    def test_zip_keeps_pdfs_only(self):
+    def test_zip_takes_files_but_not_projects(self):
         target = str(self.root / "list.zip")
-        with mock.patch.object(app.QMessageBox, "information"):
+        with mock.patch.object(app.QMessageBox, "information") as told:
             self.window.write_zip(target, "list", ["lesson.pdf", "tool", "photo.png"], {}, self.window)
         with zipfile.ZipFile(target) as archive:
-            self.assertEqual(sorted(archive.namelist()), ["liste.json", "pdf/lesson.pdf"])
+            self.assertEqual(sorted(archive.namelist()), ["files/photo.png", "liste.json", "pdf/lesson.pdf"])
+        self.assertIn("tool : dossier de projet", told.call_args[0][2])
 
     def test_editing_a_project_saves_metadata_under_its_own_key(self):
         before = (self.root / "modifications.json").read_text(encoding="utf-8")

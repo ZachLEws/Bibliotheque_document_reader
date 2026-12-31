@@ -103,6 +103,17 @@ def edit_file(library, key, path, parent=None):
     return window
 
 
+def editor_kind(path, kind):
+    """The editor of a file: "table", "slides", "formatted", "text" or None."""
+    if kind in (filetypes.PDF, "image") or not can_edit(path):
+        return None
+    if sheets.editable(path):
+        return "table"
+    if slides.editable(path):
+        return "slides"
+    return "formatted" if richdoc.editable(path) else "text"
+
+
 def make_editor(path, saved):
     """The editor for this format. A CSV file the table can't hold is edited as text."""
     if sheets.editable(path):

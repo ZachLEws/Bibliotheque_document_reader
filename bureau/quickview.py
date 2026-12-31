@@ -13,7 +13,7 @@ import pymupdf
 
 from . import codeview, filetypes, highlight, programmer, richdoc, sheets, slides, textfile
 from .config import keys, style_font
-from .indexing import PACKED, TEXT_LIMIT, file_text, has_text
+from .indexing import EXTRACTED, TEXT_LIMIT, file_text, has_text
 from .printing import page_image
 from ._qt import (QAbstractItemView, QDialog, QHBoxLayout, QImage, QImageReader, QKeySequence, QLabel,
                   QPixmap, QPushButton, QScrollArea, QShortcut, QSize, QTableWidget, QTableWidgetItem, QTabWidget,
@@ -164,7 +164,7 @@ def plain(text, language=highlight.TEXT):
 
 def oversized(widget, path, edit):
     """Say that only the start is shown, and offer to open the whole file. edit(path, line) does it."""
-    packed = path.suffix.lower() in PACKED
+    packed = path.suffix.lower() in EXTRACTED
     note = message(f"Fichier trop volumineux pour l’aperçu : seuls les {TEXT_LIMIT // 1000} 000 premiers "
                    "caractères au plus sont affichés.")
     if not edit:
@@ -199,7 +199,7 @@ class Markdown(QTextBrowser):
 
 def text_preview(path, edit=None):
     text = file_text(path)
-    truncated = len(text) >= TEXT_LIMIT or path.stat().st_size > TEXT_LIMIT and path.suffix.lower() not in PACKED
+    truncated = len(text) >= TEXT_LIMIT or path.stat().st_size > TEXT_LIMIT and path.suffix.lower() not in EXTRACTED
     if not text.strip():
         return message("Fichier vide, binaire ou illisible : aucun texte à afficher.")
     widget = shown_text(path, text, truncated)
@@ -228,7 +228,7 @@ def shown_text(path, text, truncated):
         return plain(json.dumps(data, ensure_ascii=False, indent=2), "json")
     if suffix in (".md", ".markdown"):
         return Markdown(text)
-    return plain(text, highlight.TEXT if suffix in PACKED else highlight.language_of(path, text))
+    return plain(text, highlight.TEXT if suffix in EXTRACTED else highlight.language_of(path, text))
 
 
 def project_preview(folder, edit=None):
@@ -267,6 +267,16 @@ def script(path):
         return file.read(2) == b"#!"
 
 
+def preview_kind(path, kind):
+    """How a file is previewed: "pages", "picture", "text" or None."""
+    if kind == filetypes.PDF:
+        return "pages"
+    if kind == "image":
+        return "picture"
+    if kind == "code" or has_text(path) or script(path):
+        return "text"
+
+
 def body(doc, width=700, edit=None):
     """The widget showing the content of an entry, whatever its kind. edit(path, line) opens a
     text file too long to be shown whole."""
@@ -278,12 +288,9 @@ def body(doc, width=700, edit=None):
             widget = message("Ce fichier n’existe plus.")
         elif not readable(path):
             widget = message("Fichier en ligne seulement : ouvre-le pour le télécharger.")
-        elif kind == filetypes.PDF:
-            widget = pages(path, width)
-        elif kind == "image":
-            widget = picture(path, width)
-        elif kind == "code" or has_text(path) or script(path):
-            widget = text_preview(path, edit)
+        elif how := preview_kind(path, kind):
+            widget = {"pages": pages, "picture": picture}[how](path, width) if how != "text" \
+                else text_preview(path, edit)
         else:
             widget = message("Pas d’aperçu intégré pour ce format. Utilise « Ouvrir ».")
     except Exception as error:  # a damaged file must not stop the window

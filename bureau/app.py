@@ -12,6 +12,7 @@ import sys
 import tempfile
 import time
 import zipfile
+import zlib
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
@@ -27,7 +28,7 @@ from ._qt import (
 from .constants import ACTIONS, BUILTIN, BUTTONS, CMD, COLORS, DOC, HEADER, LEVEL, LEVELS, SETTINGS, SUBJECT_COLORS
 from .paths import cache_path, create_default_library, find_root, ligatures, nfc, norm, resource_path
 from .config import BASE_LOOK, CFG, DEFAULTS, FOLDERS, build_stylesheet, contrast, default_label, keys, label, level_color, load_settings, order, scheme, scheme_names, shortcut_problem, style_font, subject_color, SEP, chain
-from .indexing import TEXT_LIMIT, file_text, has_text, index_job, project_text, pymupdf, tesseract_status, work
+from .indexing import TEXT_LIMIT, file_text, has_text, index_job, project_text, pymupdf, searchable, tesseract_status, work
 from .models import Delegate, FlowLayout, read_backup
 from .viewer import Viewer
 from .bookmarks import Bookmarks
@@ -41,7 +42,20 @@ from .dialogs import ImportDialog, NewFileDialog
 from .printing import page_image, print_files, progress
 from .filters import FilterBar, clean_mark, clean_view, doc_marks, marks, marks_title
 from .view import View
-from . import actions, appearance, batch_dialog, cards, duplicates, exports, filetypes, groups, guide, health_dialog, lifecycle, modes, programmer, quickview, route_dialogs, shell, sources, trackers, tutorial
+from . import actions, appearance, batch_dialog, cards, duplicates, exports, filetypes, groups, guide, health_dialog, lifecycle, modes, programmer, quickview, rename, rename_dialog, route_dialogs, shell, sources, trackers, tutorial
+
+ZIP_LIMIT = 2 * 1024 ** 3  # total size of a shared ZIP once unpacked
+
+
+def tell(parent, title, text, problems):
+    """A message that names every file with a problem: past ten, the rest are in the details."""
+    if len(problems) <= 10:
+        return QMessageBox.information(parent, title, "\n".join([text, *problems]))
+    more = f"… et {len(problems) - 10} autre(s) : voir les détails."
+    box = QMessageBox(QMessageBox.Information, title, "\n".join([text, *problems[:10], more]), parent=parent)
+    box.setDetailedText("\n".join(problems))
+    box.exec()
+
 
 class Library(QWidget):
     def __init__(self, root):
@@ -299,6 +313,8 @@ class Library(QWidget):
         self.delay = QTimer(self, singleShot=True, interval=200, timeout=self.refresh)
         self.search.textChanged.connect(lambda: self.delay.start())
         self.scan()
+        if rename.pending(self.root):
+            QTimer.singleShot(0, self, lambda: rename_dialog.recover(self))
         if CFG["restore_search"]:
             saved = self.settings.value("filters", "")
             if saved:
@@ -396,6 +412,8 @@ class Library(QWidget):
 
     def open_database(self):
         self.db = sqlite3.connect(self.cache / "library.db")
+        # closed with the window, not in closeEvent: that can run again before the window is gone
+        self.destroyed.connect(lambda *_, db=self.db: db.close())
         if self.db.execute("PRAGMA user_version").fetchone()[0] != 2:  # one-time re-index
             self.db.executescript("DROP TABLE IF EXISTS vocab; DROP TABLE IF EXISTS pages;"
                                   "DROP TABLE IF EXISTS files; PRAGMA user_version = 2;")
@@ -411,6 +429,10 @@ class Library(QWidget):
         for column in ("hash TEXT", "failed INTEGER DEFAULT 0"):
             if column.split()[0] not in columns:
                 self.db.execute("ALTER TABLE files ADD COLUMN " + column)
+        if not self.db.execute("PRAGMA application_id").fetchone()[0]:  # once: numbers are now read
+            self.db.execute("UPDATE files SET mtime=0, hash='' WHERE name LIKE '%.xlsx' OR name LIKE '%.xlsm'")
+            self.db.execute("PRAGMA application_id = 1")
+            self.db.commit()
         self.pool, self.painter_pool = ProcessPoolExecutor(2), ProcessPoolExecutor(2)
         # conversions are slow: their own worker, so they do not delay the other covers
         self.office, self.office_pool = cards.find_office(), None
@@ -499,11 +521,7 @@ class Library(QWidget):
         other texts, and the latter the README and manifests of projects."""
         if d["key"] in self.offline:  # reading online files would download them
             return False
-        if d["kind"] == filetypes.PDF:
-            return True
-        if d["kind"] == filetypes.PROJECT:
-            return self.programmer
-        return (self.home or self.programmer) and has_text(d["path"])
+        return searchable(d["path"], d["kind"], self.home, self.programmer)
 
     def index_warning(self, count, size):
         return (f"{count} fichier(s) à lire.\nL’index prendrait environ {megabytes(size)} de plus sur le disque "
@@ -1904,6 +1922,11 @@ class Library(QWidget):
                                lambda: batch_dialog.edit(self, chosen, parent))
             if batch_dialog.can_undo(self):
                 menu.addAction("Annuler une modification groupée…", lambda: batch_dialog.undo(self, parent))
+            if len(chosen) > 1:
+                menu.addAction(f"Renommer en lot ({len(chosen)} fichiers sur le disque)…",
+                               lambda: rename_dialog.edit(self, chosen, parent))
+            if rename_dialog.can_undo(self):
+                menu.addAction("Annuler un renommage en lot…", lambda: rename_dialog.undo(self, parent))
         if modes.visible("output"):
             menu.addAction("Exporter la sélection en ZIP…" if selected else "Exporter en ZIP…",
                            lambda: self.share_selection(chosen, parent))
@@ -3182,58 +3205,112 @@ class Library(QWidget):
 
     def share_list(self, name):
         found = [k for k in self.lists[name] if k in self.number]
+        missing = [k for k in self.lists[name] if k not in self.number]
         if not found:
-            return QMessageBox.warning(self, "Partager", "Aucun document de cette liste n’est disponible.")
+            return tell(self, "Partager", "Aucun document de cette liste n’est disponible.",
+                        [f"{k} : introuvable" for k in missing])
         suggested = re.sub(r'[<>:"/\\|?*]', "_", name) + ".zip"
-        target = QFileDialog.getSaveFileName(self, "Partager la liste", suggested, "ZIP (*.zip)")[0]
+        target = self.ask_zip_target(self, "Partager la liste", suggested)
         if target:
-            self.write_zip(target, name, found, self.copies.get(name, {}), self, len(self.lists[name]) - len(found))
+            self.write_zip(target, name, found, self.copies.get(name, {}), self, missing)
 
     def share_selection(self, chosen, parent):
         """ZIP of any documents; the colleague gets a list named after the file."""
         found = list(dict.fromkeys(self.docs[i]["key"] for i in chosen))
-        target = QFileDialog.getSaveFileName(parent, "Exporter en ZIP", "Documents partagés.zip", "ZIP (*.zip)")[0]
+        target = self.ask_zip_target(parent, "Exporter en ZIP", "Documents partagés.zip")
         if target:
             self.write_zip(target, Path(target).stem, found, {}, parent)
 
-    def write_zip(self, target, name, found, counts, parent, missing=0):
-        """ZIP with the PDFs and liste.json describing them."""
-        docs = [self.docs[self.number[k]] for k in found]
-        others = sum(d["kind"] != filetypes.PDF for d in docs)
-        docs = [d for d in docs if d["kind"] == filetypes.PDF]
+    def ask_zip_target(self, parent, title, suggested):
+        # write_zip asks before replacing: the dialog must not ask a first time
+        return QFileDialog.getSaveFileName(parent, title, suggested, "ZIP (*.zip)",
+                                           options=QFileDialog.DontConfirmOverwrite)[0]
+
+    def write_zip(self, target, name, found, counts, parent, missing=()):
+        """ZIP with the files and liste.json describing them. The originals are only read."""
+        target = Path(target if target.lower().endswith(".zip") else target + ".zip")
+        chosen = [self.docs[self.number[k]] for k in found]
+        problems, docs = [f"{k} : introuvable" for k in missing], []
+        for d in chosen:
+            if d["kind"] == filetypes.PROJECT:
+                problems.append(f"{d['key']} : dossier de projet")
+            elif d["kind"] == "other":
+                problems.append(f"{d['key']} : type de fichier non pris en charge")
+            else:
+                docs.append(d)
         if not docs:
-            return QMessageBox.warning(parent, "Partager", "Le ZIP ne prend que des PDF : aucun dans cette sélection.")
-        mine = self.edits or {}
-        names, taken = {}, {d["key"].casefold() for d in docs if not d["source"]}
-        for d in docs:  # outside files are keyed by full path: share the file name only
-            shared, n = d["path"].name if d["source"] else d["key"], 2
-            while d["source"] and shared.casefold() in taken:
-                shared, n = f"{d['path'].stem} ({n}).pdf", n + 1
+            return tell(parent, "Partager", "Aucun fichier à mettre dans le ZIP.", problems)
+        if target.exists():
+            if any(d["path"].exists() and os.path.samefile(target, d["path"]) for d in chosen):
+                return QMessageBox.warning(parent, "Partager", "Ce fichier fait partie des documents à exporter. "
+                                           "Choisis un autre nom : l’original ne doit pas être remplacé.")
+            if QMessageBox.question(parent, "Partager", f"« {target.name} » existe déjà. Le remplacer ?",
+                                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+                return
+        mine, notes = self.edits or {}, False
+        if any(d["notes"].strip() for d in docs):
+            answer = QMessageBox.question(parent, "Partager", "Inclure tes notes sur ces documents dans le ZIP ?\n"
+                                          "La personne qui reçoit le ZIP pourra les lire.",
+                                          QMessageBox.Yes | QMessageBox.No | QMessageBox.Cancel, QMessageBox.No)
+            if answer not in (QMessageBox.Yes, QMessageBox.No):
+                return
+            notes = answer == QMessageBox.Yes
+        names, taken = {}, set()
+        for d in docs:  # file names only, never folders or full paths
+            shared, n = d["path"].name, 2
+            while shared.casefold() in taken:
+                shared, n = f"{d['path'].stem} ({n}){d['path'].suffix}", n + 1
             taken.add(shared.casefold())
             names[d["key"]] = shared
-        manifest = {"format": "bureau-liste", "version": 1, "name": name, "documents": [
-            {"file": names[d["key"]], "title": d["title"], "niveaux": d["levels"], "matieres": d["subjects"],
-             "tags": mine.get(d["key"], {}).get("tags", []), "corrige_pages": sorted(d["corrige_pages"]),
-             "copies": counts.get(d["key"], 1)} for d in docs]}  # personal notes are not shared
-        box, temp = progress(parent, "Création du ZIP…", len(docs)), Path(target + ".tmp")
+        box = progress(parent, "Création du ZIP…", len(docs))
+        temp = target.with_name(f"{target.name}.{time.time_ns()}.tmp")
+        entries, total = [], 0
         try:
-            with zipfile.ZipFile(temp, "w", zipfile.ZIP_DEFLATED) as archive:
-                archive.writestr("liste.json", json.dumps(manifest, ensure_ascii=False, indent=2))
+            with zipfile.ZipFile(temp, "x", zipfile.ZIP_DEFLATED) as archive:
                 for n, d in enumerate(docs):
                     QApplication.processEvents()
                     if box.wasCanceled():
                         return
-                    archive.write(d["path"], "pdf/" + names[d["key"]])
-                    box.setValue(n + 1)
-            os.replace(temp, target)
+                    box.setValue(n)
+                    shared = names[d["key"]]
+                    folder = "pdf/" if d["kind"] == filetypes.PDF else "files/"
+                    try:
+                        if getattr(os.stat(d["path"]), "st_file_attributes", 0) & filetypes.ONLINE_ONLY:
+                            raise ValueError("en ligne seulement : ouvre-le d’abord pour le télécharger")
+                        info = zipfile.ZipInfo.from_file(d["path"], folder + shared, strict_timestamps=False)
+                        if total + info.file_size > ZIP_LIMIT - 16 * 1024 ** 2:  # room for liste.json
+                            raise ValueError("le ZIP dépasserait 2 Go")
+                        original = open(d["path"], "rb")
+                    except FileNotFoundError:
+                        problems.append(f"{d['key']} : introuvable")
+                        continue
+                    except (OSError, ValueError) as error:
+                        problems.append(f"{d['key']} : {error}")
+                        continue
+                    info.compress_type = zipfile.ZIP_DEFLATED
+                    with original, archive.open(info, "w") as packed:
+                        while chunk := original.read(1024 ** 2):
+                            packed.write(chunk)
+                            QApplication.processEvents()
+                            if box.wasCanceled():
+                                return
+                    total += info.file_size
+                    entries.append({"file": shared, "filename": d["path"].name, "type": d["kind"], "title": d["title"],
+                                    "niveaux": d["levels"], "matieres": d["subjects"],
+                                    "tags": mine.get(d["key"], {}).get("tags", []),
+                                    **({"notes": d["notes"]} if notes and d["notes"].strip() else {}),
+                                    "corrige_pages": sorted(d["corrige_pages"]), "copies": counts.get(d["key"], 1)})
+                manifest = {"format": "bureau-liste", "version": 1, "name": name, "documents": entries}
+                archive.writestr("liste.json", json.dumps(manifest, ensure_ascii=False, indent=2))
+            if entries:  # an empty ZIP never replaces anything
+                os.replace(temp, target)
         except (OSError, ValueError) as error:
             return QMessageBox.warning(parent, "Partager", f"Échec de la création du ZIP.\n{error}")
         finally:
             box.close()
             temp.unlink(missing_ok=True)
-        QMessageBox.information(parent, "Partager", f"{len(docs)} PDF dans le ZIP." +
-                                (f"\n{missing} document(s) introuvable(s) non inclus." if missing else "") +
-                                (f"\n{others} élément(s) non PDF non inclus." if others else ""))
+        text = f"{len(entries)} fichier(s) dans le ZIP." if entries else "Aucun ZIP créé."
+        tell(parent, "Partager", text + ("\nNon inclus :" if problems else ""), problems)
 
     def import_zip(self):
         source = QFileDialog.getOpenFileName(self, "Importer une liste", "", "ZIP (*.zip)")[0]
@@ -3242,18 +3319,20 @@ class Library(QWidget):
         try:
             name, added, reused, skipped = self.read_zip(source)
         except (OSError, ValueError, KeyError, TypeError, AttributeError, RuntimeError,
-                NotImplementedError, zipfile.BadZipFile) as error:
+                NotImplementedError, zipfile.BadZipFile, zlib.error) as error:
             return QMessageBox.warning(self, "Importer", f"Ce ZIP n’est pas une liste valide.\n{error}")
         text = f"Liste « {name} » importée." if name else "Aucun document importé."
-        text += f"\n{added} PDF ajouté(s), {reused} déjà dans la bibliothèque."
-        if skipped:
-            text += "\nProblèmes :\n" + "\n".join(skipped[:10])
-        QMessageBox.information(self, "Importer", text)
+        text += f"\n{added} fichier(s) ajouté(s), {reused} déjà dans la bibliothèque."
+        tell(self, "Importer", text + ("\nProblèmes :" if skipped else ""), skipped)
 
     def read_zip(self, source):
         """Returns (list name or None, number added, number already there, problems)."""
         def digest(path):
-            return hashlib.sha256(path.read_bytes()).hexdigest()
+            found = hashlib.sha256()
+            with open(path, "rb") as stream:
+                while chunk := stream.read(1024 ** 2):
+                    found.update(chunk)
+            return found.hexdigest()
 
         def strings(value):
             return [x for x in value if isinstance(x, str) and x] if isinstance(value, list) else []
@@ -3263,29 +3342,35 @@ class Library(QWidget):
             manifest = json.loads(archive.read("liste.json").decode("utf-8"))
             if manifest.get("format") != "bureau-liste" or manifest.get("version") != 1:
                 raise ValueError("format inconnu")
-            if sum(x.file_size for x in archive.infolist()) > 2 * 1024 ** 3:
+            if sum(x.file_size for x in archive.infolist()) > ZIP_LIMIT:
                 raise ValueError("le contenu dépasse 2 Go")
-            sizes = {}
-            for path in (d["path"] for d in self.docs if d["kind"] == filetypes.PDF and not d["source"]):
-                if path.is_file():
-                    sizes.setdefault(path.stat().st_size, []).append(path)
+            sizes = {}  # (extension, size): files of mine that could be the same one
+            for d in self.docs:
+                if d["kind"] in (filetypes.PROJECT, "other") or d["source"] or d["name_"] in self.offline:
+                    continue  # reading an online-only file would download it
+                if d["path"].is_file():
+                    sizes.setdefault((d["path"].suffix.lower(), d["path"].stat().st_size), []).append(d["path"])
             for n, doc in enumerate(manifest["documents"]):
                 original = str(doc["file"])
                 # Never trust names from a ZIP as paths: keep only a clean file name
-                clean = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", original).lstrip(". ") or "document.pdf"
-                if not clean.lower().endswith(".pdf"):
-                    skipped.append(f"{original} : pas un PDF")
+                base = original.replace("\\", "/").rsplit("/", 1)[-1]
+                clean = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", base).strip(". ")
+                if filetypes.kind_of(clean) is None:
+                    skipped.append(f"{original} : type de fichier non pris en charge")
                     continue
                 try:
                     target = Path(folder) / str(n) / clean
                     target.parent.mkdir()
-                    with archive.open("pdf/" + original) as packed, open(target, "xb") as out:
+                    member = ("pdf/" if original.lower().endswith(".pdf") else "files/") + original
+                    with archive.open(member) as packed, open(target, "xb") as out:
                         shutil.copyfileobj(packed, out)
-                    same = next((p for p in sizes.get(target.stat().st_size, []) if digest(p) == digest(target)), None)
+                    size = target.stat().st_size
+                    alike = sizes.get((target.suffix.lower(), size), []) if size else []
+                    same = next((p for p in alike if digest(p) == digest(target)), None)
                     if same is None:
                         per_file[target] = (strings(doc.get("niveaux")) or ["autres"], strings(doc.get("matieres")) or ["autres"])
                     entries.append((same or target, doc))
-                except (OSError, KeyError, zipfile.BadZipFile) as error:
+                except (OSError, KeyError, RuntimeError, NotImplementedError, zipfile.BadZipFile, zlib.error) as error:
                     skipped.append(f"{original} : {error}")
             placed = {}
             if per_file:
@@ -3306,9 +3391,11 @@ class Library(QWidget):
                 pages = doc.get("corrige_pages")
                 new_edits[key] = {"title": str(doc.get("title") or "").strip(), "tags": strings(doc.get("tags")),
                                   "corrige_pages": [p for p in pages if type(p) is int and p > 0] if isinstance(pages, list) else []}
+                if isinstance(doc.get("notes"), str) and doc["notes"].strip():
+                    new_edits[key]["notes"] = doc["notes"].strip()
         if new_edits:
             if self.edits is None:
-                skipped.append("modifications.json illisible : titres et pages de corrigé non repris.")
+                skipped.append("modifications.json illisible : titres, étiquettes, notes et pages de corrigé non repris.")
             else:
                 try:
                     temp = self.root / "modifications.json.tmp"
@@ -3316,7 +3403,7 @@ class Library(QWidget):
                     os.replace(temp, self.root / "modifications.json")
                     self.scan()
                 except OSError as error:
-                    skipped.append(f"Titres et pages de corrigé non enregistrés : {error}")
+                    skipped.append(f"Titres, étiquettes, notes et pages de corrigé non enregistrés : {error}")
         name = None
         if members:
             base = str(manifest.get("name") or "").strip() or "Liste importée"

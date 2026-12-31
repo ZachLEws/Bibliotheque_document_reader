@@ -7,6 +7,7 @@ import re
 import sqlite3
 import zipfile
 from pathlib import Path
+from xml.etree import ElementTree
 
 from .paths import ligatures, norm
 from .constants import SIZE
@@ -58,22 +59,91 @@ PLAIN = frozenset("." + x for x in KINDS["code"][1].split() + ["csv", "tsv"])
 PACKED = {  # zipped formats: which parts hold the text
     **dict.fromkeys((".docx", ".docm"), r"word/(document|footnotes|header\d*)\.xml"),
     **dict.fromkeys((".pptx", ".pptm", ".ppsx"), r"ppt/(slides|notesSlides)/\w+\.xml"),
-    **dict.fromkeys((".xlsx", ".xlsm"), r"xl/sharedStrings\.xml"),
+    **dict.fromkeys((".xlsx", ".xlsm"), r"xl/(sharedStrings|worksheets/sheet\d+)\.xml"),
     **dict.fromkeys((".odt", ".odp", ".ods"), r"content\.xml"),
     ".epub": r".*\.x?html?",
 }
 READ_LIMIT, TEXT_LIMIT = 20 * 1024 ** 2, 400_000  # bytes of a file read, characters of it kept
+SPREADSHEETS = frozenset((".xlsx", ".xlsm"))
+EXTRACTED = frozenset((*PACKED, ".rtf"))  # their text is taken out of the file, not read as it is
 
 
 def has_text(path):
     suffix = Path(path).suffix.lower()
-    return suffix in PLAIN or suffix in PACKED
+    return suffix in PLAIN or suffix in EXTRACTED
+
+
+def searchable(path, kind, home, programmer):
+    """True if a workspace looks inside this entry. home: the workspace of the whole user
+    folder; programmer: the Programmer workspace."""
+    if kind == "pdf":
+        return True
+    if kind == "project":
+        return programmer
+    return (home or programmer) and has_text(path)
+
+
+def cell_text(archive):
+    """The values of an Excel workbook, one row per line, in the order of the sheets. Dates are
+    the numbers the file holds."""
+    def parts(element, name):
+        return (x for x in element.iter() if x.tag.rpartition("}")[2] == name)
+
+    def stream(item):
+        with archive.open(item) as source:
+            for _, element in ElementTree.iterparse(source):
+                yield element.tag.rpartition("}")[2], element
+
+    items = {x.filename: x for x in archive.infolist() if x.file_size <= READ_LIMIT}
+    shared, lines, size = [], [], 0
+    if "xl/sharedStrings.xml" in items:
+        for tag, element in stream(items["xl/sharedStrings.xml"]):
+            if tag == "si":  # its phonetic guide (rPh) is not part of the text
+                runs = [x for x in element if x.tag.rpartition("}")[2] != "rPh"]
+                shared.append("".join(t.text or "" for run in runs for t in parts(run, "t")))
+                element.clear()
+    sheets = sorted((int(found[1]), name) for name in items
+                    if (found := re.fullmatch(r"xl/worksheets/sheet(\d+)\.xml", name)))
+    for _, name in sheets:
+        for tag, row in stream(items[name]):
+            if tag != "row":
+                continue
+            values = []
+            for cell in parts(row, "c"):
+                if cell.get("t") == "inlineStr":
+                    value = "".join(t.text or "" for t in parts(cell, "t"))
+                else:
+                    value = next((v.text or "" for v in parts(cell, "v")), "")
+                    if cell.get("t") == "s" and value.isdigit() and int(value) < len(shared):
+                        value = shared[int(value)]
+                if value:
+                    values.append(value)
+            row.clear()
+            if values:
+                lines.append("\t".join(values))
+                size += len(lines[-1])
+            if size >= TEXT_LIMIT:
+                return "\n".join(lines)
+    return "\n".join(lines or shared)
+
+
+def rtf_text(path):
+    from . import richdoc  # richdoc imports this module
+    if os.stat(path).st_size > richdoc.FILE_LIMIT:
+        return ""
+    model = richdoc.parse(".rtf", Path(path).read_bytes())
+    return "\n".join("".join(slot.text for slot in p.slots if slot.kind == "text") for p in model.paragraphs)
 
 
 def file_text(path):
-    """The text of a plain or zipped file, "" if it is binary or unreadable."""
+    """The text of a plain, zipped or RTF file, "" if it is binary or unreadable."""
     suffix = Path(path).suffix.lower()
     try:
+        if suffix == ".rtf":
+            return rtf_text(path)[:TEXT_LIMIT]
+        if suffix in SPREADSHEETS:
+            with zipfile.ZipFile(path) as archive:
+                return cell_text(archive)[:TEXT_LIMIT]
         if suffix in PACKED:
             parts, size = [], 0
             with zipfile.ZipFile(path) as archive:
