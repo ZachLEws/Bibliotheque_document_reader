@@ -41,7 +41,7 @@ from .dialogs import ImportDialog, NewFileDialog
 from .printing import page_image, print_files, progress
 from .filters import FilterBar, clean_mark, clean_view, doc_marks, marks, marks_title
 from .view import View
-from . import actions, appearance, cards, exports, filetypes, groups, lifecycle, modes, programmer, quickview, route_dialogs, shell, sources, trackers
+from . import actions, appearance, cards, exports, filetypes, groups, guide, lifecycle, modes, programmer, quickview, route_dialogs, shell, sources, trackers, tutorial
 
 class Library(QWidget):
     def __init__(self, root):
@@ -143,6 +143,15 @@ class Library(QWidget):
         self.students.valueChanged.connect(lambda v: self.set_setting("students", v))
         bar.addWidget(QLabel("Élèves :"))
         bar.addWidget(self.students)
+        self.tutorial, self.tutorial_frame = None, None
+        self.help_button = QPushButton("&Aide", autoDefault=False)
+        self.help_button.setMinimumHeight(34)
+        help_menu = QMenu(self.help_button)
+        help_menu.addAction("Revoir le tutoriel", lambda: tutorial.show(self))
+        help_menu.addAction("Formats et outils facultatifs…", lambda: guide.show(self))
+        self.help_button.setMenu(help_menu)
+        self.help_button.setVisible(not self.project)
+        bar.addWidget(self.help_button)
         self.sort = QComboBox()
         for text, value in (("Trier : titre", "title"), ("Trier : date d’ajout", "added"), ("Trier : plus ouverts", "opens")):
             self.sort.addItem(text, value)
@@ -259,7 +268,7 @@ class Library(QWidget):
         layout.addWidget(self.source_row)
         self.source_timer = QTimer(self, interval=200, timeout=self.poll_sources)
         self.home_timer = QTimer(self, interval=200, timeout=self.poll_home)
-        self.empty = QLabel("Aucun résultat. Essaie un autre mot ou efface les filtres.", alignment=Qt.AlignCenter)
+        self.empty = QLabel(alignment=Qt.AlignCenter, wordWrap=True)
         self.empty.setStyleSheet("padding: 24px;")
         style_font(self.empty, "heading")
         layout.addWidget(self.empty)
@@ -372,6 +381,8 @@ class Library(QWidget):
         self.previewed = None
         self.preview_delay.start()
         self.redraw()
+        if self.tutorial:
+            self.tutorial.refresh()
 
     def add_words(self, i, text):
         for w in text.split():
@@ -1511,6 +1522,10 @@ class Library(QWidget):
         self.shown_ids = [i for i in ids if i in shown]
         self.filters.print_button.setText(f"Imprimer les résultats ({len(self.shown_ids)})")
         self.filters.print_button.setVisible(any(key) and bool(shown))
+        self.empty.setText("Aucun fichier pour l’instant. Utilise « Ajouter des fichiers », glisse-les ici "
+                           "ou place-les dans le dossier de la bibliothèque."
+                           if not self.docs and not self.home and not self.project else
+                           "Aucun résultat. Essaie un autre mot ou efface les filtres.")
         self.empty.setVisible(not shown)
         old, old_selection = self.view.model(), self.view.selectionModel()
         if old and not new_filter:  # remember the selection, including in closed sections
@@ -2470,13 +2485,16 @@ class Library(QWidget):
             return
         if not actions.close_editors(self):
             return
+        touring = self.set_tutorial_aside()
         for widget in QApplication.topLevelWidgets():
-            if isinstance(widget, QDialog):
+            if isinstance(widget, QDialog) and widget is not self.tutorial:
                 widget.close()
         self.close()
         QApplication.instance().window = window = Library(find_root(folder))
         window.start_folder = self.start_folder
         window.show()
+        if touring:
+            tutorial.show(window)
 
     def choose_space(self):
         key = self.space.currentData()
@@ -2508,12 +2526,21 @@ class Library(QWidget):
 
     def reopen(self):
         """Replace the window with the one of the current user and workspace."""
+        touring = self.set_tutorial_aside()
         for widget in QApplication.topLevelWidgets():
-            if isinstance(widget, QDialog):
+            if isinstance(widget, QDialog) and widget is not self.tutorial:
                 widget.close()
         self.close()  # saves where the window was opened from
         QApplication.instance().window = window = open_window(Path("."))
         window.show()
+        if touring:
+            tutorial.show(window)
+
+    def set_tutorial_aside(self):
+        """Hide an open tutorial before this window is replaced. True if the new one should show it."""
+        if self.tutorial:
+            self.tutorial.hide()
+        return bool(self.tutorial)
 
     def manage_spaces(self):
         self.space.setCurrentIndex(self.space.findData(""))
@@ -2752,6 +2779,9 @@ class Library(QWidget):
             forms["Bibliothèque"].addRow(button)
             if action in (self.show_duplicates, self.edit_synonyms):
                 extras.append((button, "search"))
+        formats = QPushButton("Formats et outils facultatifs…", autoDefault=False)
+        formats.clicked.connect(lambda _: guide.show(dialog))
+        forms["Bibliothèque"].addRow(formats)
         if not self.project:
             explorer = QPushButton("Intégration à l’Explorateur de fichiers…", autoDefault=False)
             explorer.clicked.connect(lambda _: shell.Integration(dialog).exec())
@@ -3617,6 +3647,8 @@ class Library(QWidget):
             self.planner_window.close()
             self.planner_window.deleteLater()  # it has no parent to be destroyed with
             self.planner_window = None
+        if self.tutorial:  # hidden, not skipped: quitting in the middle offers it again
+            self.tutorial.hide()
         for window in QApplication.topLevelWidgets():  # e.g. a list of similar documents left open
             if isinstance(window, QDialog) and window is not self and window.isVisible():
                 window.close()
@@ -3667,6 +3699,30 @@ def open_window(start):
     return window
 
 
+def greet(window, store):
+    """What a new library says once its window is shown: the tutorial on a first
+    installation, else where to put the files of an empty library."""
+    if tutorial.pending():
+        store.setValue("pdf_setup_prompted", True)  # its first step says it
+        tutorial.show(window)
+    elif (not window.docs and not window.home
+            and not store.value("pdf_setup_prompted", False, type=bool)):
+        pdf_folder = window.lib
+        answer = QMessageBox.question(
+            window,
+            "Bibliothèque prête",
+            f"Votre bibliothèque a été créée.\n\n"
+            f"Ajoutez vos fichiers ici :\n{pdf_folder}\n\n"
+            "L’application détectera automatiquement les fichiers ajoutés.\n"
+            "Voulez-vous ouvrir ce dossier dans l’Explorateur ?",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if answer == QMessageBox.Yes and not QDesktopServices.openUrl(QUrl.fromLocalFile(str(pdf_folder))):
+            QMessageBox.warning(window, "Bibliothèque", f"Impossible d’ouvrir le dossier :\n{pdf_folder}")
+        store.setValue("pdf_setup_prompted", True)
+
+
 def run_project(app, folder):
     """The temporary window of one project. Everything it records is deleted with it."""
     with tempfile.TemporaryDirectory(prefix="bibliotheque-projet-", ignore_cleanup_errors=True) as temp:
@@ -3711,6 +3767,7 @@ def run():
         workspaces.first_launch()
         if newcomer:
             modes.onboard()
+            tutorial.schedule()
         app.window = window = open_window(Path(sys.argv[1] if len(sys.argv) > 1 else "."))
         store = window.settings
     except (OSError, StopIteration, ValueError) as error:
@@ -3719,20 +3776,5 @@ def run():
     if not window.settings.value("geometry"):
         window.resize(1150, 800)
     window.show()
-    if (not window.docs and not window.home
-            and not store.value("pdf_setup_prompted", False, type=bool)):
-        pdf_folder = window.lib
-        answer = QMessageBox.question(
-            window,
-            "Bibliothèque prête",
-            f"Votre bibliothèque a été créée.\n\n"
-            f"Ajoutez vos fichiers ici :\n{pdf_folder}\n\n"
-            "L’application détectera automatiquement les fichiers ajoutés.\n"
-            "Voulez-vous ouvrir ce dossier dans l’Explorateur ?",
-            QMessageBox.Yes | QMessageBox.No,
-            QMessageBox.No,
-        )
-        if answer == QMessageBox.Yes and not QDesktopServices.openUrl(QUrl.fromLocalFile(str(pdf_folder))):
-            QMessageBox.warning(window, "Bibliothèque", f"Impossible d’ouvrir le dossier :\n{pdf_folder}")
-        store.setValue("pdf_setup_prompted", True)
+    greet(window, store)
     sys.exit(app.exec())

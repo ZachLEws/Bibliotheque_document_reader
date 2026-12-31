@@ -102,8 +102,6 @@ Make Bibliothèque useful alongside the file explorer people already use. Add an
 
 Installation and removal must be safe and reversible: request consent before registering shell actions, never change the user's default file associations, and explain how to disable or uninstall the integration. Handle unavailable platform features clearly. Test path quoting, cancellation, and operation when integration is not installed.
 
-~~
-
 ## 19. Make first-run setup trustworthy and easy to adopt
 
 Polish the first-run experience around the core promise: search inside supported files, preview before opening, and organize safely. Explain which file types are supported and which features need optional dependencies such as converters, OCR, or a local model. Keep the app useful offline and make optional setup guidance clear. Coordinate first-run choices with the workspace mode and library-scope settings rather than adding duplicate controls.
@@ -115,6 +113,8 @@ Never modify source files as part of indexing or preview. Test first-run default
 On first launch, offer a short interactive tutorial that introduces the library, content search, preview/open/edit actions, organization, and relevant workspace features. Let users skip it at any point without blocking setup or changing their files. Persist completion so it does not appear on every launch, but add a clearly discoverable **Help → Show tutorial** or Settings action so users can start it again whenever they want. Include a way to restart the tutorial and make its steps adapt to available features and the selected interface mode.
 
 Coordinate with the existing first-run setup and Simple/Advanced/Custom mode prompts; do not duplicate their dialogs or force users to choose options twice. Make all steps keyboard-accessible and available in supported UI languages. Test first launch, skip, completion, reopening, restart, and behavior for upgraded users with existing settings.
+
+~~
 
 ## 21. Extend duplicate review across file types
 

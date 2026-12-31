@@ -3,8 +3,11 @@ A mode only hides or shows controls. It never changes another setting, an index 
 # Path from repository root: bureau/modes.py
 import json
 
-from . import workspaces
-from ._qt import QCheckBox, QDialog, QDialogButtonBox, QLabel, QRadioButton, QVBoxLayout, QWidget
+from . import guide, workspaces
+from ._qt import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QLabel, QPushButton, QRadioButton, QVBoxLayout,
+                  QWidget)
+from .config import read_saved
+from .constants import SETTINGS as APP_SETTINGS
 
 FEATURES = {
     "teacher": "Enseignement : imprimer le corrigé, les exercices ou un livret, pages de corrigé, outils PDF",
@@ -129,22 +132,70 @@ def needs_onboarding():
     return True
 
 
-def onboard(parent=None):
+def scope_choice():
+    """The "Analyser" setting of the library, without the choice that needs a list of folders."""
+    choices = next(choices for _, key, _, _, choices in APP_SETTINGS if key == "scope")
+    box = QComboBox()
+    for text, value in choices:
+        if value != "custom":
+            box.addItem(text, value)
+    return box
+
+
+def save_scope(value):
+    """Written where the settings dialog writes it, for the current workspace."""
+    store = workspaces.store_for()
+    if value != "library":  # the default needs nothing saved
+        store.setValue("cfg", json.dumps({**read_saved(store), "scope": value}))
+        store.sync()
+
+
+def welcome(parent=None):
+    """The one first-run dialog: what the application does, the interface mode and what is analysed."""
     dialog = QDialog(parent)
     dialog.setWindowTitle("Bienvenue")
     dialog.setMinimumWidth(560)
     layout = QVBoxLayout(dialog)
-    layout.addWidget(QLabel("Quelle interface veux-tu ? Le choix ne change que ce qui est affiché. "
-                            "Tu peux en changer dans Paramètres › Interface.", wordWrap=True))
+
+    def text(content):
+        layout.addWidget(label := QLabel(content, wordWrap=True))
+        return label
+    text("Bibliothèque sert à <b>chercher dans tes fichiers</b>, les <b>apercevoir avant de les ouvrir</b> "
+         "(barre d’espace) et les <b>organiser sans risque</b> : l’indexation et l’aperçu ne les modifient jamais.")
+    text("Quelle interface veux-tu ? Le choix ne change que ce qui est affiché. "
+         "Tu peux en changer dans Paramètres › Interface.")
     load()
     CURRENT["mode"] = "teacher" if workspaces.is_teacher() else "simple"  # suggested to newcomers
-    choice = Choice()
-    layout.addWidget(choice)
+    dialog.choice = Choice()
+    layout.addWidget(dialog.choice)
+    dialog.scope = None
+    if workspaces.is_home():
+        text("Cet espace montre tout ton dossier personnel. L’application demandera avant d’indexer son contenu.")
+    else:
+        question = text("Que faut-il analyser ?")
+        dialog.scope = scope_choice()
+        question.setBuddy(dialog.scope)
+        dialog.scope.setAccessibleName("Dossiers à analyser")
+        layout.addWidget(dialog.scope)
+        text("Les PDF trouvés sont indexés sur cet ordinateur. Pour choisir d’autres dossiers : "
+             "Paramètres › Bibliothèque.")
+    text(guide.summary())
+    more = QPushButton("Formats et outils facultatifs…", autoDefault=False)
+    more.clicked.connect(lambda _: guide.show(dialog))
+    layout.addWidget(more)
     buttons = QDialogButtonBox(QDialogButtonBox.Ok)
+    buttons.button(QDialogButtonBox.Ok).setText("Commencer")
     buttons.accepted.connect(dialog.accept)
     layout.addWidget(buttons)
+    return dialog
+
+
+def onboard(parent=None):
+    dialog = welcome(parent)
     if dialog.exec() == QDialog.Accepted:
-        save(choice.mode(), choice.features())
-    else:  # closed without choosing
+        save(dialog.choice.mode(), dialog.choice.features())
+        if dialog.scope:
+            save_scope(dialog.scope.currentData())
+    else:  # closed without choosing: show everything, analyse the library only
         save("advanced")
     dialog.deleteLater()

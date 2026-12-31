@@ -16,6 +16,8 @@ import pymupdf
 pymupdf.TOOLS.mupdf_display_errors(False)
 getattr(pymupdf.TOOLS, "mupdf_display_warnings", lambda *_: None)(False)
 
+OCR_READY = "Tesseract trouvé."
+
 def tesseract_status():
     try:
         data = pymupdf.get_tessdata()
@@ -24,7 +26,7 @@ def tesseract_status():
     if not data or not os.path.isdir(data):
         return "Tesseract introuvable."
     missing = [l for l in ("fra", "eng") if not (Path(data) / f"{l}.traineddata").exists()]
-    return f"Tesseract trouvé, mais langue absente : {', '.join(missing)}" if missing else "Tesseract trouvé."
+    return f"Tesseract trouvé, mais langue absente : {', '.join(missing)}" if missing else OCR_READY
 
 def font_trouble():
     """True if MuPDF reported a font problem since the last call."""

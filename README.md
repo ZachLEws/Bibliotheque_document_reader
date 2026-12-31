@@ -237,10 +237,42 @@ titles, groups, subjects, page and copy counts, tags and notes. Page counts are
 for PDFs only: other entries show `n/d`, and missing, unreadable or protected
 files are named as such. An export never overwrites a listed document.
 
+## First run
+
+On a first installation, after the choice of workspaces, one welcome window
+states what the app does, asks for the interface mode and for what to analyse
+(the library folder only, the default, or also Documents, Desktop and
+Downloads), and names the optional tools that are missing. Both answers are the
+ordinary settings. Closing the window shows every feature and analyses the
+library only.
+
+« Formats et outils facultatifs… », in that window and in Settings ›
+Bibliothèque, lists what is searched and previewed, and how to install what is
+missing:
+
+| Tool | Adds | Without it |
+| --- | --- | --- |
+| Tesseract, with French and English data | search inside scanned PDFs | they are found by name only |
+| LibreOffice | first-page pictures, printing and PDF export of office files | text preview and search still work |
+
+Both are looked for when the app starts. After installing Tesseract, restart and
+use « Faire / refaire l’indexation… ». The app needs no network, account or AI
+model.
+
+## Tutorial
+
+After the welcome window, a first installation offers a short tutorial beside the
+library: files, search, preview and editing, organizing, and what the current
+workspace and interface mode add. It is not modal, so things can be tried while
+reading. « Passer » or Escape ends it, and it does not come back by itself.
+« Aide › Revoir le tutoriel » starts it again, and « Recommencer » goes back to
+the first step. Installations that already existed are not shown it. It is in
+French, like the rest of the interface.
+
 ## Interface modes
 
-On a first installation the app asks which interface to show; installations that
-already existed keep showing everything. Change it in Settings › Interface.
+Installations that already existed are not asked and keep showing everything.
+Change the mode in Settings › Interface.
 
 - **Simple**: browsing, search, quick preview, favourites, adding files and
   basic printing (1 or 2 pages per side).
