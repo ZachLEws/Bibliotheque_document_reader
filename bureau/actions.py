@@ -3,7 +3,9 @@ the Planner: open, quick preview, open with, project or file only, copy the path
 # Path from repository root: bureau/actions.py
 from pathlib import Path
 
-from . import editor, filetypes, indexing, modes, programmer, quickview, route_dialogs, routes, textfile
+from . import (editor, filetypes, indexing, modes, programmer, quickview, richdoc, richeditor, route_dialogs, routes,
+               sheeteditor, sheets, slideeditor, slides,
+               textfile)
 from ._qt import QApplication, QDesktopServices, QFileDialog, QHBoxLayout, QMenu, QMessageBox, QPushButton, QUrl, QWidget
 from .windows import bring_to_front
 
@@ -59,12 +61,16 @@ def editor_opener(library, doc, parent=None):
     return lambda path, line=1: open_in_editor(library, key, path, line, parent)
 
 
+def can_edit(path):
+    return textfile.editable(path) or richdoc.editable(path) or sheets.editable(path) or slides.editable(path)
+
+
 def editable_files(doc):
     """What « Modifier le texte » can edit: the file of the entry, or the text files at the top of a project."""
     files = filetypes.key_files(doc["path"]) if doc["kind"] == filetypes.PROJECT else [Path(doc["path"])]
     if doc["kind"] in (filetypes.PDF, "image"):
         return []
-    return [path for path in files if textfile.editable(path)]
+    return [path for path in files if can_edit(path)]
 
 
 def edit_file(library, key, path, parent=None):
@@ -83,7 +89,7 @@ def edit_file(library, key, path, parent=None):
         library.check_folder()  # the card, the search and the preview follow the new content
         library.preview_delay.start()
     try:
-        window = editor.Editor(path, saved)
+        window = make_editor(path, saved)
     except textfile.NotEditable as reason:
         QMessageBox.information(parent or library, "Modifier",
                                 f"{reason}\n\nUtilise « Ouvrir » pour l’ouvrir avec une application externe.")
@@ -95,6 +101,19 @@ def edit_file(library, key, path, parent=None):
     bring_to_front(window)
     window.recover()
     return window
+
+
+def make_editor(path, saved):
+    """The editor for this format. A CSV file the table can't hold is edited as text."""
+    if sheets.editable(path):
+        try:
+            return sheeteditor.SheetEditor(path, saved)
+        except textfile.NotEditable:
+            if not textfile.editable(path):
+                raise
+    if slides.editable(path):
+        return slideeditor.SlideEditor(path, saved)
+    return (richeditor.DocumentEditor if richdoc.editable(path) else editor.Editor)(path, saved)
 
 
 def close_editors(library):
@@ -118,7 +137,7 @@ def choose_file(library, key, parent=None):
                                           f"Code et texte ({patterns});;Tous les fichiers (*)")
     if not name:
         return
-    if not textfile.editable(name):
+    if not can_edit(name):
         return QMessageBox.information(parent or library, "Modifier", "Ce format n’est pas un fichier de code ou de texte.")
     return edit_file(library, key, name, parent)
 
@@ -230,7 +249,8 @@ def add_actions(menu, library, i, chosen, parent):
     elif files:
         menu.addAction("Modifier le texte", act(lambda n: edit_file(library, key, files[0], parent)))
     else:
-        menu.addAction("Modifier le texte (aperçu seulement)").setEnabled(False)
+        legacy = Path(doc["path"]).suffix.lower() in (*richdoc.LEGACY, *sheets.LEGACY, *slides.LEGACY)
+        menu.addAction(f"Modifier le texte ({'lecture seule' if legacy else 'aperçu seulement'})").setEnabled(False)
     if modes.visible("routing") and can_open_with(doc):
         menu.addAction("Ouvrir avec…", act(lambda n: open_with(library, n, parent)))
     projects = modes.visible("projects")
@@ -287,7 +307,7 @@ def edit_button(library, doc, holder, before=None):
     button = QPushButton("Modifier le texte", autoDefault=False)
     button.setEnabled(project or bool(files))
     if not (project or files):
-        button.setToolTip("Aperçu seulement : ce format se modifie avec une application externe.")
+        button.setToolTip(richdoc.read_only_reason(doc["path"]))
 
     def leave():
         parent = None if before else holder.window()

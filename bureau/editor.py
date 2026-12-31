@@ -1,15 +1,17 @@
 """A small editor for code, plain text, Markdown, CSV and JSON: the viewer of the previews,
 made writable, with indentation, safe saving and recovery of unsaved text."""
 # Path from repository root: bureau/editor.py
+import base64
 import os
 from pathlib import Path
 
 from . import codeview, highlight, textfile
 from .config import keys, style_font
 from ._qt import (QDesktopServices, QDialog, QEvent, QFileDialog, QHBoxLayout, QKeySequence, QLabel, QMessageBox,
-                  QPushButton, QShortcut, QStandardPaths, QTextCursor, QTimer, QUrl, QVBoxLayout, Qt)
+                  QPushButton, QShortcut, QStandardPaths, QTextCursor, QTimer, QUrl, QVBoxLayout, QWidget, Qt, Signal)
 
 RECOLOR, DRAFT, WATCH = 300, 2000, 2000  # milliseconds
+HISTORY, HISTORY_BYTES = 100, 100 * 1024 ** 2  # of the states a DataView can undo
 
 
 def backup_root():
@@ -104,16 +106,11 @@ class Editor(QDialog):
     def __init__(self, path, saved=None, recovery=None):
         """Raises textfile.NotEditable."""
         super().__init__(None)
-        file = textfile.load(path)
-        language = highlight.language_of(file.path, file.text)
-        self.view = codeview.CodeView(file.text, language, EditArea)
+        file = self.load(path)
+        self.view = self.make_view(file)
         self.text = self.view.editor
-        if self.text.raw() != file.text:
-            self.view.deleteLater()
-            raise textfile.NotEditable("Ce fichier contient des caractères que l’éditeur ne sait pas conserver.")
         self.file, self.saved, self.root = file, saved, Path(recovery or backup_root())
         self.closed, self.kept_draft, self.stamp = False, False, self.disk_stamp()  # kept_draft: by this window
-        self.text.tabular = file.path.suffix.lower() in (".csv", ".tsv")
         self.setAttribute(Qt.WA_DeleteOnClose)
         self.setWindowFlags(Qt.Window)
         self.resize(900, 720)
@@ -141,6 +138,7 @@ class Editor(QDialog):
             row.addWidget(button)
         row.addStretch()
         layout.addLayout(row)
+        self.add_tools(row)
         for shortcut, run in ((QKeySequence(QKeySequence.Save), self.save), (QKeySequence("Ctrl+Shift+S"), self.save_as),
                               (keys("close"), self.close)):
             QShortcut(shortcut, self, run)
@@ -163,7 +161,6 @@ class Editor(QDialog):
         self.status.setTextInteractionFlags(Qt.TextSelectableByMouse)
         layout.addWidget(self.status)
 
-        self.colored = file.text
         self.recolor_delay = QTimer(self, singleShot=True, interval=RECOLOR, timeout=self.recolor)
         self.draft_delay = QTimer(self, singleShot=True, interval=DRAFT, timeout=self.keep_draft)
         self.watch = QTimer(self, interval=WATCH, timeout=self.check_disk)
@@ -173,6 +170,45 @@ class Editor(QDialog):
         self.show_name()
         self.say(self.about())
         self.text.setFocus()
+
+    # ------------------------------------------------------------ what a subclass changes
+
+    def load(self, path):
+        return textfile.load(path)
+
+    def make_view(self, file):
+        view = codeview.CodeView(file.text, highlight.language_of(file.path, file.text), EditArea)
+        if view.editor.raw() != file.text:
+            view.deleteLater()
+            raise textfile.NotEditable("Ce fichier contient des caractères que l’éditeur ne sait pas conserver.")
+        view.editor.tabular = file.path.suffix.lower() in (".csv", ".tsv")
+        self.colored = file.text
+        return view
+
+    def add_tools(self, row):
+        """More buttons, after the common ones."""
+
+    def content(self):
+        """What is being edited, as encoded() takes it."""
+        return self.text.raw()
+
+    def draft_text(self):
+        return self.content()
+
+    def draft_bytes(self, text):
+        return text.encode("utf-8", "replace")
+
+    def show_file(self, file):
+        self.file, self.colored = file, None
+        self.text.setPlainText(file.text)  # also empties the undo history
+
+    def restore(self, text):
+        cursor = self.text.textCursor()
+        cursor.select(QTextCursor.Document)
+        cursor.insertText(text)  # Undo goes back to what the file holds
+
+    def target_for(self, name):
+        return Path(name).resolve()
 
     # ------------------------------------------------------------ what is shown
 
@@ -216,9 +252,9 @@ class Editor(QDialog):
         if not self.modified():
             return
         try:
-            textfile.save_draft(self.root, self.path, self.text.raw(), self.file.digest)
+            textfile.save_draft(self.root, self.path, self.draft_text(), self.file.digest)
             self.kept_draft = True
-        except OSError as error:
+        except (OSError, textfile.NotEditable) as error:
             self.say(f"Copie de récupération impossible : {error}")
 
     def forget_draft(self):
@@ -238,14 +274,15 @@ class Editor(QDialog):
                      (("yes", "Reprendre", QMessageBox.AcceptRole), ("no", "Ne pas reprendre", QMessageBox.RejectRole)))
         if answer != "yes":
             try:
-                textfile.backup(self.root, self.path, text.encode("utf-8", "replace"), "abandon")
-            except OSError as error:
+                textfile.backup(self.root, self.path, self.draft_bytes(text), "abandon")
+            except (OSError, ValueError) as error:
                 return self.say(f"Copie impossible, récupération conservée : {error}")
             return textfile.drop_draft(self.root, self.path)
+        try:
+            self.restore(text)
+        except (ValueError, textfile.NotEditable) as error:
+            return self.say(f"Récupération illisible, conservée dans les copies : {error}")
         self.kept_draft = True
-        cursor = self.text.textCursor()
-        cursor.select(QTextCursor.Document)
-        cursor.insertText(text)  # Undo goes back to what the file holds
         self.file.digest = base  # if the file changed since, saving asks first
         self.say("Modifications récupérées : enregistre pour les conserver.")
 
@@ -299,14 +336,13 @@ class Editor(QDialog):
                 ) != "reload":
             return False
         try:
-            file = textfile.load(self.path)
+            file = self.load(self.path)
             if self.modified():
-                textfile.backup(self.root, self.path, self.text.raw().encode("utf-8", "replace"), "abandon")
+                textfile.backup(self.root, self.path, self.draft_bytes(self.draft_text()), "abandon")
         except (textfile.NotEditable, OSError) as error:
             QMessageBox.warning(self, "Recharger", str(error))
             return False
-        self.file, self.colored = file, None
-        self.text.setPlainText(file.text)  # also empties the undo history
+        self.show_file(file)
         self.text.document().setModified(False)
         self.forget_draft()
         self.settle()
@@ -381,7 +417,7 @@ class Editor(QDialog):
                 return False
             if answer != "overwrite":
                 return False
-        made = self.encoded(self.text.raw())
+        made = self.encoded(self.content())
         if made is None:
             return False
         copy = self.write(self.path, made[0], old)
@@ -395,10 +431,10 @@ class Editor(QDialog):
         name, _ = QFileDialog.getSaveFileName(self, "Enregistrer sous", str(self.path))
         if not name:
             return False
-        target = Path(name).resolve()
+        target = self.target_for(name)
         if target == self.path:
             return self.save()
-        made = self.encoded(self.text.raw())
+        made = self.encoded(self.content())
         if made is None:
             return False
         try:
@@ -414,16 +450,20 @@ class Editor(QDialog):
 
     def done_saving(self, target, data, encoding, copy):
         self.forget_draft()  # under the former name
-        text = self.text.raw()
-        if self.file.mixed or target != self.path:
-            self.file = textfile.load(target)
-        self.file.text, self.file.encoding, self.file.digest = text, encoding, textfile.digest(data)
+        self.adopt(target, data, encoding)
         self.text.document().setModified(False)
         self.settle()
         self.show_name()
         self.say(f"Enregistré. Version précédente : {copy}" if copy else "Enregistré.")
         if self.saved:
             self.saved(target)
+
+    def adopt(self, target, data, encoding):
+        """The file at target now holds data, made from the text."""
+        text = self.text.raw()
+        if self.file.mixed or target != self.path:
+            self.file = textfile.load(target)
+        self.file.text, self.file.encoding, self.file.digest = text, encoding, textfile.digest(data)
 
     # ------------------------------------------------------------ closing
 
@@ -459,3 +499,147 @@ class Editor(QDialog):
         if event.type() == QEvent.WindowActivate and hasattr(self, "watch"):
             self.check_disk()
         return super().event(event)
+
+
+class BinaryEditor(Editor):
+    """An editor of a format that is not text: what it edits is the bytes of the file, kept
+    for recovery in base 64. load() returns an object with path, digest and text."""
+    def draft_bytes(self, text):
+        return base64.b64decode(text, validate=True)
+
+    def target_for(self, name):
+        """The content stays in its format, whatever the name typed."""
+        target = Path(name)
+        if target.suffix.lower() != self.path.suffix.lower():
+            target = target.with_name(target.name + self.path.suffix)
+        return target.resolve()
+
+    def adopt(self, target, data, encoding):
+        self.file.path, self.file.digest = target, textfile.digest(data)
+        self.file.text = base64.b64encode(data).decode("ascii")
+
+
+class DataView(QWidget):
+    """A view of a file as something else than text (tables, slides). Every change gives the
+    bytes of a new file, which are what undo, recovery and saving work on. To the Editor
+    around it, it answers like a text area."""
+    textChanged = Signal()
+    modificationChanged = Signal(bool)
+    undoAvailable = Signal(bool)
+    redoAvailable = Signal(bool)
+
+    def __init__(self, book):
+        super().__init__()
+        self.editor = self  # where a CodeView keeps its text area
+        self.book, self.data, self.saved = book, book.data, book.data
+        self.history, self.future, self.was_modified = [], [], False
+        self.refused = lambda reason: None
+
+    def refresh(self):
+        raise NotImplementedError
+
+    def commit(self):
+        """Take what is still being typed."""
+
+    def pending(self):
+        """True if something typed is not yet in data."""
+        return False
+
+    def document(self):
+        return self
+
+    def isModified(self):
+        return self.data != self.saved or self.pending()
+
+    def setModified(self, on):
+        if not on:
+            self.saved = self.data
+        self.tell()
+
+    def tell(self):
+        if self.was_modified != self.isModified():
+            self.was_modified = self.isModified()
+            self.modificationChanged.emit(self.was_modified)
+        self.undoAvailable.emit(bool(self.history) or self.pending())
+        self.redoAvailable.emit(bool(self.future))
+
+    def open_book(self, book):
+        """Start again from a file just read, with nothing to undo."""
+        self.book, self.data, self.saved = book, book.data, book.data
+        self.history, self.future = [], []
+        self.refresh()
+        self.tell()
+
+    def show_data(self, data, redraw=True):
+        self.data, self.book = data, self.book.reread(data)
+        if redraw:
+            self.refresh()
+        self.tell()
+        self.textChanged.emit()
+
+    def apply(self, make, redraw=True):
+        """make(book) returns the new bytes. False, with the reason shown, if refused."""
+        try:
+            data = make(self.book)
+        except textfile.NotEditable as reason:
+            self.refused(str(reason))
+            return False
+        if data != self.data:
+            self.history.append(self.data)
+            while len(self.history) > HISTORY or sum(map(len, self.history)) > HISTORY_BYTES:
+                del self.history[0]
+            self.future.clear()
+            self.show_data(data, redraw)
+        return True
+
+    def undo(self):
+        self.commit()
+        if self.history:
+            self.future.append(self.data)
+            self.show_data(self.history.pop())
+
+    def redo(self):
+        self.commit()
+        if self.future:
+            self.history.append(self.data)
+            self.show_data(self.future.pop())
+
+
+class DataEditor(BinaryEditor):
+    """The editor around a DataView. parse(data) reads the bytes of this format."""
+    def parse(self, data):
+        raise NotImplementedError
+
+    def recolor(self):
+        pass
+
+    def content(self):
+        return self.text.data
+
+    def draft_text(self):
+        self.text.commit()
+        return base64.b64encode(self.content()).decode("ascii")
+
+    def encoded(self, content):
+        return content, None
+
+    def show_file(self, file):
+        self.file = file
+        self.text.open_book(file.book)
+
+    def restore(self, text):
+        book = self.parse(self.draft_bytes(text))
+        self.text.apply(lambda _: book.data)  # Undo goes back to what the file holds
+
+    def save(self):
+        self.text.commit()
+        return super().save()
+
+    def save_as(self):
+        self.text.commit()
+        return super().save_as()
+
+    def confirm(self):
+        self.text.commit()
+        return super().confirm()
+

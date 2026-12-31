@@ -137,9 +137,11 @@ the editor. An existing file is never replaced: the new one gets a number.
 Markdown, CSV, TSV and JSON files, including any such file of a project
 (« Autre fichier du projet… » opens its folder), in a
 small editor with highlighting, Ctrl+F, undo and redo, and automatic
-indentation (Tab and Shift+Tab move the selected lines). PDFs, images, office
-documents and other formats are preview-only: « Ouvrir » uses the external
-application, which stays available for every file.
+indentation (Tab and Shift+Tab move the selected lines). DOCX, ODT and RTF
+documents, XLSX, ODS, CSV and TSV tables, and PPTX and ODP presentations can be
+edited too (see below). PDFs, images and other formats are preview-only, and
+legacy `.doc`, `.xls`, `.ppt` and `.pps` files are read-only: « Ouvrir » uses the
+external application, which stays available for every file.
 
 - The encoding (UTF-8 with or without BOM, UTF-16, Windows-1252) and the line
   endings are kept. Files over 2 MB, binary files and files the editor could not
@@ -151,6 +153,64 @@ application, which stays available for every file.
   few seconds and offered again after a crash. « Copies de sauvegarde » opens the
   folder of these copies, which is in the application data of the computer
   account, outside the library.
+
+#### Presentations
+
+« Modifier le texte » opens a PPTX or ODP presentation as the list of its slides.
+The selected slide shows one text box per shape or table cell, then its speaker
+notes: one line per paragraph, Shift+Enter for a line break inside one. « Monter »
+and « Descendre » change the order. The slide itself is not drawn, so check that
+longer text still fits.
+
+- Only the edited paragraphs, or the slide order, are rewritten: themes,
+  layouts, images, charts, animations, transitions and notes are kept.
+- Each slide lists what it holds that can't be edited here (images, charts,
+  SmartArt, media…). Fields such as slide numbers are protected.
+- Slides can't be added, removed or duplicated, and a slide without notes can't
+  get some. A PPTX divided into sections keeps its order.
+- Signed, password-protected and macro presentations are not opened.
+
+#### Spreadsheets
+
+« Modifier le texte » opens XLSX, ODS, CSV and TSV files as a grid, one tab per
+sheet. Type in a cell (`=SUM(A1:A3)` for a formula: commas and English function
+names), copy, paste or clear a selection, and add or remove rows and columns.
+Undo, redo and search work in the grid.
+
+- Only what changes is rewritten. Cell styles, other sheets and what the grid
+  does not show (charts, images, conditional formats…) are kept.
+- Formulas are shown instead of their results. After a change, the old results
+  are dropped and the spreadsheet application computes them when it next opens
+  the file; until then, the app's preview shows those cells empty.
+- Rows and columns can be added or removed only when everything that points at
+  them can follow. Otherwise, for example with charts, comments, structured
+  tables or named ranges in ODS, the buttons are disabled and say why; cells
+  stay editable.
+- Protected sheets are read-only. Signed, password-protected or macro workbooks,
+  and very large ones (over 100,000 filled cells), are not opened.
+- Typing over a cell that had several formats within its text keeps the cell's
+  style only.
+- CSV and TSV keep their encoding, separator, quoting and line endings. A CSV
+  file the grid cannot read is opened as text.
+
+#### Word-processing documents
+
+« Modifier le texte » opens a DOCX, ODT or RTF document as its list of
+paragraphs, table cells included (shaded; the line below names the table, row
+and column). You can change the text and set bold, italic and underline
+(Ctrl+B, Ctrl+I, Ctrl+U). Enter starts a paragraph of the same style, Shift+Enter
+a new line. The page layout is not shown.
+
+- Only the edited text is rewritten: styles, tables, pictures, headers, footers,
+  notes and anything the editor does not understand stay as they were.
+- Pictures, notes, fields and other elements appear as `⟦…⟧` and can't be
+  changed or removed. The document's own paragraphs can't be removed or joined.
+- A document with tracked changes, a protection, a signature or a password, or
+  too large, is not opened. Text in headers, footers, notes and text boxes can't
+  be edited here.
+- Before saving, the new file is read back and compared with what is shown;
+  if they differ, nothing is written. Copies, recovery and conflicts work as for
+  text files.
 
 Printing and PDF export take PDFs as they are and convert images, and, with
 LibreOffice, office documents and spreadsheets, into temporary copies. Projects,

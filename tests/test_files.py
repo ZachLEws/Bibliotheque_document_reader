@@ -15,6 +15,8 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox
 
 from bureau import actions, app, editor, filetypes, lifecycle, printing, route_dialogs, workspaces
+from bureau import richdoc, richeditor
+from test_richdoc import docx
 from dispose import dispose
 
 
@@ -157,8 +159,23 @@ class LibraryTests(unittest.TestCase):
             self.assertEqual(path.read_text(encoding="utf-8"), "yx")
             self.assertTrue(actions.close_editors(window))
             self.assertEqual(window.editors, [])
-        for name, enabled in (("script.py", True), ("lesson.docx", False), ("lesson.pdf", False)):
+        for name, enabled in (("script.py", True), ("lesson.docx", True), ("lesson.pdf", False)):
             self.assertEqual(actions.edit_button(window, self.doc(name), window).isEnabled(), enabled, name)
+
+    def test_edit_a_document_from_the_library(self):
+        window, path = self.window, self.window.lib / "lesson.docx"
+        with mock.patch.object(actions.QMessageBox, "information") as told:  # not really a DOCX
+            self.assertIsNone(actions.edit_file(window, "lesson.docx", path))
+        told.assert_called_once()
+        self.addCleanup(path.write_bytes, path.read_bytes())
+        path.write_bytes(docx())
+        with mock.patch.object(editor, "backup_root", return_value=self.root.parent / "copies"):
+            opened = actions.edit_file(window, "lesson.docx", path)
+            self.assertIsInstance(opened, richeditor.DocumentEditor)
+            opened.text.insert("Nouveau ")
+            self.assertTrue(opened.save())
+            self.assertTrue(actions.close_editors(window))
+        self.assertIn("Nouveau Plan", richdoc.load(path).model.initial()[0][1][0].text)
 
     def test_edit_any_source_file_of_a_project(self):
         source = self.window.lib / "tool" / "src" / "main.py"
