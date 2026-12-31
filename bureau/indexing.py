@@ -101,25 +101,50 @@ def file_text(path):
         return ""
 
 
+def file_digest(path):
+    """What the index remembers of a file's content. Raises OSError."""
+    info = os.stat(path)
+    if info.st_size > READ_LIMIT and Path(path).suffix.lower() != ".pdf":
+        with open(path, "rb") as file:  # too big to fingerprint, but it must open
+            file.read(1)
+        return f"big-{info.st_size}-{info.st_mtime_ns}"
+    return hashlib.sha1(Path(path).read_bytes()).hexdigest()
+
+
+def damaged(path):
+    """True for a zipped format that is not a readable archive (damaged or encrypted)."""
+    return Path(path).suffix.lower() in PACKED and not zipfile.is_zipfile(path)
+
+
 def text_job(path, old_hash, hash_only):
     try:
-        info = os.stat(path)
-        if info.st_size > READ_LIMIT:  # too big to fingerprint each time it changes
-            digest = f"big-{info.st_size}-{info.st_mtime_ns}"
-        else:
-            digest = hashlib.sha1(Path(path).read_bytes()).hexdigest()
+        digest = file_digest(path)
     except OSError:
         return None, None, False
     if hash_only or digest == old_hash:
         return digest, "same", False
+    if damaged(path):
+        return digest, None, False
     text = ligatures(file_text(path))
     return digest, [text] if text.strip() else [], False
 
 
+def project_text(folder):
+    return ligatures("\n\n".join(f"{path.name}\n{file_text(path)}" for path in key_files(folder))[:TEXT_LIMIT])
+
+
+def text_digest(text):
+    return hashlib.sha1(text.encode("utf-8", "replace")).hexdigest()
+
+
 def project_job(folder, old_hash, hash_only):
     """A project is searched through its README and manifests."""
-    text = ligatures("\n\n".join(f"{path.name}\n{file_text(path)}" for path in key_files(folder))[:TEXT_LIMIT])
-    digest = hashlib.sha1(text.encode("utf-8", "replace")).hexdigest()
+    try:
+        os.scandir(folder).close()  # an unreadable folder is not an empty project
+    except OSError:
+        return None, None, False
+    text = project_text(folder)
+    digest = text_digest(text)
     if hash_only or digest == old_hash:
         return digest, "same", False
     return digest, [text] if text.strip() else [], False

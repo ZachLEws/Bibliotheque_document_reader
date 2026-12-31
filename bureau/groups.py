@@ -87,7 +87,8 @@ def rekey(root, key, level=None):
         return value
 
     changes = []
-    for name in ("index.json", "modifications.json", "suivi.json", "signets.json", "archives.json"):
+    for name in ("index.json", "modifications.json", "suivi.json", "signets.json", "archives.json",
+                 "modifications_annulation.json"):  # so that a batch can still be undone
         path = root / name
         if not path.exists():
             continue

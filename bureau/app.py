@@ -27,7 +27,7 @@ from ._qt import (
 from .constants import ACTIONS, BUILTIN, BUTTONS, CMD, COLORS, DOC, HEADER, LEVEL, LEVELS, SETTINGS, SUBJECT_COLORS
 from .paths import cache_path, create_default_library, find_root, ligatures, nfc, norm, resource_path
 from .config import BASE_LOOK, CFG, DEFAULTS, FOLDERS, build_stylesheet, contrast, default_label, keys, label, level_color, load_settings, order, scheme, scheme_names, shortcut_problem, style_font, subject_color, SEP, chain
-from .indexing import TEXT_LIMIT, file_text, has_text, index_job, pymupdf, tesseract_status, work
+from .indexing import TEXT_LIMIT, file_text, has_text, index_job, project_text, pymupdf, tesseract_status, work
 from .models import Delegate, FlowLayout, read_backup
 from .viewer import Viewer
 from .bookmarks import Bookmarks
@@ -41,7 +41,7 @@ from .dialogs import ImportDialog, NewFileDialog
 from .printing import page_image, print_files, progress
 from .filters import FilterBar, clean_mark, clean_view, doc_marks, marks, marks_title
 from .view import View
-from . import actions, appearance, cards, duplicates, exports, filetypes, groups, guide, lifecycle, modes, programmer, quickview, route_dialogs, shell, sources, trackers, tutorial
+from . import actions, appearance, batch_dialog, cards, duplicates, exports, filetypes, groups, guide, health_dialog, lifecycle, modes, programmer, quickview, route_dialogs, shell, sources, trackers, tutorial
 
 class Library(QWidget):
     def __init__(self, root):
@@ -61,6 +61,7 @@ class Library(QWidget):
             next(p for p in root.iterdir() if nfc(p.name) == nfc("bibliothèque"))
         self.home_found, self.home_folders, self.home_scan, self.home_ready, self.home_at = {}, set(), None, False, 0
         self.home_within = {}  # files inside projects: only searching shows them
+        self.home_errors = []
         self.level_folders = {}  # group: folder
         self.cache = self.project["data"] / "cache" if self.project else cache_path(root)
         self.cache.mkdir(parents=True, exist_ok=True)
@@ -148,6 +149,7 @@ class Library(QWidget):
         self.help_button.setMinimumHeight(34)
         help_menu = QMenu(self.help_button)
         help_menu.addAction("Revoir le tutoriel", lambda: tutorial.show(self))
+        help_menu.addAction("Vérifier la santé de la bibliothèque…", lambda: health_dialog.show(self))
         help_menu.addAction("Formats et outils facultatifs…", lambda: guide.show(self))
         self.help_button.setMenu(help_menu)
         self.help_button.setVisible(not self.project)
@@ -403,7 +405,8 @@ class Library(QWidget):
           CREATE TABLE IF NOT EXISTS files(name TEXT PRIMARY KEY, mtime INTEGER, first INTEGER, last INTEGER);
           CREATE VIRTUAL TABLE IF NOT EXISTS pages USING fts5(name UNINDEXED, page UNINDEXED, body,
             tokenize='unicode61 remove_diacritics 2');
-          CREATE VIRTUAL TABLE IF NOT EXISTS vocab USING fts5vocab(pages, 'row');""")
+          CREATE VIRTUAL TABLE IF NOT EXISTS vocab USING fts5vocab(pages, 'row');
+          CREATE TABLE IF NOT EXISTS gone(name TEXT PRIMARY KEY, mtime INTEGER, hash TEXT);""")
         columns = [r[1] for r in self.db.execute("PRAGMA table_info(files)")]
         for column in ("hash TEXT", "failed INTEGER DEFAULT 0"):
             if column.split()[0] not in columns:
@@ -455,6 +458,7 @@ class Library(QWidget):
         if scan.cancelled.is_set() or scan.failed:  # a partial list would look like deleted files
             return self.source_label.setText("Analyse annulée" if not scan.failed else "Dossier illisible")
         first, self.home_ready = not self.home_ready, True
+        self.home_errors = scan.errors
         changed = first or (scan.found, scan.folders, scan.within) != (self.home_found, self.home_folders, self.home_within)
         self.home_found, self.home_folders, self.home_within = scan.found, scan.folders, scan.within
         self.offline = {nfc(key) for key in scan.offline}
@@ -553,7 +557,7 @@ class Library(QWidget):
         self.settings.setValue("index_consent", "")
         self.stop_indexing()
         try:
-            for table in ("pages", "files", "ocr"):
+            for table in ("pages", "files", "ocr", "gone"):
                 self.db.execute(f"DELETE FROM {table}")
             self.db.commit()
             self.db.execute("VACUUM")  # deleting rows alone does not give the space back
@@ -1042,13 +1046,18 @@ class Library(QWidget):
             self.move_to_group(list(dict.fromkeys(self.docs[i]["key"] for i in chosen)), levels[names.index(name)], parent)
 
     def purge_index(self):
-        """Drop the index rows of files that are gone."""
+        """Drop the index rows of files confirmed gone. An unreadable folder or an absent
+        drive keeps them. Their fingerprint is remembered, to recognise a moved file."""
         if self.home and not self.home_ready:
             return  # nothing is listed yet: that does not mean the files are gone
-        # rows of outside files stay unless a finished scan shows the file is gone
-        gone = [n for (n,) in self.db.execute("SELECT name FROM files").fetchall() if n not in self.number and (
-            not os.path.isabs(n) or self.last_scan is not None and self.last_scan.confirmed_missing(n))]
+        def confirmed(name):
+            if os.path.isabs(name):  # outside files: a finished scan must show it
+                return self.last_scan is not None and self.last_scan.confirmed_missing(name)
+            return sources.state(self.lib / name, [self.lib])[0] == sources.MISSING
+        gone = [n for (n,) in self.db.execute("SELECT name FROM files").fetchall()
+                if n not in self.number and confirmed(n)]
         for name in gone:
+            self.db.execute("INSERT OR REPLACE INTO gone SELECT name, mtime, hash FROM files WHERE name=?", (name,))
             self.forget(name)
         if gone:
             self.db.execute("INSERT INTO pages(pages) VALUES ('optimize')")  # purge vocabulary
@@ -1103,6 +1112,10 @@ class Library(QWidget):
                 self.report(d["path"])
             if pages == "same":
                 self.db.execute("UPDATE files SET mtime=?, hash=? WHERE name=?", (d["mtime"], digest, key))
+            elif pages is None and self.db.execute(
+                    "SELECT 1 FROM files WHERE name=? AND last >= first", (key,)).fetchone():
+                # it can't be read now (half copied, locked, damaged): the earlier text stays searchable
+                self.db.execute("UPDATE files SET mtime=?, hash=?, failed=1 WHERE name=?", (d["mtime"], digest, key))
             else:
                 self.forget(key)
                 first = last = None
@@ -1344,34 +1357,55 @@ class Library(QWidget):
         in_meta = any(v in m for vs in self.variants.values() for v in vs for m in d["meta"])
         return (4 if in_meta else 5), inexact, 0
 
-    def similar_to(self, key):
-        """[(key, score, shared words)] from the text already indexed."""
+    def similar_to(self, key, step=None):
+        """[(key, score, shared words)] among the files and projects listed. Uses the indexed
+        text, and reads what this workspace does not index. Only reads. step is that of
+        with_progress; cancelling raises duplicates.Cancelled."""
         groups = self.synonyms.load() if CFG["synonyms"] else []
-        # rebuilt only after the index, the documents or the synonyms change
-        state = (key if self.home else None, self.db.total_changes, tuple((d["key"], d["mtime"], d["title"]) for d in self.docs), repr(groups))
+        # a project stands for the files inside it; one of them is still compared when asked about
+        docs = [d for d in self.docs if not d["inner"] or d["key"] == key]
+        # rebuilt only after the index, the documents or the synonyms change (a README
+        # edited in place does not change its folder's date)
+        state = (self.db.total_changes, repr(groups), tuple(
+            (d["key"], programmer.stamp(d["path"], d["mtime"]) if d["kind"] == filetypes.PROJECT else d["mtime"],
+             d["title"]) for d in docs))
         if not self.similarity or self.similarity[0] != state:
-            texts = {}
-            for name, body in self.db.execute("SELECT name, body FROM pages"):
-                # thousands of source files would take too long to compare
-                if name in self.number and (name == key or self.docs[self.number[name]]["kind"] != "code"):
-                    texts.setdefault(name, []).append(body)
-            titles = {d["key"]: d["title"] for d in self.docs}
-            self.similarity = state, similar.Index({k: " ".join(v) for k, v in texts.items()}, titles, groups)
+            indexed = {}
+            for name, body in self.db.execute("SELECT name, body FROM pages ORDER BY name, page"):
+                indexed.setdefault(name, []).append(body)
+            read_at = dict(self.db.execute("SELECT name, mtime FROM files"))
+            offline, texts = set(self.offline), {}
+            for n, d in enumerate(docs):
+                duplicates.check(step, n, len(docs))
+                name = d["key"]
+                # text left from another workspace mode may be out of date
+                if name in indexed and (self.readable(d) or read_at.get(name) == d["mtime"] or name in offline):
+                    texts[name] = "\n".join(indexed[name])
+                elif name in offline:
+                    continue  # reading it would download it
+                elif d["kind"] == filetypes.PROJECT:
+                    texts[name] = project_text(d["path"])
+                elif not self.home and has_text(d["path"]):  # a whole user folder is only read when indexed
+                    texts[name] = ligatures(file_text(d["path"]))
+            titles = {d["key"]: d["title"] for d in docs}
+            self.similarity = state, similar.Index(texts, titles, groups)
         return self.similarity[1].similar(key)
 
     def show_similar(self, key, parent=None):
         parent = parent or self
         if key not in self.number:
             return
-        QApplication.setOverrideCursor(Qt.WaitCursor)
-        try:
-            found = self.similar_to(key)
-        finally:
-            QApplication.restoreOverrideCursor()
+        found = self.with_progress(parent, "Comparaison des documents…", lambda step: self.similar_to(key, step))
+        if found is None or key not in self.number:
+            return
+        # the list may have been scanned again while comparing
+        found = [x for x in found if x[0] in self.number]
         if not found:
             later = "\nL’indexation n’est pas terminée." if self.jobs else ""
+            if self.home and not self.indexing:
+                later += "\nSans index, le contenu des fichiers n’est pas comparé."
             return QMessageBox.information(parent, "Documents similaires",
-                                           "Aucun document assez proche. Un PDF sans texte est comparé par son titre." + later)
+                                           "Aucun élément assez proche. Sans texte lisible, seul le titre est comparé." + later)
         dialog = QDialog(parent)
         dialog.setAttribute(Qt.WA_DeleteOnClose)
         dialog.setWindowTitle("Documents similaires")
@@ -1380,12 +1414,16 @@ class Library(QWidget):
         layout.setContentsMargins(14, 14, 14, 14)
         layout.setSpacing(10)
         layout.addWidget(QLabel(f"Proches de « {self.docs[self.number[key]]['title']} ». "
-                                "Double-clic pour ouvrir.", wordWrap=True, textFormat=Qt.PlainText))
+                                "Double-clic pour ouvrir, barre d’espace pour un aperçu.", wordWrap=True, textFormat=Qt.PlainText))
         items = QListWidget(selectionMode=QListWidget.ExtendedSelection)
         for other, value, shared in found:
-            item = QListWidgetItem(f"{self.docs[self.number[other]]['title']}\n"
+            d = self.docs[self.number[other]]
+            kind = "Projet" if d["kind"] == filetypes.PROJECT else filetypes.KINDS[d["kind"]][0]
+            item = QListWidgetItem(f"{d['title']}\n"
+                                   f"    {kind} · {d['path'].name}\n"
                                    f"    {round(value * 100)} %  ·  mots communs : {', '.join(shared)}", items)
             item.setData(Qt.UserRole, other)
+            item.setToolTip(str(d["path"]))
         layout.addWidget(items)
 
         def chosen():
@@ -1397,15 +1435,22 @@ class Library(QWidget):
             if item.data(Qt.UserRole) in self.number:
                 self.open_document(self.number[item.data(Qt.UserRole)])
         items.itemDoubleClicked.connect(open_item)
+
+        def preview():
+            item = items.currentItem()
+            if item and item.data(Qt.UserRole) in self.number:
+                actions.quick_preview(self, item.data(Qt.UserRole), dialog)
+        QShortcut(QKeySequence(Qt.Key_Space), items, preview, context=Qt.WidgetShortcut)
         row = QHBoxLayout()
         listing = [("Ajouter à une liste…", lambda: self.add_to_list([self.number[key], *chosen()], dialog))]
-        for text, action in (*(listing if modes.visible("organize") else []),
+        for text, action in (("Aperçu", preview), *(listing if modes.visible("organize") else []),
                              ("Imprimer", lambda: self.print_paths([self.docs[i]["path"] for i in chosen()], dialog)),
                              ("Fermer", dialog.accept)):
             button = QPushButton(text, autoDefault=False)
             button.clicked.connect(lambda _, a=action: a())
             row.addWidget(button)
-        layout.addWidget(QLabel("Sans sélection, les boutons prennent tous les documents affichés.", wordWrap=True))
+        layout.addWidget(QLabel("Sans sélection, les boutons prennent tous les éléments affichés. La liste reçoit aussi "
+                                "l’élément de départ ; aucun fichier n’est déplacé.", wordWrap=True))
         layout.addLayout(row)
         dialog.show()
 
@@ -1854,6 +1899,11 @@ class Library(QWidget):
                 action.triggered.connect(lambda on, m=mark: self.set_mark(chosen, m, on, parent))
             tag_menu.addSeparator()
             tag_menu.addAction("Nouveau marqueur…", lambda: self.new_mark_for(chosen, parent))
+            if len(chosen) > 1:
+                menu.addAction(f"Modifier la sélection ({len(chosen)} éléments)…",
+                               lambda: batch_dialog.edit(self, chosen, parent))
+            if batch_dialog.can_undo(self):
+                menu.addAction("Annuler une modification groupée…", lambda: batch_dialog.undo(self, parent))
         if modes.visible("output"):
             menu.addAction("Exporter la sélection en ZIP…" if selected else "Exporter en ZIP…",
                            lambda: self.share_selection(chosen, parent))
@@ -2565,10 +2615,13 @@ class Library(QWidget):
         QTimer.singleShot(0, self, self.choose_space)
 
     def reindex(self):
+        """Read every listed file again. Each keeps its text until the new one is ready, and
+        files that can't be reached now keep theirs."""
         self.stop_indexing()
+        again = [(d["key"],) for d in self.docs if self.readable(d)]
         try:
-            for table in ("pages", "files", "ocr"):
-                self.db.execute(f"DELETE FROM {table}")
+            self.db.executemany("UPDATE files SET mtime=-1, hash=NULL WHERE name=?", again)
+            self.db.executemany("DELETE FROM ocr WHERE name=?", again)
             self.db.commit()
         except sqlite3.OperationalError:
             self.db.rollback()
@@ -2791,7 +2844,7 @@ class Library(QWidget):
                 line.addWidget(box)
             forms[tab].addRow(text, row_widget)
             shown_rows[key] = forms[tab], row_widget
-        for text, action in (("Chercher les doublons…", self.show_duplicates), ("Faire / refaire l’indexation…", self.build_index), ("Supprimer l’index…", self.delete_index), ("Synonymes de recherche…", self.edit_synonyms), *([] if self.project else [("Espaces de travail…", self.manage_spaces)]), ("Vider le cache…", self.clear_cache)):
+        for text, action in (("Vérifier la santé de la bibliothèque…", lambda: health_dialog.show(self)), ("Chercher les doublons…", self.show_duplicates), ("Faire / refaire l’indexation…", self.build_index), ("Supprimer l’index…", self.delete_index), ("Synonymes de recherche…", self.edit_synonyms), *([] if self.project else [("Espaces de travail…", self.manage_spaces)]), ("Vider le cache…", self.clear_cache)):
             button = QPushButton(text, autoDefault=False)
             button.clicked.connect(action)
             forms["Bibliothèque"].addRow(button)

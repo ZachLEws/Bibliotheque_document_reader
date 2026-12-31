@@ -54,6 +54,52 @@ def resolve_roots(scope, extra, data_folder, library):
     return sorted(roots, key=lambda r: (-len(Path(r).parts), os.path.normcase(r)))
 
 
+OK, MISSING, UNAVAILABLE, UNREADABLE = "ok", "missing", "unavailable", "unreadable"
+
+
+def listing(folder):
+    """The names in a folder. Raises OSError."""
+    with os.scandir(folder) as entries:
+        return {os.path.normcase(entry.name) for entry in entries}
+
+
+def state(path, bases=()):
+    """(state, reason). MISSING is only said when the folder that should hold the file can be
+    read and does not: an error or an absent drive is never taken for a deletion.
+    bases: the scanned folders, which must themselves be there."""
+    path = os.path.abspath(path)
+    try:
+        os.stat(path)
+        return OK, ""
+    except (FileNotFoundError, NotADirectoryError):
+        pass
+    except (OSError, ValueError) as error:
+        return UNREADABLE, getattr(error, "strerror", None) or str(error)
+    base = next((b for b in map(os.path.abspath, bases) if inside(path, b)), None)
+    try:
+        if base:
+            listing(base)
+    except OSError:
+        return UNAVAILABLE, f"Dossier inaccessible (disque débranché ?) : {base}"
+    child, parent = path, os.path.dirname(path)
+    while True:
+        try:
+            names = listing(parent)
+            break
+        except FileNotFoundError:
+            if parent == os.path.dirname(parent):
+                return UNAVAILABLE, "Disque ou partage absent."
+            child, parent = parent, os.path.dirname(parent)
+        except OSError as error:
+            return UNREADABLE, error.strerror or str(error)
+    if os.path.normcase(os.path.basename(child)) in names:  # there, but leads nowhere
+        return UNAVAILABLE, "Lien dont la cible est inaccessible."
+    # outside the scanned folders, a whole folder that is gone may be an unplugged drive
+    if not base and child != path:
+        return UNAVAILABLE, f"Dossier introuvable : {child}"
+    return MISSING, ""
+
+
 # Installed software: the folder is a group, but its thousands of files are not listed
 CLOSED_FOLDERS = frozenset(("epic games", "steamapps", "steamlibrary"))
 # Downloaded libraries inside a project: not the user's files
@@ -189,4 +235,4 @@ class SourceScan:
         """True only if a completed scan covered this file and it is no longer there."""
         path = os.path.normpath(key)
         return (any(inside(path, root) for root in self.done) and not self.unreadable(path)
-                and not os.path.exists(path))
+                and state(path, self.done)[0] == MISSING)
