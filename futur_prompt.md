@@ -1,7 +1,3 @@
-## 53. Update indexed folders promptly
-
-Replace reliance on long periodic rescans with filesystem notifications where available so new, changed, renamed, and deleted files appear promptly. Debounce event bursts, coalesce duplicate events, and update indexes incrementally without rescanning entire roots. Provide a clear fallback for network/removable roots or lost watcher events, and do not treat a temporarily disconnected root as mass deletion. Respect exclusions and cancellation. Test create/change/rename/delete, event storms, watcher failure, and disconnect/reconnect.
-
 ## 54. Add safe file operations
 
 Support copy, cut/move, paste, and drag-and-drop between Bibliothèque, folders, and other apps for supported files. Show progress and provide explicit conflict choices such as skip, keep both/rename, replace, or merge folders; never overwrite silently. Preserve source files on copy, require confirmation for moves/replacements, and keep library metadata, indexes, saved lists, and project references consistent after operations. Handle cross-volume moves and partial failures with clear recovery. Test conflicts, cancellation, external drag/drop, and metadata consistency.

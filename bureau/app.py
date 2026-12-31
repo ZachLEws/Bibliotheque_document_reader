@@ -43,7 +43,7 @@ from .dialogs import ImportDialog, NewFileDialog
 from .printing import page_image, print_files, progress
 from .filters import FilterBar, clean_mark, clean_view, doc_marks, marks, marks_title
 from .view import View
-from . import actions, appearance, batch_dialog, cards, cleanup_dialog, duplicates, exports, filetypes, globalsearch, groups, guide, health_dialog, hotkey, lifecycle, modes, programmer, project_dialog, quickview, reading, rename, rename_dialog, reveal, route_dialogs, shell, sources, trackers, tutorial
+from . import actions, appearance, batch_dialog, cards, cleanup_dialog, duplicates, exports, filetypes, globalsearch, groups, guide, health_dialog, hotkey, lifecycle, modes, programmer, project_dialog, quickview, reading, rename, rename_dialog, reveal, route_dialogs, shell, sources, trackers, tutorial, watching
 
 ZIP_LIMIT = 2 * 1024 ** 3  # total size of a shared ZIP once unpacked
 
@@ -74,7 +74,7 @@ class Library(QWidget):
         self.project_windows = {}  # path: (process, when it was started)
         self.lib = lib = Path(os.path.realpath(self.project["folder"] if self.project else Path.home())) if self.home else \
             next(p for p in root.iterdir() if nfc(p.name) == nfc("bibliothèque"))
-        self.home_found, self.home_folders, self.home_scan, self.home_ready, self.home_at = {}, set(), None, False, 0
+        self.home_found, self.home_folders, self.home_scan, self.home_ready = {}, set(), None, False
         self.home_within = {}  # files inside projects: only searching shows them
         self.home_errors = []
         self.level_folders = {}  # group: folder
@@ -114,10 +114,13 @@ class Library(QWidget):
         self.changes, self.languages = {}, {}  # of projects, in the Programmer workspace
         # entries outside the library folder, filled by a background scan
         self.external, self.offline, self.roots, self.source_scan = {}, set(), [], None
-        self.last_scan, self.scanned_at, self.auto_sources = None, 0, True
+        self.last_scan, self.auto_sources = None, True
+        # changes reported by the filesystem, and the reading of what changed
+        self.notifications, self.refreshing, self.generation = watching.Watcher(), None, 0
+        self.lib_found, self.lib_folders = None, set()
         # the Programmer workspace also lists the projects of the whole user folder, where they are
         self.discovers = self.programmer and not self.home and not self.project
-        self.discovered, self.project_scan, self.searched_at = {}, None, 0
+        self.discovered, self.project_scan = {}, None
         if self.discovers:  # the last search, shown at once
             self.discovered = {key: tuple(values) for key, values in
                                json.loads(self.settings.value("found_projects", "{}")).items() if os.path.isdir(key)}
@@ -302,6 +305,9 @@ class Library(QWidget):
                 source_layout.addWidget(button)
         self.source_row.hide()
         layout.addWidget(self.source_row)
+        self.watch_label = QLabel(textFormat=Qt.PlainText, wordWrap=True)
+        self.watch_label.hide()
+        layout.addWidget(self.watch_label)
         self.source_timer = QTimer(self, interval=200, timeout=self.poll_sources)
         self.home_timer = QTimer(self, interval=200, timeout=self.poll_home)
         self.project_timer = QTimer(self, interval=200, timeout=self.poll_projects)
@@ -329,6 +335,7 @@ class Library(QWidget):
         layout.addLayout(tools)
         self.setAcceptDrops(True)
         self.search.setAcceptDrops(False)
+        self.sync_watches()  # before the first reading, so that no change falls in between
         if self.home:
             self.start_home_scan()
         self.delay = QTimer(self, singleShot=True, interval=200, timeout=self.refresh)
@@ -369,6 +376,8 @@ class Library(QWidget):
         self.collector.start()
         self.watcher = QTimer(self, interval=5000, timeout=self.check_folder)
         self.watcher.start()
+        self.watch_timer = QTimer(self, interval=200, timeout=self.pump_watch)
+        self.watch_timer.start()
         self.start_source_scan()
         if self.discovers:
             self.start_project_scan()
@@ -465,12 +474,17 @@ class Library(QWidget):
         self.retry, self.reported = {}, set()
         self.saved = time.monotonic()
 
-    def signature(self):
+    def signature(self, cached=False):
+        """What is listed now. cached: the library folder is not walked again; what was
+        reported about it since the last walk has already been put into the lists."""
         if self.home:  # listed in the background: walking the whole user folder takes seconds
             folders, found = set(self.home_folders), {**self.home_within, **self.home_found}
+        elif cached and self.lib_found is not None:
+            folders, found = set(self.lib_folders), dict(self.lib_found)
         else:
             folders = set()
             found = filetypes.scan(self.lib, self.skipped_entry, folders=folders)
+            self.lib_found, self.lib_folders = dict(found), set(folders)
         found.update((key, values[:4]) for key, values in self.external.items())
         if self.programmer:
             for key, (mtime, size, added, kind) in list(found.items()):
@@ -484,6 +498,7 @@ class Library(QWidget):
     def start_home_scan(self):
         if self.home_scan:
             self.home_scan.cancel()
+        self.generation += 1
         self.home_scan = sources.HomeScan(self.lib, [self.root]).start()
         self.source_row.setVisible(True)
         self.source_button.setText("Annuler")
@@ -499,7 +514,7 @@ class Library(QWidget):
                 self.source_label.setText(f"Analyse du dossier… {scan.count} élément(s)")
             return
         self.home_timer.stop()
-        self.home_scan, self.home_at = None, time.monotonic()
+        self.home_scan = None
         self.source_button.setText("Actualiser")
         if scan.cancelled.is_set() or scan.failed:  # a partial list would look like deleted files
             return self.source_label.setText("Analyse annulée" if not scan.failed else "Dossier illisible")
@@ -526,6 +541,7 @@ class Library(QWidget):
         if self.project_scan:
             self.project_scan.cancel()
         skip = [self.root, *workspaces.other_roots()]
+        self.generation += 1
         self.project_scan = sources.ProjectScan(sources.user_folder(), skip).start()
         self.project_row("Recherche des projets…", "Annuler")
         self.project_timer.start()
@@ -541,7 +557,7 @@ class Library(QWidget):
         if scan.running:
             return self.project_row(f"Recherche des projets… {scan.count} élément(s)", "Annuler")
         self.project_timer.stop()
-        self.project_scan, self.searched_at = None, time.monotonic()
+        self.project_scan = None
         if scan.cancelled.is_set() or scan.failed:  # keep what the last search found
             return self.project_row("Recherche des projets interrompue", "Actualiser")
         self.project_row(f"{len(scan.found)} projet(s) trouvé(s) dans {scan.home}", "Actualiser")
@@ -878,6 +894,7 @@ class Library(QWidget):
             self.source_scan = None
             self.source_timer.stop()
         self.roots = sources.resolve_roots(CFG["scope"], CFG["folders"], self.root, self.lib)
+        self.sync_watches()
         kept = {key: values for key, values in self.external.items() if values[4] in self.roots}
         if len(kept) != len(self.external):  # a narrower scope applies at once
             self.show_sources(kept)
@@ -885,6 +902,7 @@ class Library(QWidget):
             self.last_scan = None
             return self.source_row.setVisible(self.discovers)
         skip = [self.root, *workspaces.other_roots()]  # our own data, other workspaces and users
+        self.generation += 1
         self.source_scan = sources.SourceScan(self.roots, self.lib, skip).start()
         self.source_row.show()
         self.source_button.setText("Annuler")
@@ -893,6 +911,8 @@ class Library(QWidget):
         self.source_timer.start()
 
     def toggle_source_scan(self):
+        if self.refreshing:
+            self.refreshing.cancel()  # its changes are kept for later
         if self.home:
             self.auto_sources = not self.home_scan
             return self.home_scan.cancel() if self.home_scan else self.start_home_scan()
@@ -911,7 +931,7 @@ class Library(QWidget):
         if scan.running:
             return self.source_label.setText(f"Analyse des dossiers… {scan.count} élément(s)")
         self.source_timer.stop()
-        self.source_scan, self.last_scan, self.scanned_at = None, scan, time.monotonic()
+        self.source_scan, self.last_scan = None, scan
         stopped = scan.cancelled.is_set()
         # keep what a stopped scan did not reach, and what is temporarily unreadable
         found = {key: values for key, values in self.external.items()
@@ -946,6 +966,119 @@ class Library(QWidget):
         self.scan()
         self.redraw()
 
+    # --- changes reported by the filesystem ------------------------------------
+    def sync_watches(self):
+        """Follow the folders that are listed now."""
+        data = [self.root, *workspaces.other_roots()]
+        if self.home:
+            wanted = {"home": (self.lib, True, [self.root])}
+        else:
+            wanted = {"library": (self.lib, False, [])}
+            for root in self.roots:  # the library and nested roots are followed on their own
+                nested = [x for x in self.roots if x != root and sources.inside(x, root)]
+                wanted["source", root] = root, True, [*data, self.lib, *nested]
+            if self.discovers:
+                wanted["projects"] = sources.user_folder(), True, data
+        self.watched_skips = {name: skip for name, (_, _, skip) in wanted.items()}
+        self.notifications.set(wanted)
+        self.show_watch_note()
+
+    def show_watch_note(self):
+        lines = [f"{path} : {reason}" + (" (fichiers conservés)" if reason == "dossier inaccessible" else "")
+                 for path, reason in self.notifications.unwatched()]
+        self.watch_label.setText("Actualisation périodique seulement — " + " · ".join(lines))
+        self.watch_label.setVisible(bool(lines))
+
+    def reading(self, kind):
+        """True while the folders of this kind are being read as a whole."""
+        return bool({"home": self.home_scan, "source": self.source_scan, "projects": self.project_scan}.get(kind))
+
+    def pump_watch(self):
+        """Apply what was read, then read what changed since."""
+        if self.notifications.check():
+            self.show_watch_note()
+        if self.refreshing:
+            if self.refreshing.running:
+                return
+            self.apply_refresh()
+        jobs = []
+        for name, folder in list(self.notifications.folders.items()):
+            kind = name if isinstance(name, str) else name[0]
+            if self.reading(kind) or kind != "library" and not self.auto_sources:
+                continue  # the changes wait
+            # large folders are not read as a whole again and again
+            paths = folder.take(30 if kind in ("library", "source") else watching.POLL)
+            if not paths or kind == "library" and not folder.observer:  # then check_folder reads it
+                continue
+            if watching.EVERYTHING in paths and kind == "home":
+                self.start_home_scan()
+            elif watching.EVERYTHING in paths and kind == "projects":
+                self.start_project_scan()
+            else:
+                jobs.append((name, folder.path, paths, sources.read_options(kind, self.watched_skips[name])))
+        if jobs:
+            self.refreshing, self.refresh_generation = watching.Refresh(jobs).start(), self.generation
+
+    def apply_refresh(self):
+        """Put what changed into the lists of entries; the index then follows."""
+        refresh, self.refreshing = self.refreshing, None
+        def listed():
+            return (self.lib_found, self.lib_folders, self.external, self.offline,
+                    *((self.home_found, self.home_folders, self.home_within) if self.home else ()))
+        before = listed()  # each is replaced, never changed in place, except offline
+        before = (*before[:3], set(self.offline), *before[4:])
+        external, merge = self.external, watching.merge
+        for patch in refresh.patches:
+            folder = self.notifications.folders.get(patch.name)
+            if not folder:  # no longer listed
+                continue
+            kind = patch.name if isinstance(patch.name, str) else patch.name[0]
+            if refresh.cancelled.is_set() or self.reading(kind) or self.refresh_generation != self.generation:
+                folder.requeue(patch.paths)  # stale: read again afterwards
+                continue
+            for path, error in patch.errors:
+                self.skipped_entry(path, error)
+            if patch.failed:  # unplugged, perhaps: nothing is removed
+                continue
+            covered, kept = patch.covered, patch.unreadable
+            prefix = Path(patch.path).as_posix().rstrip("/") + "/"
+            if kind == "library" and self.lib_found is not None:
+                self.lib_found = merge(self.lib_found, covered, patch.found, kept)
+                self.lib_folders = set(merge(dict.fromkeys(self.lib_folders), covered, dict.fromkeys(patch.folders), kept))
+            elif kind == "home" and self.home_ready:
+                self.home_found = merge(self.home_found, covered, patch.found, kept)
+                self.home_folders = set(merge(dict.fromkeys(self.home_folders), covered,
+                                              dict.fromkeys(patch.folders), kept))
+                self.home_within = merge(self.home_within, patch.inside_covered, patch.inside, kept)
+                self.offline = set(merge(dict.fromkeys(self.offline), patch.inside_covered,
+                                         dict.fromkeys(map(nfc, patch.offline)), kept))
+            elif kind == "source":
+                mine = {key[len(prefix):]: values[:4] for key, values in external.items()
+                        if values[4] == patch.path and key.startswith(prefix)}
+                external = {key: values for key, values in external.items()
+                            if not (values[4] == patch.path and key.startswith(prefix))}
+                external.update((prefix + key, (*values, patch.path))
+                                for key, values in merge(mine, covered, patch.found, kept).items())
+                marked = {key[len(prefix):] for key in self.offline if key.startswith(nfc(prefix))}
+                self.offline -= {nfc(prefix) + key for key in marked}
+                self.offline |= {nfc(prefix + key) for key in
+                                 merge(dict.fromkeys(marked), covered, dict.fromkeys(patch.offline), kept)}
+                if self.last_scan:
+                    self.last_scan.refreshed(patch.path, covered, patch.errors)
+            elif kind == "projects":
+                mine = {key[len(prefix):]: values for key, values in self.discovered.items() if key.startswith(prefix)}
+                new = {key: (*values, str((Path(patch.path) / key).parent))
+                       for key, values in patch.found.items() if values[3] == filetypes.PROJECT}
+                found = {prefix + key: values for key, values in merge(mine, covered, new, kept).items()}
+                if found != self.discovered:
+                    external = {**found, **{key: values for key, values in external.items()
+                                            if key not in self.discovered or values[4] in self.roots}}
+                    self.discovered = found
+                    self.settings.setValue("found_projects", json.dumps(found))
+        self.external = external
+        if listed() != before:  # most reports change nothing that is listed
+            self.check_folder()
+
     def skipped_entry(self, path, error):
         if path not in self.unreadable:
             self.unreadable.add(path)
@@ -964,26 +1097,21 @@ class Library(QWidget):
             return self.painter_pool.submit(*args)
 
     def check_folder(self):
-        if self.home and self.auto_sources and not self.home_scan and time.monotonic() - self.home_at > 300:
-            self.start_home_scan()
-        if self.discovers and self.auto_sources and not self.project_scan and time.monotonic() - self.searched_at > 300:
-            self.start_project_scan()
-        if self.roots and self.auto_sources and not self.source_scan and time.monotonic() - self.scanned_at > 300:
-            self.start_source_scan()
         for key in list(self.retry):
             self.submit(self.retry.pop(key), "retry after locked file")
         try:
-            if self.signature() != self.seen:
+            cached = self.notifications.watching("library")  # its changes are reported
+            if self.signature(cached) != self.seen:
                 self.tries.clear()
                 self.no_picture.clear()
                 self.project_cards.clear()
-                self.scan()
+                self.scan(cached)
                 self.redraw()
         except OSError:
             pass  # file being moved: try again at the next tick
 
-    def scan(self):
-        seen, meta = self.signature(), {}
+    def scan(self, cached=False):
+        seen, meta = self.signature(cached), {}
         try:
             for v in json.loads((self.root / "index.json").read_text(encoding="utf-8")).values():
                 if isinstance(v, dict):
@@ -4133,6 +4261,10 @@ class Library(QWidget):
                             ("geometry", self.saveGeometry()), ("query", self.search.text()), ("panel", "1" if panel_shown else "0"), ("opens", json.dumps(self.opens)), ("filters", json.dumps(self.filters.state()))):
             self.settings.setValue(name, value)
         self.watcher.stop()
+        self.watch_timer.stop()
+        self.notifications.stop()
+        if self.refreshing:
+            self.refreshing.cancel()
         self.source_timer.stop()
         if self.source_scan:
             self.source_scan.cancel()

@@ -131,6 +131,20 @@ def vscode_command(folder):
     return [found, str(folder)] if found else None
 
 
+def read_options(kind, skip=()):
+    """How filetypes.scan reads a folder of this kind ("library", "home", "source" or
+    "projects"), the same as when it is read as a whole."""
+    if kind == "library":
+        return {}
+    options = {"broad": True, "skip": {os.path.normcase(canonical(folder)) for folder in skip}}
+    if kind == "home":
+        options.update(everything=True, closed=CLOSED_FOLDERS, never_project=SYSTEM_FOLDERS,
+                       projects={**options, "closed": PROJECT_DEPENDENCIES, "detect": False})
+    elif kind == "projects":
+        options.update(closed=CLOSED_FOLDERS, never_project=SYSTEM_FOLDERS | {"onedrive"})
+    return options
+
+
 class HomeScan:
     """Every folder and file of the user's home folder, listed on a thread."""
     def __init__(self, home, skip=()):
@@ -252,6 +266,13 @@ class SourceScan:
     def unreadable(self, path):
         """True if something on the way to this path could not be read."""
         return any(inside(path, bad) for bad, _ in self.errors)
+
+    def refreshed(self, root, covered, errors):
+        """Parts of a root were read again since the scan: they count as scanned."""
+        parts = [os.path.normpath(os.path.join(root, part)) for part in covered]
+        self.errors = [x for x in self.errors if not any(inside(os.path.normpath(x[0]), p) for p in parts)] + errors
+        if root not in self.done:
+            self.done.append(root)
 
     def confirmed_missing(self, key):
         """True only if a completed scan covered this file and it is no longer there."""

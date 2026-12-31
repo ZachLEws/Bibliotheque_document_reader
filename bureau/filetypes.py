@@ -86,7 +86,7 @@ def is_hidden(info):
 
 
 def scan(library, on_error=None, *, broad=False, visited=None, skip=(), cancelled=None, progress=None, offline=None, folders=None,
-         everything=False, closed=(), never_project=(), detect=True):
+         everything=False, closed=(), never_project=(), detect=True, under="", covered=None):
     """{relative path: (mtime_ns, size, added, kind)} of the entries under the library folder.
     A project folder is one entry and is not entered; other folders are. The library folder
     itself is never a project. Raises OSError only if the library folder can't be listed;
@@ -100,7 +100,11 @@ def scan(library, on_error=None, *, broad=False, visited=None, skip=(), cancelle
 
     everything: also list files of unknown types, as "other". closed: folder names that are
     listed in folders but not entered. never_project: top folder names that are never projects.
-    detect=False enters projects like any folder."""
+    detect=False enters projects like any folder.
+
+    under: a relative path ("/" separated): only it is read, with the same rules as in a full
+    scan. covered, a list, receives the part of the tree that the result describes: under, or
+    the folder on the way to it that is missing, excluded or a project."""
     found = {}
     visited = set() if visited is None else visited
 
@@ -111,62 +115,90 @@ def scan(library, on_error=None, *, broad=False, visited=None, skip=(), cancelle
         if on_error:
             on_error(path, error)
 
+    def visit(entry, prefix, real):
+        """Record one entry. For a folder to be entered: (its entries, its real path)."""
+        relative = prefix + entry.name
+        try:
+            entry.name.encode("utf-8")  # a name that can't be stored raises ValueError
+            if broad and is_hidden(entry.stat(follow_symlinks=False)):
+                return
+            if entry.is_dir():
+                if ignored_folder(entry.name) or broad and entry.name.casefold() in BROAD_IGNORED_FOLDERS:
+                    return
+                # links and junctions are not followed: they can loop or leave the library
+                target = os.path.realpath(entry.path)
+                if os.path.normcase(target) != os.path.normcase(os.path.join(real, entry.name)):
+                    return
+                if os.path.normcase(target) in visited or os.path.normcase(target) in skip:
+                    return
+                visited.add(os.path.normcase(target))
+                if entry.name.casefold() in closed:
+                    if folders is not None:
+                        folders.add(relative)
+                    return
+                with os.scandir(entry.path) as listing:
+                    inside = list(listing)
+                top_folder = not prefix and entry.name.casefold() in never_project
+                if detect and not top_folder and has_project_marker(x.name for x in inside):
+                    info = os.stat(entry.path)
+                    found[relative] = info.st_mtime_ns, 0, added(info), PROJECT
+                    if progress:
+                        progress()
+                    return
+                if folders is not None:
+                    folders.add(relative)
+                return inside, target
+            kind = kind_of(entry.name)
+            if broad and (entry.name.startswith(".") or entry.name.endswith("~")):
+                return
+            if (everything and not kind and not entry.name.startswith((".", "~$"))
+                    and entry.name.lower() not in IGNORED_FILES):
+                kind = "other"
+            if kind and entry.is_file():
+                info = entry.stat()
+                found[relative] = info.st_mtime_ns, info.st_size, added(info), kind
+                if offline is not None and getattr(info, "st_file_attributes", 0) & ONLINE_ONLY:
+                    offline.add(relative)
+                if progress:
+                    progress()
+        except (OSError, ValueError) as error:
+            skipped(entry.path, error)
+
     def walk(entries, prefix, real):
         for entry in entries:
             if cancelled and cancelled():
                 return
-            relative = prefix + entry.name
-            try:
-                entry.name.encode("utf-8")  # a name that can't be stored raises ValueError
-                if broad and is_hidden(entry.stat(follow_symlinks=False)):
-                    continue
-                if entry.is_dir():
-                    if ignored_folder(entry.name) or broad and entry.name.casefold() in BROAD_IGNORED_FOLDERS:
-                        continue
-                    # links and junctions are not followed: they can loop or leave the library
-                    target = os.path.realpath(entry.path)
-                    if os.path.normcase(target) != os.path.normcase(os.path.join(real, entry.name)):
-                        continue
-                    if os.path.normcase(target) in visited or os.path.normcase(target) in skip:
-                        continue
-                    visited.add(os.path.normcase(target))
-                    if entry.name.casefold() in closed:
-                        if folders is not None:
-                            folders.add(relative)
-                        continue
-                    with os.scandir(entry.path) as listing:
-                        inside = list(listing)
-                    top_folder = not prefix and entry.name.casefold() in never_project
-                    if detect and not top_folder and has_project_marker(x.name for x in inside):
-                        info = os.stat(entry.path)
-                        found[relative] = info.st_mtime_ns, 0, added(info), PROJECT
-                        if progress:
-                            progress()
-                    else:
-                        if folders is not None:
-                            folders.add(relative)
-                        walk(inside, relative + "/", target)
-                else:
-                    kind = kind_of(entry.name)
-                    if broad and (entry.name.startswith(".") or entry.name.endswith("~")):
-                        continue
-                    if (everything and not kind and not entry.name.startswith((".", "~$"))
-                            and entry.name.lower() not in IGNORED_FILES):
-                        kind = "other"
-                    if kind and entry.is_file():
-                        info = entry.stat()
-                        found[relative] = info.st_mtime_ns, info.st_size, added(info), kind
-                        if offline is not None and getattr(info, "st_file_attributes", 0) & ONLINE_ONLY:
-                            offline.add(relative)
-                        if progress:
-                            progress()
-            except (OSError, ValueError) as error:
-                skipped(entry.path, error)
+            folder = visit(entry, prefix, real)
+            if folder:
+                walk(folder[0], prefix + entry.name + "/", folder[1])
+
+    def descend(real):
+        """Go down to `under`, then walk it."""
+        parts, prefix, listed = under.split("/"), "", real
+        with os.scandir(real) as listing:  # raises if the library folder is gone
+            entries = list(listing)
+        for n, part in enumerate(parts):
+            entry = next((x for x in entries if os.path.normcase(x.name) == os.path.normcase(part)), None)
+            covered.append(prefix + (entry.name if entry else part))
+            if entry is None:
+                return
+            if n == len(parts) - 1:
+                return walk([entry], prefix, listed)
+            folder = visit(entry, prefix, listed)
+            if not folder:
+                return
+            covered.pop()
+            prefix, (entries, listed) = prefix + entry.name + "/", folder
 
     real = os.path.realpath(library)
     if os.path.normcase(real) in visited:
         return found
     visited.add(os.path.normcase(real))
+    covered = [] if covered is None else covered
+    if under:
+        descend(real)
+        return found
+    covered.append("")
     with os.scandir(library) as listing:
         top = list(listing)
     walk(top, "", real)

@@ -72,6 +72,20 @@ are scanned. A subfolder containing `.git`, `.vscode`, `pyproject.toml`,
 project. Dependency, build, cache and version-control folders are skipped, and
 links to other folders are not followed.
 
+## How changes are noticed
+
+New, changed, renamed and deleted files are picked up from filesystem
+notifications (the `watchdog` package), and only the paths reported are read
+again. A whole folder is read again only when notifications were lost, after it
+reconnects, and every 30 minutes as a safety net.
+
+Network shares, removable and optical drives (on macOS, anything under
+`/Volumes`) are not watched, since watching would hold a removable drive open.
+They are read every 5 minutes instead (the library folder every 5 seconds), and
+the window says which folders are in that case. The same applies if a watch
+can't be set up or `watchdog` is not installed. A folder that is unplugged or
+unreachable keeps its files and index.
+
 OCR applies to scanned PDFs and to images; the
 built-in viewer and PDF tools apply to PDFs only. A project opens in a window of its own.
 
