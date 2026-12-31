@@ -42,7 +42,7 @@ from .dialogs import ImportDialog, NewFileDialog
 from .printing import page_image, print_files, progress
 from .filters import FilterBar, clean_mark, clean_view, doc_marks, marks, marks_title
 from .view import View
-from . import actions, appearance, batch_dialog, cards, duplicates, exports, filetypes, groups, guide, health_dialog, lifecycle, modes, programmer, project_dialog, quickview, rename, rename_dialog, route_dialogs, shell, sources, trackers, tutorial
+from . import actions, appearance, batch_dialog, cards, duplicates, exports, filetypes, groups, guide, health_dialog, lifecycle, modes, programmer, project_dialog, quickview, reading, rename, rename_dialog, route_dialogs, shell, sources, trackers, tutorial
 
 ZIP_LIMIT = 2 * 1024 ** 3  # total size of a shared ZIP once unpacked
 
@@ -105,6 +105,7 @@ class Library(QWidget):
         self.ocr_checked, self.shown_ids = {}, []
         self.synonyms, self.similarity = search.Synonyms(root), None
         self.bookmarks, self.viewers, self.preview_window = Bookmarks(root), {}, None
+        self.readers = {}  # reading views, one per document
         self.tracked = trackers.Store(root)
         self.unreadable = set()
         self.programmer = programmer.active()
@@ -675,6 +676,7 @@ class Library(QWidget):
         self.favs = set(swap(self.favs))
         self.recent = swap(self.recent)
         self.opens = rename(self.opens)
+        reading.follow(self.settings, key)
         self.lists = {name: swap(values) for name, values in self.lists.items()}
         self.copies = {name: rename(counts) for name, counts in self.copies.items()}
         for week in self.planner.values():
@@ -699,9 +701,11 @@ class Library(QWidget):
         self.offline = {key(k) for k in self.offline}
 
     def close_viewers(self, keys):
-        for k in keys:
-            if k in self.viewers:
-                self.viewers[k].done(0)
+        """The PDF viewers and reading views of these entries."""
+        for k in set(keys):
+            for windows in (self.viewers, self.readers):
+                if k in windows:
+                    windows[k].done(0)
 
     def ask_rename(self, key, parent):
         d = self.docs[self.number[key]]
@@ -736,7 +740,7 @@ class Library(QWidget):
             new = f"{old.rpartition('/')[0]}/{name}" if "/" in old else name
 
         renamed = groups.under(nfc(old), nfc(new))  # a project also takes the files inside it
-        self.close_viewers([k for k in self.viewers if renamed(k) != k])
+        self.close_viewers([k for k in (*self.viewers, *self.readers) if renamed(k) != k])
         try:
             groups.move(self.root, self.lib, old, new, renamed)
             saved = self.root / "modifications.json"
@@ -786,7 +790,7 @@ class Library(QWidget):
         leaf = name if FOLDERS["literal"] else " ".join(name.split())
         new_level = above_level + SEP + leaf if above_level else leaf
         key, group = groups.under(nfc(old), nfc(new)), groups.under(level, new_level, SEP)
-        self.close_viewers([k for k in self.viewers if key(k) != k])
+        self.close_viewers([k for k in (*self.viewers, *self.readers) if key(k) != k])
         try:
             groups.move(self.root, self.lib, old, new, key, group)
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
@@ -1083,9 +1087,7 @@ class Library(QWidget):
             return
         failed = []
         for d, old, new in moves:
-            viewer = self.viewers.get(d["key"])
-            if viewer:
-                viewer.done(0)
+            self.close_viewers([d["key"]])
             try:
                 groups.move(self.root, self.lib, old, new)
             except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
@@ -4001,6 +4003,8 @@ class Library(QWidget):
         for viewer in list(self.viewers.values()):
             viewer.close()
             viewer.done(0)  # also when it was never shown
+        for window in list(self.readers.values()):
+            window.done(0)  # stops the voice and keeps the position
         if self.planner_window:
             self.planner_window.close()
             self.planner_window.deleteLater()  # it has no parent to be destroyed with

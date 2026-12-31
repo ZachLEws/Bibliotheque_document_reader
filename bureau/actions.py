@@ -3,7 +3,7 @@ the Planner: open, quick preview, open with, project or file only, copy the path
 # Path from repository root: bureau/actions.py
 from pathlib import Path
 
-from . import (compare, editor, filetypes, indexing, modes, programmer, quickview, richdoc, richeditor, route_dialogs, routes,
+from . import (compare, editor, filetypes, indexing, modes, programmer, quickview, reader, reading, richdoc, richeditor, route_dialogs, routes,
                sheeteditor, sheets, slideeditor, slides,
                textfile, zipbrowser)
 from ._qt import QApplication, QDesktopServices, QFileDialog, QHBoxLayout, QMenu, QMessageBox, QPushButton, QUrl, QWidget
@@ -32,6 +32,17 @@ def quick_preview(library, key, parent=None):
     library.quick = quickview.QuickView(parent or library, library, library.docs[i])
     bring_to_front(library.quick)
     return library.quick
+
+
+def read_entry(library, i):
+    """The reading view of an entry, the same window if it is already open."""
+    doc = library.docs[i]
+    window = library.readers.get(doc["key"])
+    if not window:
+        library.record_open(doc["key"])
+        window = library.readers[doc["key"]] = reader.Reader(library, doc)
+    bring_to_front(window)
+    return window
 
 
 def open_in_editor(library, key, path, line=1, parent=None):
@@ -281,6 +292,11 @@ def add_actions(menu, library, i, chosen, parent):
         return lambda *_: key in library.number and run(library.number[key])
     menu.addAction("Ouvrir", act(lambda n: open_entry(library, n)))
     menu.addAction("Aperçu rapide\tEspace", act(lambda n: quick_preview(library, key, parent)))
+    if doc["kind"] != filetypes.PROJECT:
+        if reading.supported(doc["path"], doc["kind"]):
+            menu.addAction("Lire sans distraction", act(lambda n: read_entry(library, n)))
+        else:
+            menu.addAction("Lire sans distraction (format non pris en charge)").setEnabled(False)
     if doc["kind"] != filetypes.PROJECT and Path(doc["path"]).suffix.lower() == ".zip":
         menu.addAction("Parcourir l’archive…", act(lambda n: (
             library.record_open(key), browse_archive(library, library.docs[n], parent))))

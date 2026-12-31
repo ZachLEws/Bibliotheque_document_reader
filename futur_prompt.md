@@ -1,7 +1,3 @@
-## 41. Add reading mode and text-to-speech
-
-Add a distraction-free reading view for supported text-based documents and PDFs, with adjustable text size, line spacing, and optional text-to-speech using an available local/system voice. Let users pause/resume speech and remember the last reading position per file. Preserve normal preview and external-open behavior, and do not send document text to an online service. Clearly handle scanned PDFs without OCR text and unsupported formats. Test navigation, resume position, speech unavailable, and unchanged source files.
-
 ## 42. Search text inside images
 
 Extend indexing to OCR supported images and screenshots so their visible text can be found through library search. Keep image files unchanged, store OCR text in the app's index, and show the matching image region when available. Reuse existing OCR infrastructure and language settings where possible; make missing OCR dependencies explicit. Apply size limits and incremental indexing, and test image text matches, unreadable/large images, OCR absence, and index cleanup.

@@ -193,6 +193,29 @@ of Word, PowerPoint, Excel, OpenDocument and EPUB files. It shows the location,
 modified date, size, tags and notes, and never changes a file. Links and pictures
 in Markdown are not loaded.
 
+### Reading view and reading aloud
+
+**Lire sans distraction**, in the menu of a document, shows its text alone in a
+window of its own: PDFs page by page, and text, code, Markdown, Word,
+OpenDocument, RTF and the other formats whose text the app can read. Layout,
+pictures and tables of the original are not reproduced. Text size (**A−**, **A+**,
+Ctrl+wheel), line spacing and full screen (F11, Escape to leave) are remembered,
+and each file reopens where it was left. Renaming or moving it in the app keeps
+that place.
+
+**Lire à voix haute** (Ctrl+L) reads with a voice installed on the computer,
+sentence by sentence, from the place shown or clicked; it can be paused, resumed
+and stopped. No online service receives the text. Without a local voice the
+button is disabled and reading on screen still works (on Windows, voices are added
+in **Paramètres › Heure et langue › Voix**; on Linux, Speech Dispatcher or Flite
+is needed).
+
+A scanned PDF is readable only if its text was recognised while indexing (OCR,
+which needs Tesseract); otherwise the window says so. Images, older Office formats,
+media, archives and projects are not supported. The view only reads files, and
+**Ouvrir** and the previews work as before. Very long text documents are cut at
+400,000 characters, and the window says when this happens.
+
 ### Small edits
 
 « Nouveau groupe » sits beside « Nouveau fichier » in the toolbar. Right-click a
