@@ -76,8 +76,6 @@ Let users make small changes to code, plain text, Markdown, CSV, and JSON inside
 
 Protect edits: preserve encoding and line endings where possible, save atomically, detect when a file changed externally, and ask before overwriting. Warn about unsaved changes and offer Save As and a safe recovery/backup path. Keep editing optional; files should still open in their configured external app. Test a one-line code edit, cancel/unsaved flows, external-change conflicts, and reopening the saved file.
 
-~~
-
 ## 14. Add in-app editing for word-processing documents
 
 Add basic editing inside Bibliothèque for DOCX, ODT, and RTF so users can make small text and formatting changes without opening Word or another office app. Support legacy DOC files only if they can be edited safely; otherwise identify them as read-only and offer the external-app route. Use a format-aware implementation that preserves document structure, common styles, paragraphs, and tables. Do not silently flatten a document or discard unsupported formatting.
@@ -104,84 +102,92 @@ Make Bibliothèque useful alongside the file explorer people already use. Add an
 
 Installation and removal must be safe and reversible: request consent before registering shell actions, never change the user's default file associations, and explain how to disable or uninstall the integration. Handle unavailable platform features clearly. Test path quoting, cancellation, and operation when integration is not installed.
 
+~~
+
 ## 19. Make first-run setup trustworthy and easy to adopt
 
 Polish the first-run experience around the core promise: search inside supported files, preview before opening, and organize safely. Explain which file types are supported and which features need optional dependencies such as converters, OCR, or a local model. Keep the app useful offline and make optional setup guidance clear. Coordinate first-run choices with the workspace mode and library-scope settings rather than adding duplicate controls.
 
 Never modify source files as part of indexing or preview. Test first-run defaults, offline operation, and behavior when optional dependencies are absent.
 
-## 20. Extend duplicate review across file types
+## 20. Add a skippable, repeatable first-launch tutorial
+
+On first launch, offer a short interactive tutorial that introduces the library, content search, preview/open/edit actions, organization, and relevant workspace features. Let users skip it at any point without blocking setup or changing their files. Persist completion so it does not appear on every launch, but add a clearly discoverable **Help → Show tutorial** or Settings action so users can start it again whenever they want. Include a way to restart the tutorial and make its steps adapt to available features and the selected interface mode.
+
+Coordinate with the existing first-run setup and Simple/Advanced/Custom mode prompts; do not duplicate their dialogs or force users to choose options twice. Make all steps keyboard-accessible and available in supported UI languages. Test first launch, skip, completion, reopening, restart, and behavior for upgraded users with existing settings.
+
+## 21. Extend duplicate review across file types
 
 Extend the existing duplicate finder, which currently detects byte-identical PDFs, to supported non-PDF files. Show locations, sizes, and potential space savings. Optionally flag likely near-duplicates using explainable comparisons, clearly separated from exact matches. Reuse the existing review and trash flow where possible; never delete, move, or overwrite files automatically, and ensure at least one copy remains. Test exact matches across formats, false positives, and cancellation.
 
-## 21. Compare file versions
+## 22. Compare file versions
 
 Extend the PDF viewer's existing side-by-side comparison to text and code files. Show line-level changes for text/code and retain current PDF comparison behavior; identify unsupported formats clearly. Never modify either source. Test identical files, changed content, and files with different page counts or encodings.
 
-## 22. Add a library health check
+## 23. Add a library health check
 
 Provide a report for missing or moved files, unreadable items, stale index entries, and files that could not be indexed. Where possible, offer a safe relink or re-index action with a preview and confirmation. Never remove metadata or search data merely because a file is temporarily unavailable; distinguish a scan error from a confirmed missing file. Test permission errors, moved files, and recovery without data loss.
 
-## 23. Extend similar-document suggestions to all formats
+## 24. Extend similar-document suggestions to all formats
 
 Extend the existing local similar-document feature beyond PDFs to the newly indexed file types and Project entries. Reuse its similarity scoring and shared-term explanations; do not add a second related-file engine. Let users inspect results and add selected items to an existing list without moving or copying files. Test non-PDF matches, explanations, and that suggestions never modify or automatically group files.
 
-## 24. Add safe batch metadata editing
+## 25. Add safe batch metadata editing
 
 Let users select multiple items and apply or remove categories, tags, and notes in one operation. Before saving, show which values will change; support undo or a clear reversal path. Keep metadata changes separate from file names and paths, preserve existing per-file overrides, and never alter file contents. Test mixed existing values, cancellation, and undo.
 
-## 25. Smartly reorganize a selected group or subgroup
+## 26. Smartly reorganize a selected group or subgroup
 
 Let the user select a group or subgroup and ask Bibliothèque to suggest a better organization of the items in that scope. Use available filenames, metadata, and indexed content to recommend existing subgroups or clearly named new subgroups. Show a warning explaining that suggestions may be wrong, list every affected item with its proposed destination and reason, and require confirmation before changing category metadata. Never move, rename, delete, or change file contents. Keep the operation undoable. Show another warning that doing that may change paths and make some apps unsuable.
 
 Before analyzing, check whether content indexing is complete for the selected items. If it is not, explain that content-based suggestions need indexing and offer a **Temporarily index this group/subgroup** button. On confirmation, index only items in the selected scope into an isolated temporary index, with progress and cancellation. Do not alter the permanent FTS index, `index.json`, or `modifications.json`; remove the temporary index and its temporary OCR data after the operation, including on cancellation or error. Reuse existing indexed data when it is complete. Test warnings, scoped indexing, cancellation/cleanup, suggestion review, and undo.
 
-## 26. Extend shareable list export to more formats
+## 27. Extend shareable list export to more formats
 
 Extend the existing ZIP list export/import, which currently packages PDFs and a list manifest, to supported non-PDF files and richer metadata. Include titles, filenames, tags/categories, and relevant notes in the manifest. Keep old ZIP lists importable. Never move or change originals; prevent accidental overwrite and clearly report files that could not be included. Test old-format compatibility, manifest contents, missing files, and overwrite cancellation.
 
-## 27. Improve accessibility and language support
+## 28. Improve accessibility and language support
 
 Make Bibliothèque usable with keyboard-only navigation and assistive technology. Audit the main library, search, preview/editors, dialogs, Settings, and Planner for logical tab order, visible focus, accessible names/states, screen-reader announcements, and shortcuts that do not conflict with text editing. Check contrast, font scaling, and layout at larger text sizes. Provide consistent French and English UI wording, including dialogs, errors, onboarding, and format-support messages; use the project's existing localization patterns or introduce a small maintainable approach if none exist.
 
 Do not change file or metadata behavior. Test key journeys by keyboard, validate accessible labels and focus behavior in representative widgets, and check both languages for missing or clipped text.
 
-## 28. Prepare a safe public release and beta feedback
+## 29. Prepare a safe public release and beta feedback
 
 Prepare Bibliothèque for people outside the development environment. Verify clean install, upgrade from an existing version with user data, and uninstall on each supported platform; uninstall must not remove user libraries or settings without explicit consent. Document system requirements, supported file formats, optional dependencies, known limitations, and safe backup/recovery steps. Check that release packages contain required resources and no development-only files or secrets.
 
 Add a simple, optional way to send feedback or report a problem. Keep it disabled unless the user initiates it, show exactly what will be shared, and exclude document contents, paths, and personal data by default. If diagnostics are attached, let users review them first and redact sensitive values. Test install/upgrade/uninstall scenarios, feedback cancellation, and privacy defaults.
 
-## 29. Add a read-only programmer project dashboard
+## 30. Add a read-only programmer project dashboard
 
 Give each detected Programmer project a home view showing its README, important manifests, recently changed files, detected languages/frameworks, and Git branch/status when Git metadata is available. Keep the dashboard informational: do not run project commands, modify repository files, or require Git to be installed. Handle missing, inaccessible, or non-Git project folders with clear fallbacks. Test projects with and without Git, missing README/manifests, and inaccessible paths.
 
-## 30. Add safe batch file renaming
+## 31. Add safe batch file renaming
 
 Let users preview and apply batch filename changes using simple patterns such as date, project name, or document title. Show old and proposed names, invalid names, duplicate/colliding destinations, and any effects on file extensions before confirmation. Never rename without explicit confirmation. Preserve file contents and update all affected metadata, indexes, saved lists, and references consistently; provide undo or a safe rollback if any rename fails. Keep this distinct from metadata-only editing. Test collisions, cancellation, partial failures, undo, and preservation of existing references.
 
-## 31. Add a file-type support center
+## 32. Add a file-type support center
 
 Add a searchable Settings/help view describing what Bibliothèque supports for each file type: indexing/search, preview, in-app editing, external opening, and printing/export. Clearly explain optional dependencies and their availability (for example OCR or office conversion), and provide setup guidance without installing anything automatically. Keep the support matrix in sync with actual capabilities and platform limitations; avoid claiming support when a feature is unavailable. Test representative formats and missing optional dependencies.
 
-## 32. Add a read-only Project TODO dashboard
+## 33. Add a read-only Project TODO dashboard
 
 For detected projects, collect `TODO` and `FIXME` comments from supported, indexed code files and show each item with project, file, line number, and a short excerpt. Selecting an item should open the file at that location through the configured editor route. Exclude dependency/build/VCS directories and binary or oversized files; do not modify code or run project commands. Make scanning incremental and handle encoding errors. Test comment extraction, line numbers, exclusions, large files, and missing/unreadable files.
 
-## 33. Add Simple/Advanced/Custom interface modes
+## 34. Add Simple/Advanced/Custom interface modes
 
 Add first-launch onboarding and a Settings selector for **Simple**, **Advanced**, and **Custom** UI modes. Simple should emphasize browsing, basic search, quick preview, and basic printing; Advanced exposes the full feature set; Custom lets users choose feature groups such as OCR, advanced search, Planner, detached windows, project/multi-format tools, routing, and advanced print/export.
 
 Apply visibility consistently to menus, toolbar, cards, Settings, detached windows, and Planner, with an obvious path back to Advanced. Changing modes must affect only interface visibility and ergonomics: never delete or alter indexes, metadata, overrides, or files. Migrate existing settings conservatively and test mode persistence and data preservation.
 
-## 34. Add basic, safe Git actions to projects
+## 35. Add basic, safe Git actions to projects
 
 When Git is available and a detected project contains a Git repository, offer a small Git panel for common actions: view status and diffs, inspect recent commits, fetch, pull, stage selected files, create a commit with a user-written message, and push. Keep the existing project dashboard read-only; put repository-changing actions in this separate, clearly labeled panel. Show the repository root, current branch, and exact files/changes involved before each action.
 
 Never run arbitrary project commands, expose credentials, stage or commit files without explicit user selection/confirmation, or force-push. Before pull or other actions that may conflict with local changes, warn and require confirmation; report conflicts without attempting risky automatic resolution. Use the user's configured Git authentication and do not store credentials. Handle missing Git, detached HEAD, conflicts, and remote errors clearly. Test actions in a temporary local repository, including uncommitted changes, cancelled operations, and failed push/pull; ensure no command runs against a non-Git folder.
 
-## 35. Run a cross-feature regression pass
+## 36. Run a cross-feature regression pass
 
-Review the completed file-explorer-helper work as one application. Run the relevant automated tests and build checks; fix only issues caused by these changes. Verify the essential user journeys: existing teacher PDF search/OCR/print, finding a non-PDF by content, previewing and editing a code file in-app, editing Word, spreadsheet, and presentation files without losing supported content, reviewing and undoing group-reorganization suggestions, temporary group indexing that cleans up without changing the permanent index, project dashboard and TODO navigation, safe batch rename with metadata/reference preservation, basic Git actions with confirmation and conflict handling, project-root launch, scope switching without data loss, and use of both Teacher and Programmer workspaces.
+Review the completed file-explorer-helper work as one application. Run the relevant automated tests and build checks; fix only issues caused by these changes. Verify the essential user journeys: first-launch tutorial skip and later reopen, existing teacher PDF search/OCR/print, finding a non-PDF by content, previewing and editing a code file in-app, editing Word, spreadsheet, and presentation files without losing supported content, reviewing and undoing group-reorganization suggestions, temporary group indexing that cleans up without changing the permanent index, project dashboard and TODO navigation, safe batch rename with metadata/reference preservation, basic Git actions with confirmation and conflict handling, project-root launch, scope switching without data loss, and use of both Teacher and Programmer workspaces.
 
 Report exactly what was tested, any failures that remain, and any optional system dependencies or limitations. Do not claim a feature works unless you exercised or tested it.

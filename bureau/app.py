@@ -41,7 +41,7 @@ from .dialogs import ImportDialog, NewFileDialog
 from .printing import page_image, print_files, progress
 from .filters import FilterBar, clean_mark, clean_view, doc_marks, marks, marks_title
 from .view import View
-from . import actions, appearance, cards, exports, filetypes, groups, lifecycle, modes, programmer, quickview, route_dialogs, sources, trackers
+from . import actions, appearance, cards, exports, filetypes, groups, lifecycle, modes, programmer, quickview, route_dialogs, shell, sources, trackers
 
 class Library(QWidget):
     def __init__(self, root):
@@ -67,7 +67,10 @@ class Library(QWidget):
         self.settings = workspaces.store_for()  # kept: closing saves into the user and space being left
         self.settings.setValue("root", str(root.resolve()))
         # the index of a whole user folder is large: it is only built once you agree
-        self.indexing = not self.home or bool(self.project) or self.settings.value("index_consent", "") == "always"
+        # a folder that is not a project can be huge: it is asked about too, above a few files
+        self.ask_above = 300 if self.project and self.project.get("plain") else 0
+        self.indexing = not self.home or bool(self.project and not self.project.get("plain")) \
+            or self.settings.value("index_consent", "") == "always"
         self.favs = set(json.loads(self.settings.value("favs", "[]")))
         self.recent = json.loads(self.settings.value("recent", "[]"))
         self.opened = set(json.loads(self.settings.value("opened", "[]")))
@@ -166,7 +169,7 @@ class Library(QWidget):
         if self.project:  # one folder only: nothing to switch to
             self.space.hide()
             self.user.hide()
-            self.setWindowTitle(f"Projet : {self.lib.name}")
+            self.setWindowTitle(f"{'Dossier' if self.project.get('plain') else 'Projet'} : {self.lib.name}")
             code = QPushButton("Ouvrir dans VS Code", autoDefault=False)
             code.setObjectName("primary")
             code.clicked.connect(lambda _: self.open_in_vscode(self.lib))
@@ -490,8 +493,11 @@ class Library(QWidget):
 
     def ask_indexing(self):
         count, size = self.index_estimate()
-        if not count:
-            self.indexing = True  # up to date: later changes are small
+        if count <= self.ask_above:  # up to date or small
+            self.indexing = True
+            if count:
+                self.scan()
+                self.redraw()
             return
         box = QMessageBox(QMessageBox.Question, "Indexation", self.index_warning(count, size) +
                           "\n\nSans index, la recherche trouve les noms mais pas le contenu des fichiers.", parent=self)
@@ -2747,6 +2753,10 @@ class Library(QWidget):
             if action in (self.show_duplicates, self.edit_synonyms):
                 extras.append((button, "search"))
         if not self.project:
+            explorer = QPushButton("Intégration à l’Explorateur de fichiers…", autoDefault=False)
+            explorer.clicked.connect(lambda _: shell.Integration(dialog).exec())
+            forms["Ouverture"].addRow(explorer)
+
             def to_all():
                 question = ("Donner à tous les espaces l’apparence affichée ici ?\n"
                             "Les réglages propres aux autres espaces seront retirés.")
@@ -2930,15 +2940,35 @@ class Library(QWidget):
         return bool(name) and filetypes.kind_of(name) is not None and Path(name).is_file()
 
     def dragEnterEvent(self, event):
-        if event.source() is None and any(self.importable(u.toLocalFile()) for u in event.mimeData().urls()):
+        if event.source() is None and any(u.isLocalFile() for u in event.mimeData().urls()):
             event.setDropAction(Qt.CopyAction)  # never move the original
             event.accept()
 
     def dropEvent(self, event):
-        paths = [Path(u.toLocalFile()) for u in event.mimeData().urls() if self.importable(u.toLocalFile())]
+        paths = [Path(u.toLocalFile()) for u in event.mimeData().urls() if u.isLocalFile()]
         event.setDropAction(Qt.CopyAction)
         event.accept()
-        QTimer.singleShot(0, self, lambda: self.ask_import(paths))  # let Explorer finish the drop
+        QTimer.singleShot(0, self, lambda: self.receive_drop(paths))  # let Explorer finish the drop
+
+    def receive_drop(self, paths):
+        """Supported files can be copied into the library. A folder is searched where it is."""
+        folders = [p for p in paths if p.is_dir()]
+        files = [p for p in paths if self.importable(str(p))]
+        refused = [p.name for p in paths if p not in folders and p not in files]
+        if refused:
+            QMessageBox.information(self, "Ajout", "Type de fichier non pris en charge :\n" + "\n".join(refused[:10]))
+        if files:
+            self.ask_import(files)
+        if not folders:
+            return
+        names = "\n".join(str(p) for p in folders[:3])
+        if len(folders) > 3:
+            return QMessageBox.information(self, "Dossiers", "Dépose au plus 3 dossiers à la fois.")
+        question = (f"Chercher dans :\n{names}\n\nRien n’est copié ni déplacé : chaque dossier s’ouvre "
+                    "dans une fenêtre de recherche temporaire.")
+        if QMessageBox.question(self, "Dossier", question) == QMessageBox.Yes:
+            for folder in folders:
+                self.open_project(folder)
 
     def new_file(self, level="autres"):
         """Create an empty file in a group, then edit it."""
@@ -3643,7 +3673,9 @@ def run_project(app, folder):
         data = Path(temp)
         (data / "bibliothèque").mkdir()
         (data / "index.json").write_text("{}", encoding="utf-8")
+        plain = not filetypes.has_project_marker(os.listdir(folder))
         workspaces.enter_project(folder, data)
+        workspaces.PROJECT["plain"] = plain
         app.window = window = open_window(data)
         window.resize(1000, 700)
         window.show()
@@ -3673,6 +3705,8 @@ def run():
         app.installEventFilter(app.wording)
         if len(sys.argv) > 2 and sys.argv[1] == "--project":
             sys.exit(run_project(app, Path(sys.argv[2])))
+        if len(sys.argv) > 1 and sys.argv[1] == "--shell":  # from Explorer's right-click menu
+            sys.exit(shell.run(app, sys.argv[2:], run_project))
         newcomer = modes.needs_onboarding()
         workspaces.first_launch()
         if newcomer:

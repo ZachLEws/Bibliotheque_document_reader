@@ -264,6 +264,34 @@ settings and files are left as they are. Indexing (OCR included) and the
 applications already chosen for a format keep working. A filter, or a header and
 footer, that is still in use stays visible so that it can be turned off.
 
+## Windows Explorer and drag-and-drop
+
+Settings › Ouverture › « Intégration à l’Explorateur de fichiers… » can add two
+entries to the right-click menu, after you confirm. They are off by default:
+
+- on files, **Aperçu avec Bibliothèque** shows them in a preview window. The
+  library is not opened, nothing is indexed or copied, and a script is never
+  run.
+- on a folder, **Rechercher avec Bibliothèque** opens it in a temporary search
+  window, like a project window. A folder that is not a project and has more
+  than 300 files to read asks before indexing their content; without it, search
+  finds names only. Closing the window stops the work and deletes its index.
+  Renaming in that window renames on disk.
+
+On Windows 11 the entries are under « Afficher plus d’options ». Explorer hides
+them when more than 15 items are selected. They are written for your Windows
+account only (`HKCU\Software\Classes`), need no administrator rights and change
+no default application or file association. To remove them, use « Désactiver »
+in the same window; uninstalling the installed Windows application removes them
+too. If you move the application, or a copy run from source, turn them on again.
+If the application was deleted without turning them off, delete the keys
+`Bibliotheque.Preview` (under `HKCU\Software\Classes\*\shell`) and
+`Bibliotheque.Search` (under `HKCU\Software\Classes\Directory\shell`).
+
+macOS and Linux have no right-click entry yet. Everywhere, you can drop files on
+the window to add copies to the library, or drop a folder to search it where it
+is, without copying anything.
+
 ## Appearance
 
 The settings of Settings › Apparence (theme, colour schemes, font, text size,

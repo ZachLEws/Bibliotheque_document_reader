@@ -31,6 +31,11 @@ Source: "..\dist\Bibliotheque\*"; DestDir: "{app}"; Flags: ignoreversion recurse
 Name: "{autoprograms}\Bibliotheque"; Filename: "{app}\Bibliotheque.exe"
 Name: "{autodesktop}\Bibliotheque"; Filename: "{app}\Bibliotheque.exe"; Tasks: desktopicon
 
+[Registry]
+; The app adds these only when asked (Paramètres › Ouverture). Uninstalling removes them.
+Root: HKCU; Subkey: "Software\Classes\*\shell\Bibliotheque.Preview"; ValueType: none; Flags: dontcreatekey uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\Directory\shell\Bibliotheque.Search"; ValueType: none; Flags: dontcreatekey uninsdeletekey
+
 [Run]
 Filename: "{app}\Bibliotheque.exe"; Description: "Launch Bibliotheque"; Flags: postinstall nowait skipifsilent
 
