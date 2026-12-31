@@ -17,7 +17,7 @@ from .indexing import EXTRACTED, TEXT_LIMIT, file_text, has_text
 from .printing import page_image
 from ._qt import (QAbstractItemView, QDialog, QHBoxLayout, QImage, QImageReader, QKeySequence, QLabel,
                   QPixmap, QPushButton, QScrollArea, QShortcut, QSize, QTableWidget, QTableWidgetItem, QTabWidget,
-                  QTextBrowser, QTextDocument, QVBoxLayout, QWidget, Qt)
+                  QTextBrowser, QTextCursor, QTextDocument, QVBoxLayout, QWidget, Qt)
 
 TABLES = frozenset((".csv", ".tsv"))
 ROWS, COLUMNS, PAGES, SIDE = 500, 50, 10, 4000
@@ -192,6 +192,7 @@ class Markdown(QTextBrowser):
         super().__init__()
         self.setOpenLinks(False)
         self.document().setMarkdown(text, QTextDocument.MarkdownNoHTML | QTextDocument.MarkdownDialectGitHub)
+        self.moveCursor(QTextCursor.Start)  # it is left at the end, and the view follows it
 
     def loadResource(self, kind, name):
         return None

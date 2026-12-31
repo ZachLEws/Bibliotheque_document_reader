@@ -7,6 +7,7 @@ from . import (compare, editor, filetypes, indexing, modes, programmer, quickvie
                sheeteditor, sheets, slideeditor, slides,
                textfile)
 from ._qt import QApplication, QDesktopServices, QFileDialog, QHBoxLayout, QMenu, QMessageBox, QPushButton, QUrl, QWidget
+from .paths import nfc
 from .windows import bring_to_front
 
 
@@ -36,13 +37,18 @@ def quick_preview(library, key, parent=None):
 def open_in_editor(library, key, path, line=1, parent=None):
     """Open a text file shown by a preview: a file entry, or a file of a project entry. The
     application chosen for the format is used, else an installed editor, else the computer's
-    own. A code file of a project follows the project choice of its route."""
-    i = library.number.get(key)
-    if i is None:
-        return
-    doc = library.docs[i]
+    own. A code file of a project follows the project choice of its route.
+    key None: the project of a project window, which is not one of its entries."""
+    if key is None:
+        relative = Path(path).relative_to(library.lib).as_posix()
+        doc = {"kind": filetypes.PROJECT, "path": library.lib, "key": nfc(relative)}
+    else:
+        i = library.number.get(key)
+        if i is None:
+            return
+        doc = library.docs[i]
     if doc["kind"] == filetypes.PROJECT:
-        doc = as_file(doc, path)
+        doc = as_file(doc, Path(path))
     path = Path(path).resolve()
     route = route_dialogs.load().get(path.suffix.lower())
     if route is None:
@@ -288,6 +294,9 @@ def add_actions(menu, library, i, chosen, parent):
         else:
             menu.addAction("Comparer (format non pris en charge)").setEnabled(False)
     projects = modes.visible("projects")
+    if doc["kind"] == filetypes.PROJECT and programmer.active():
+        from . import project_dialog  # it uses this module
+        menu.addAction("Accueil du projet…", act(lambda n: project_dialog.show_home(library, key)))
     if projects and doc["kind"] == filetypes.PROJECT and programmer.active():
         files = filetypes.key_files(doc["path"])
         if files:

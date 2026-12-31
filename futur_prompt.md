@@ -1,11 +1,3 @@
-## 33. Add a read-only Project TODO dashboard
-
-For detected projects, collect `TODO` and `FIXME` comments from supported, indexed code files and show each item with project, file, line number, and a short excerpt. Selecting an item should open the file at that location through the configured editor route. Exclude dependency/build/VCS directories and binary or oversized files; do not modify code or run project commands. Make scanning incremental and handle encoding errors. Test comment extraction, line numbers, exclusions, large files, and missing/unreadable files.
-
-## 30. Add a read-only programmer project dashboard
-
-Give each detected Programmer project a home view showing its README, important manifests, recently changed files, detected languages/frameworks, and Git branch/status when Git metadata is available. Keep the dashboard informational: do not run project commands, modify repository files, or require Git to be installed. Handle missing, inaccessible, or non-Git project folders with clear fallbacks. Test projects with and without Git, missing README/manifests, and inaccessible paths.
-
 ## 37. Browse ZIP archives like folders
 
 Let users open ZIP files in Bibliothèque and browse their directory tree without extracting the whole archive. Show each entry's path, size, modified date, and detected file type; handle nested folders, encrypted entries, malformed archives, and very large archives with clear limits and errors. Treat archive paths as untrusted data: prevent path traversal and do not execute archived files. Keep browsing read-only. Test nested paths, malicious names, corrupt archives, and large-entry limits.

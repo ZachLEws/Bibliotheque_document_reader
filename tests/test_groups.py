@@ -49,7 +49,8 @@ class Settings(unittest.TestCase):
         saved = list(LEVELS)
         self.addCleanup(LEVELS.__setitem__, slice(None), saved)
         for target, name, value in ((workspaces, "QSettings", ini), (app, "cache_path", lambda _: self.base / "cache"),
-                                    (workspaces.getpass, "getuser", lambda: "gaman")):
+                                    (workspaces.getpass, "getuser", lambda: "gaman"),
+                                    (app.sources, "user_folder", lambda: self.base / "home")):  # never the real one
             patcher = mock.patch.object(target, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)

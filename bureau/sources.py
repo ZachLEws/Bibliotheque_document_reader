@@ -38,6 +38,10 @@ def standard_folders():
     return found
 
 
+def user_folder():
+    return Path.home()
+
+
 def resolve_roots(scope, extra, data_folder, library):
     """The canonical folders to scan besides the library, deepest first. Folders already
     covered by the library are left out. Overlapping folders are all kept: the scan walks
@@ -177,6 +181,24 @@ class HomeScan:
             return self.error(project, error)
         self.within.update((f"{project}/{key}", values) for key, values in inside_.items())
         self.offline.update(f"{project}/{key}" for key in offline)
+
+
+class ProjectScan(HomeScan):
+    """Only the projects of the user's folder, for the Programmer workspace. Nothing is moved."""
+    def run(self):
+        try:
+            found = filetypes.scan(self.home, self.error, broad=True, skip=self.skip, cancelled=self.cancelled.is_set,
+                                   progress=self.tick, closed=CLOSED_FOLDERS,
+                                   never_project=SYSTEM_FOLDERS | {"onedrive"})
+        except Exception as error:
+            self.failed = True
+            return self.error(self.home, error)
+        base = Path(self.home)
+        for relative, values in found.items():
+            if values[3] == filetypes.PROJECT:
+                path = base / relative
+                # keyed and described like the entries of scanned folders; its root is the folder around it
+                self.found[path.as_posix()] = (*values, str(path.parent))
 
 
 class SourceScan:

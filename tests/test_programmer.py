@@ -52,6 +52,39 @@ class ProgrammerTests(Settings):
         self.addCleanup(dispose, window)
         return window
 
+    def found_projects(self, window):
+        window.project_scan.thread.join(30)
+        window.poll_projects()
+        return sorted(d["title"] for d in window.docs if d["kind"] == "project" and d["source"])
+
+    def test_projects_of_the_user_folder_are_listed_where_they_are(self):
+        home = self.base / "home"
+        touch(home / "code" / "site" / "package.json", "{}")
+        touch(home / "code" / "site" / "src" / "main.js")
+        touch(home / "Documents" / "school" / "tp" / ".git" / "HEAD")
+        touch(home / "notes.txt")
+        for hidden in ("AppData/cache", "steamapps/game", "code/site/node_modules/dep"):
+            touch(home / hidden / "package.json", "{}")
+        before = sorted(home.rglob("*"))
+        window = self.open_space()
+        self.assertEqual(self.found_projects(window), ["site", "tp"])
+        key = (home / "code" / "site").resolve().as_posix()
+        self.assertEqual(window.docs[window.number[key]]["levels"], ["Projets"])
+        self.assertEqual(sorted(home.rglob("*")), before)
+        dispose(window)
+        again = self.open_space()  # the last result shows before the new search ends
+        self.assertIn(key, again.number)
+        self.assertEqual(self.found_projects(again), ["site", "tp"])
+        (home / "code" / "site" / "package.json").unlink()
+        again.start_project_scan()
+        self.assertEqual(self.found_projects(again), ["tp"])
+
+    def test_other_workspaces_do_not_search_for_projects(self):
+        touch(self.base / "home" / "site" / "package.json", "{}")
+        window = self.open_space("enseignant")
+        self.assertIsNone(window.project_scan)
+        self.assertNotIn("site", [d["title"] for d in window.docs])
+
     def index(self, window):
         until = time.monotonic() + 30
         while window.jobs and time.monotonic() < until:

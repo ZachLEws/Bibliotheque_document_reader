@@ -79,6 +79,20 @@ apply to PDFs only. A project opens in a window of its own.
 extension, what can be searched, previewed, edited, opened and printed on this
 computer, and how to install the optional tools. It installs nothing.
 
+### Programmer projects
+
+In the Programmer workspace, right-click a project and choose **Accueil du projet**
+for its README, manifests, recently changed files, languages, framework, Git
+branch and status, and its TODO list. The **TODO** button lists the `TODO` and
+`FIXME` comments of every detected project (in the window of one project, those
+of that project); opening one uses the editor set for
+that format, at that line if the editor accepts a line number.
+
+Both views only read. Dependency, build and version-control folders, files over
+1 MB, binary and online-only files are not read, and only changed files are read
+again. Git is optional: without it the branch is still shown. The status is not
+asked of Git when the repository's own configuration could make it run programs.
+
 ### Renaming several files
 
 Select several files, then choose **Renommer en lot** and type a pattern made of
@@ -391,8 +405,15 @@ confirmation. The built-in school years only change their displayed name.
 Has its own library folder (`Documents\Bibliotheque-programmeur`), groups
 (Projets, Scripts & Outils, Extraits, Configuration, Documentation,
 Apprentissage), coloured tags and the marks « Actif », « En pause » and
-« Terminé ». Add it with « Gérer les espaces… », and put project folders in its
-`bibliothèque\` folder, or point « Analyser » at the folders that hold them.
+« Terminé ». Add it with « Gérer les espaces… ».
+
+The projects of your user folder are found on their own and listed where they
+are, under « Projets »: any folder holding `.git`, `.vscode`, `pyproject.toml`,
+`package.json`, `Cargo.toml`, `go.mod` or a `.sln` file. Nothing is moved or
+changed. The search runs in the background, again every few minutes, and the
+last result shows at once the next time. Hidden, system and dependency folders,
+game installations and the other workspaces' libraries are not searched. You can
+also put project folders in the workspace's own `bibliothèque\` folder.
 
 Three Smart Views are chips beside the filters. They combine with the search and
 filters, and can be kept in « Vues enregistrées »:

@@ -42,7 +42,7 @@ from .dialogs import ImportDialog, NewFileDialog
 from .printing import page_image, print_files, progress
 from .filters import FilterBar, clean_mark, clean_view, doc_marks, marks, marks_title
 from .view import View
-from . import actions, appearance, batch_dialog, cards, duplicates, exports, filetypes, groups, guide, health_dialog, lifecycle, modes, programmer, quickview, rename, rename_dialog, route_dialogs, shell, sources, trackers, tutorial
+from . import actions, appearance, batch_dialog, cards, duplicates, exports, filetypes, groups, guide, health_dialog, lifecycle, modes, programmer, project_dialog, quickview, rename, rename_dialog, route_dialogs, shell, sources, trackers, tutorial
 
 ZIP_LIMIT = 2 * 1024 ** 3  # total size of a shared ZIP once unpacked
 
@@ -112,6 +112,13 @@ class Library(QWidget):
         # entries outside the library folder, filled by a background scan
         self.external, self.offline, self.roots, self.source_scan = {}, set(), [], None
         self.last_scan, self.scanned_at, self.auto_sources = None, 0, True
+        # the Programmer workspace also lists the projects of the whole user folder, where they are
+        self.discovers = self.programmer and not self.home and not self.project
+        self.discovered, self.project_scan, self.searched_at = {}, None, 0
+        if self.discovers:  # the last search, shown at once
+            self.discovered = {key: tuple(values) for key, values in
+                               json.loads(self.settings.value("found_projects", "{}")).items() if os.path.isdir(key)}
+            self.external = dict(self.discovered)
         self.archived = lifecycle.archived(root)
         self.open_database()
 
@@ -211,6 +218,15 @@ class Library(QWidget):
         self.tracked_button.setObjectName("pill")
         self.tracked_button.clicked.connect(lambda _: (trackers.overview(self), trackers.badge(self, self.tracked_button)))
         filters.addWidget(self.tracked_button)
+        todo_button = QPushButton("TODO", autoDefault=False)
+        todo_button.setObjectName("pill")
+        todo_button.setToolTip("Les commentaires TODO et FIXME de "
+                               + ("ce projet" if self.project else "tous les projets"))
+        todo_button.clicked.connect(lambda _: project_dialog.show_todos(self))
+        # also in the window of one project, but not in that of a plain folder
+        todo_button.setVisible(self.programmer or bool(self.project and not self.project.get("plain")))
+        filters.addWidget(todo_button)
+        self.todo_button = todo_button
         self.archive_button = QPushButton("Archivés", checkable=True)
         self.archive_button.toggled.connect(lambda _: self.refresh())
         tools_button, history_button = QPushButton("Outils PDF"), QPushButton("Corbeille")
@@ -284,6 +300,7 @@ class Library(QWidget):
         layout.addWidget(self.source_row)
         self.source_timer = QTimer(self, interval=200, timeout=self.poll_sources)
         self.home_timer = QTimer(self, interval=200, timeout=self.poll_home)
+        self.project_timer = QTimer(self, interval=200, timeout=self.poll_projects)
         self.empty = QLabel(alignment=Qt.AlignCenter, wordWrap=True)
         self.empty.setStyleSheet("padding: 24px;")
         style_font(self.empty, "heading")
@@ -349,6 +366,8 @@ class Library(QWidget):
         self.watcher = QTimer(self, interval=5000, timeout=self.check_folder)
         self.watcher.start()
         self.start_source_scan()
+        if self.discovers:
+            self.start_project_scan()
         if CFG["restore_search"]:
             self.search.setText(self.settings.value("query", ""))
         self.refresh()
@@ -497,6 +516,42 @@ class Library(QWidget):
         if first and not self.indexing:
             QTimer.singleShot(0, self, self.ask_indexing)
 
+    # --- the projects of the user folder (Programmer workspace) ------------------
+    def start_project_scan(self):
+        if self.project_scan:
+            self.project_scan.cancel()
+        skip = [self.root, *workspaces.other_roots()]
+        self.project_scan = sources.ProjectScan(sources.user_folder(), skip).start()
+        self.project_row("Recherche des projets…", "Annuler")
+        self.project_timer.start()
+
+    def project_row(self, text, button):
+        if not self.roots:  # else the row is about the scanned folders
+            self.source_row.show()
+            self.source_label.setText(text)
+            self.source_button.setText(button)
+
+    def poll_projects(self):
+        scan = self.project_scan
+        if scan.running:
+            return self.project_row(f"Recherche des projets… {scan.count} élément(s)", "Annuler")
+        self.project_timer.stop()
+        self.project_scan, self.searched_at = None, time.monotonic()
+        if scan.cancelled.is_set() or scan.failed:  # keep what the last search found
+            return self.project_row("Recherche des projets interrompue", "Actualiser")
+        self.project_row(f"{len(scan.found)} projet(s) trouvé(s) dans {scan.home}", "Actualiser")
+        if not self.roots:
+            self.source_label.setToolTip("\n".join(f"{path} : {error}" for path, error in scan.errors[:20]))
+        if scan.found != self.discovered:
+            # what an earlier search found leaves, unless a scanned folder lists it too
+            others = {key: values for key, values in self.external.items()
+                      if key not in self.discovered or values[4] in self.roots}
+            self.discovered = scan.found
+            self.settings.setValue("found_projects", json.dumps(scan.found))
+            self.external = {**scan.found, **others}
+            self.scan()
+            self.redraw()
+
     # --- the text index ---------------------------------------------------------
     def index_size(self):
         files = (self.cache / name for name in ("library.db", "library.db-wal"))
@@ -638,6 +693,7 @@ class Library(QWidget):
     def renamed_on_disk(self, key):
         """Keep what is already listed in step, without waiting for the next scan."""
         self.external = {key(k): v for k, v in self.external.items()}
+        self.discovered = {key(k): v for k, v in self.discovered.items()}
         self.home_found = {key(k): v for k, v in self.home_found.items()}
         self.home_within = {key(k): v for k, v in self.home_within.items()}
         self.offline = {key(k) for k in self.offline}
@@ -790,7 +846,7 @@ class Library(QWidget):
             self.show_sources(kept)
         if not self.roots:
             self.last_scan = None
-            return self.source_row.hide()
+            return self.source_row.setVisible(self.discovers)
         skip = [self.root, *workspaces.other_roots()]  # our own data, other workspaces and users
         self.source_scan = sources.SourceScan(self.roots, self.lib, skip).start()
         self.source_row.show()
@@ -803,6 +859,9 @@ class Library(QWidget):
         if self.home:
             self.auto_sources = not self.home_scan
             return self.home_scan.cancel() if self.home_scan else self.start_home_scan()
+        if self.discovers and not self.roots:
+            self.auto_sources = not self.project_scan
+            return self.project_scan.cancel() if self.project_scan else self.start_project_scan()
         if self.source_scan:  # no automatic rescan until asked again
             self.auto_sources = False
             self.source_scan.cancel()
@@ -835,6 +894,7 @@ class Library(QWidget):
         self.source_button.setText("Actualiser")
 
     def show_sources(self, found):
+        found = {**self.discovered, **found}
         if found != self.external:
             self.external = found
             self.scan()
@@ -869,6 +929,8 @@ class Library(QWidget):
     def check_folder(self):
         if self.home and self.auto_sources and not self.home_scan and time.monotonic() - self.home_at > 300:
             self.start_home_scan()
+        if self.discovers and self.auto_sources and not self.project_scan and time.monotonic() - self.searched_at > 300:
+            self.start_project_scan()
         if self.roots and self.auto_sources and not self.source_scan and time.monotonic() - self.scanned_at > 300:
             self.start_source_scan()
         for key in list(self.retry):
@@ -913,6 +975,8 @@ class Library(QWidget):
             title = nfc(title)
             title = mine.get("title") or title
             levels, subjects = info.get("niveaux") or ["autres"], info.get("matieres") or ["autres"]
+            if not info.get("niveaux") and kind == filetypes.PROJECT and filename in self.external and "Projets" in LEVELS:
+                levels = ["Projets"]
             folder = "" if filename in self.external else filename.rpartition("/")[0]
             if folder:  # the folder is its group; other saved groups stay
                 group = folder_levels.get(folder) or self.level_of(folder)  # also folders inside projects
@@ -3539,6 +3603,7 @@ class Library(QWidget):
             if file.moveToTrash():  # the file object then holds the place in the trash, if known
                 lifecycle.record_trash(self, path.name, file.fileName())
                 self.external.pop(path.as_posix(), None)
+                self.discovered.pop(path.as_posix(), None)
                 if self.lib in path.parents:
                     gone = path.relative_to(self.lib).as_posix()
                     self.home_found.pop(gone, None)
@@ -3953,6 +4018,9 @@ class Library(QWidget):
         self.source_timer.stop()
         if self.source_scan:
             self.source_scan.cancel()
+        self.project_timer.stop()
+        if self.project_scan:
+            self.project_scan.cancel()
         self.home_timer.stop()
         if self.home_scan:
             self.home_scan.cancel()
