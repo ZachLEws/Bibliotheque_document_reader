@@ -28,7 +28,8 @@ from ._qt import (
 from .constants import ACTIONS, BUILTIN, BUTTONS, CMD, COLORS, DOC, HEADER, LEVEL, LEVELS, SETTINGS, SUBJECT_COLORS
 from .paths import cache_path, create_default_library, find_root, ligatures, nfc, norm, resource_path
 from .config import BASE_LOOK, CFG, DEFAULTS, FOLDERS, build_stylesheet, contrast, default_label, keys, label, level_color, load_settings, order, scheme, scheme_names, shortcut_problem, style_font, subject_color, SEP, chain
-from .indexing import TEXT_LIMIT, file_text, has_text, index_job, project_text, pymupdf, searchable, tesseract_status, work
+from .indexing import (IMAGES, OCR_READY, TEXT_LIMIT, file_text, has_text, index_job, matching_regions, project_text,
+                       pymupdf, searchable, tesseract_status, work)
 from .models import Delegate, FlowLayout, read_backup
 from .viewer import Viewer
 from .bookmarks import Bookmarks
@@ -103,6 +104,7 @@ class Library(QWidget):
         self.planner_window = None
         self.views = json.loads(self.settings.value("views", "{}"))
         self.ocr_checked, self.shown_ids = {}, []
+        self.ocr_status = tesseract_status()  # Tesseract installed later is seen at the next start
         self.synonyms, self.similarity = search.Synonyms(root), None
         self.bookmarks, self.viewers, self.preview_window = Bookmarks(root), {}, None
         self.readers = {}  # reading views, one per document
@@ -440,6 +442,7 @@ class Library(QWidget):
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.executescript("""
           CREATE TABLE IF NOT EXISTS ocr(name TEXT, hash TEXT, page INTEGER, body TEXT);
+          CREATE TABLE IF NOT EXISTS regions(name TEXT PRIMARY KEY, words TEXT);
           CREATE TABLE IF NOT EXISTS files(name TEXT PRIMARY KEY, mtime INTEGER, first INTEGER, last INTEGER);
           CREATE VIRTUAL TABLE IF NOT EXISTS pages USING fts5(name UNINDEXED, page UNINDEXED, body,
             tokenize='unicode61 remove_diacritics 2');
@@ -568,6 +571,8 @@ class Library(QWidget):
             count += 1
             if d["kind"] == filetypes.PDF:
                 size += 30_000  # a PDF's size says little about its text
+            elif d["kind"] == "image":
+                size += 3_000  # nor does an image's
             else:
                 size += int(min(self.seen[d["name_"]][1], TEXT_LIMIT) * 1.6)
         return count, size
@@ -577,7 +582,34 @@ class Library(QWidget):
         other texts, and the latter the README and manifests of projects."""
         if d["key"] in self.offline:  # reading online files would download them
             return False
+        if d["kind"] == "image" and not self.image_ocr():
+            return False
         return searchable(d["path"], d["kind"], self.home, self.programmer)
+
+    def image_ocr(self):
+        """True if the text of images can be recognised now."""
+        return CFG["ocr"] and self.ocr_status == OCR_READY
+
+    def image_note(self, d):
+        """Why the text of this image can't be searched, "" if nothing is wrong."""
+        if d["kind"] != "image" or d["path"].suffix.lower() not in IMAGES:
+            return ""
+        if not CFG["ocr"]:
+            return "La reconnaissance du texte des images est désactivée (paramètre OCR)."
+        if self.ocr_status != OCR_READY:
+            return f"Le texte de cette image n’est pas reconnu : {self.ocr_status}"
+        if self.db.execute("SELECT 1 FROM files WHERE name=? AND failed=1", (d["key"],)).fetchone():
+            return "Texte de l’image non lu : fichier illisible ou trop grand (plus de 20 Mo ou 40 mégapixels)."
+        return ""
+
+    def image_marks(self, d):
+        """The regions of an image matching the current search, as fractions of its size."""
+        needles = actions.search_needles(self)
+        if d["kind"] != "image" or not needles:
+            return ()
+        row = self.db.execute("SELECT words FROM regions JOIN files USING (name) WHERE name=? AND mtime=?",
+                              (d["key"], d["mtime"])).fetchone()
+        return tuple(matching_regions(json.loads(row[0]), needles)) if row else ()
 
     def index_warning(self, count, size):
         return (f"{count} fichier(s) à lire.\nL’index prendrait environ {megabytes(size)} de plus sur le disque "
@@ -631,7 +663,7 @@ class Library(QWidget):
         self.settings.setValue("index_consent", "")
         self.stop_indexing()
         try:
-            for table in ("pages", "files", "ocr", "gone"):
+            for table in ("pages", "files", "ocr", "regions", "gone"):
                 self.db.execute(f"DELETE FROM {table}")
             self.db.commit()
             self.db.execute("VACUUM")  # deleting rows alone does not give the space back
@@ -688,7 +720,7 @@ class Library(QWidget):
         for (name,) in self.db.execute("SELECT name FROM files").fetchall():
             if key(name) != name:
                 self.forget(key(name))
-                for table in ("files", "pages", "ocr"):
+                for table in ("files", "pages", "ocr", "regions"):
                     self.db.execute(f"UPDATE {table} SET name=? WHERE name=?", (key(name), name))
         self.db.commit()
 
@@ -1020,7 +1052,13 @@ class Library(QWidget):
             job.cancel()
             self.total -= bool(reason)
         self.retry = {k: d for k, d in self.retry.items() if k in self.number}
-        for d in self.docs:
+        if not self.image_ocr():  # a changed image can't be read again: its old text goes
+            for d in self.docs:
+                if d["kind"] == "image" and d["key"] not in self.offline and d["key"] in known \
+                        and known[d["key"]][0] != d["mtime"]:
+                    self.forget(d["key"])
+            self.db.commit()
+        for d in sorted(self.docs, key=lambda d: d["kind"] == "image"):  # slow to read: after the rest
             if not self.indexing or not self.readable(d):
                 continue
             row = known.get(d["key"])
@@ -1148,6 +1186,7 @@ class Library(QWidget):
         self.db.commit()
 
     def forget(self, name):
+        self.db.execute("DELETE FROM regions WHERE name = ?", (name,))
         row = self.db.execute("SELECT first, last FROM files WHERE name = ?", (name,)).fetchone()
         if row:
             self.db.execute("DELETE FROM pages WHERE rowid BETWEEN ? AND ?", row)
@@ -1200,6 +1239,7 @@ class Library(QWidget):
                     "SELECT 1 FROM files WHERE name=? AND last >= first", (key,)).fetchone():
                 # it can't be read now (half copied, locked, damaged): the earlier text stays searchable
                 self.db.execute("UPDATE files SET mtime=?, hash=?, failed=1 WHERE name=?", (d["mtime"], digest, key))
+                self.db.execute("DELETE FROM regions WHERE name=?", (key,))  # they were of the earlier image
             else:
                 self.forget(key)
                 first = last = None
@@ -1211,6 +1251,8 @@ class Library(QWidget):
                 self.db.execute("INSERT INTO files VALUES (?,?,?,?,?,?)",
                                 (key, d["mtime"], first, last, digest, int(pages is None)))
                 self.db.execute("DELETE FROM ocr WHERE name=?", (key,))
+                if words := getattr(pages, "words", None):
+                    self.db.execute("INSERT INTO regions VALUES (?, ?)", (key, json.dumps(words)))
         if finished:
             self.db.commit()
         if finished and "ocr" in self.filters.status:
@@ -1225,6 +1267,10 @@ class Library(QWidget):
     def incomplete_ocr(self):
         """Keys of unreadable documents and of those with a scanned page that has no text."""
         bad = {r[0] for r in self.db.execute("SELECT name FROM files WHERE failed = 1")}
+        if not self.image_ocr():  # images never read
+            read = {r[0] for r in self.db.execute("SELECT name FROM files")}
+            bad.update(d["key"] for d in self.docs
+                       if d["kind"] == "image" and d["path"].suffix.lower() in IMAGES and d["key"] not in read)
         empty = {}
         for name, page in self.db.execute(
                 "SELECT name, page FROM pages WHERE trim(body, char(9, 10, 12, 13, 32)) = ''"):
@@ -1693,6 +1739,9 @@ class Library(QWidget):
                                     + ("" if not hit else f"\np. {hit[0] + 1} : {hit[1]}"
                                        if self.docs[i]["kind"] == filetypes.PDF else f"\n{hit[1]}"))
                     model.appendRow(item)
+        previewed = self.number.get(self.preview_key)
+        if previewed is not None and self.docs[previewed]["kind"] == "image":
+            self.preview_delay.start()  # the highlighted words follow the search
         self.view.setModel(model)
         self.view.selectionModel().currentChanged.connect(self.current_changed)
         for row in range(model.rowCount()):
@@ -3051,13 +3100,14 @@ class Library(QWidget):
         # by key, not by current item: rebuilding the grid drops the current item
         i = self.number.get(self.preview_key)
         doc = self.docs[i] if i is not None and i < len(self.docs) else None
-        if doc and doc["png"] == self.previewed:
+        state = doc and (doc["png"], self.image_marks(doc))
+        if doc and state == self.previewed:
             return
         width = 240
         if self.preview_window:  # larger pages in a window of its own
             width = max(240, min(800, self.panel_scroll.viewport().width() - 50))
         content, ok = self.preview_widget(doc, "Clique sur un document. Double-clic pour l’ouvrir.", width)
-        self.previewed = doc["png"] if doc and ok else None
+        self.previewed = state if doc and ok else None
         self.panel_scroll.setWidget(content)
 
     def preview_widget(self, doc, empty, page_width=240):
@@ -3083,7 +3133,9 @@ class Library(QWidget):
             if doc["kind"] != filetypes.PDF:
                 kind = "Projet" if doc["kind"] == filetypes.PROJECT else filetypes.KINDS[doc["kind"]][0]
                 layout.addWidget(QLabel(kind))
-                shown = quickview.body(doc, page_width, actions.editor_opener(self, doc))
+                if note := self.image_note(doc):
+                    layout.addWidget(quickview.message(note))
+                shown = quickview.body(doc, page_width, actions.editor_opener(self, doc), self.image_marks(doc))
                 shown.setMinimumHeight(360)
                 layout.addWidget(shown, 1)
                 return content, True

@@ -230,7 +230,7 @@ class Report(QDialog):
         for name, title, help_text in (
                 ("stale", "Index périmé", "Le fichier a changé depuis sa lecture."),
                 ("failed", "Impossible à indexer",
-                 "Fichier endommagé, protégé ou incomplet. Un texte lu auparavant reste cherchable."),
+                 "Fichier endommagé, protégé, incomplet ou image trop grande. Un texte lu auparavant reste cherchable."),
                 ("pending", "Pas encore indexés", "Leur contenu n’est pas encore cherchable.")):
             if report[name]:
                 head = self.section(name, title, help_text, len(report[name]))

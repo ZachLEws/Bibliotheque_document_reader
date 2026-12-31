@@ -38,7 +38,7 @@ class MatrixTests(unittest.TestCase):
             ".csv": ("Contenu", "Tableau", "tableau", "Application", "LibreOffice"),
             ".tsv": ("Contenu", "Tableau", "tableau", "Application", "LibreOffice"),
             ".py": ("Contenu", "Texte", "Texte brut", "jamais exécuté", "Non"),
-            ".png": ("Nom seulement", "Image", "Non", "Application", "une page"),
+            ".png": ("Texte visible", "Image", "Non", "Application", "une page"),
             ".heic": ("Nom seulement", "illisible", "Non", "Application", "Non"),
             ".mp4": ("Nom seulement", "Non", "Non", "Application", "Non"),
         }
@@ -53,6 +53,8 @@ class MatrixTests(unittest.TestCase):
             self.assertEqual(rows[extension]["output"], "Non : LibreOffice requis")
         self.assertEqual(rows[".pdf"]["output"], "Oui")  # needs no tool
         self.assertIn("OCR désactivé", matrix(ocr_on=False)[".pdf"]["search"])
+        self.assertIn("Tesseract indisponible", rows[".png"]["search"])
+        self.assertIn("OCR désactivé", matrix(ocr_on=False)[".png"]["search"])
         self.assertIn("illisible", matrix(image_formats=set())[".png"]["preview"])
 
     def test_content_search_follows_the_workspace(self):

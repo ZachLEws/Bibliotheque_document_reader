@@ -1,7 +1,3 @@
-## 42. Search text inside images
-
-Extend indexing to OCR supported images and screenshots so their visible text can be found through library search. Keep image files unchanged, store OCR text in the app's index, and show the matching image region when available. Reuse existing OCR infrastructure and language settings where possible; make missing OCR dependencies explicit. Apply size limits and incremental indexing, and test image text matches, unreadable/large images, OCR absence, and index cleanup.
-
 ## 44. Add code outline navigation
 
 For supported code and markup files, provide a clickable outline of classes, functions, methods, and headings, with navigation to the correct line in the internal preview or configured editor. Prefer available parsing libraries and use a clear fallback for unsupported languages; do not execute project code. Keep large files responsive and report incomplete parsing. Test nested symbols, duplicate names, unsupported syntax, and line accuracy.

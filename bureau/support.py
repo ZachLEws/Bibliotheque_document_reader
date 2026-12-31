@@ -29,6 +29,10 @@ def rows(*, home, programmer, ocr_ready, ocr_on, office, office_missing, image_f
             if not ocr_ready:
                 return "Contenu, sauf les PDF numérisés (Tesseract indisponible)"
             return "Contenu, PDF numérisés compris" if ocr_on else "Contenu, sauf les PDF numérisés (OCR désactivé)"
+        if kind == "image":
+            if not ocr_ready:
+                return "Nom seulement (Tesseract indisponible)"
+            return "Texte visible (OCR, 20 Mo et 40 mégapixels au plus)" if ocr_on else "Nom seulement (OCR désactivé)"
         if path.suffix in SPREADSHEETS:
             return "Valeurs des cellules (les dates comme des nombres)"
         return f"Contenu ({TEXT_LIMIT // 1000} 000 premiers caractères)"

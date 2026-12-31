@@ -15,7 +15,7 @@ from . import codeview, filetypes, highlight, programmer, richdoc, sheets, slide
 from .config import keys, style_font
 from .indexing import EXTRACTED, TEXT_LIMIT, file_text, has_text
 from .printing import page_image
-from ._qt import (QAbstractItemView, QDialog, QHBoxLayout, QImage, QImageReader, QKeySequence, QLabel,
+from ._qt import (QAbstractItemView, QColor, QDialog, QHBoxLayout, QImage, QImageReader, QKeySequence, QLabel, QPainter, QPen, QRectF, QTimer,
                   QPixmap, QPushButton, QScrollArea, QShortcut, QSize, QTableWidget, QTableWidgetItem, QTabWidget,
                   QTextBrowser, QTextCursor, QTextDocument, QVBoxLayout, QWidget, Qt)
 
@@ -107,14 +107,42 @@ class Pictures(QWidget):
         return super().eventFilter(watched, event)
 
 
-def picture(path, width):
+def highlight_regions(image, marks):
+    """A copy of the picture with these regions, given as fractions of its size, highlighted."""
+    image = image.convertToFormat(QImage.Format_ARGB32_Premultiplied)  # indexed colors can't be painted
+    painter = QPainter(image)
+    edge = max(2, image.width() // 400)
+    painter.setPen(QPen(QColor(230, 90, 0), edge))
+    painter.setBrush(QColor(255, 213, 0, 80))
+    for x0, y0, x1, y1 in marks:
+        painter.drawRect(QRectF(x0 * image.width() - edge, y0 * image.height() - edge,
+                                (x1 - x0) * image.width() + 2 * edge, (y1 - y0) * image.height() + 2 * edge))
+    painter.end()
+    return image
+
+
+def picture(path, width, marks=()):
+    """marks: regions to highlight, the first of which is scrolled into view."""
     reader = QImageReader(str(path))  # refuses pictures too large to hold in memory
     reader.setAutoTransform(True)
     size = reader.size()
     if size.isValid() and max(size.width(), size.height()) > SIDE:
         reader.setScaledSize(size.scaled(SIDE, SIDE, Qt.KeepAspectRatio))
     image = reader.read()
-    return message("Aperçu impossible pour cette image.") if image.isNull() else Pictures([image], width)
+    if image.isNull():
+        return message("Aperçu impossible pour cette image.")
+    if not marks:
+        return Pictures([image], width)
+    view = Pictures([highlight_regions(image, marks)], width)
+    x0, y0, x1, y1 = marks[0]
+
+    def show_first():
+        shown = view.labels[0].pixmap()
+        left = view.labels[0].x() + (view.labels[0].width() - shown.width()) // 2
+        view.area.ensureVisible(left + int((x0 + x1) / 2 * shown.width()),
+                                view.labels[0].y() + int((y0 + y1) / 2 * shown.height()))
+    QTimer.singleShot(0, view, show_first)  # once laid out
+    return stack(message("Texte recherché surligné dans l’image."), view)
 
 
 def pages(path, width):
@@ -278,9 +306,9 @@ def preview_kind(path, kind):
         return "text"
 
 
-def body(doc, width=700, edit=None):
+def body(doc, width=700, edit=None, marks=()):
     """The widget showing the content of an entry, whatever its kind. edit(path, line) opens a
-    text file too long to be shown whole."""
+    text file too long to be shown whole. marks: regions of an image to highlight."""
     path, kind = Path(doc["path"]), doc["kind"]
     try:
         if kind == filetypes.PROJECT:
@@ -290,8 +318,10 @@ def body(doc, width=700, edit=None):
         elif not readable(path):
             widget = message("Fichier en ligne seulement : ouvre-le pour le télécharger.")
         elif how := preview_kind(path, kind):
-            widget = {"pages": pages, "picture": picture}[how](path, width) if how != "text" \
-                else text_preview(path, edit)
+            if how == "text":
+                widget = text_preview(path, edit)
+            else:
+                widget = picture(path, width, marks) if how == "picture" else pages(path, width)
         else:
             widget = message("Pas d’aperçu intégré pour ce format. Utilise « Ouvrir ».")
     except Exception as error:  # a damaged file must not stop the window
@@ -318,7 +348,9 @@ class QuickView(QDialog):
         info = message(details(doc))
         info.setTextInteractionFlags(Qt.TextSelectableByMouse)
         layout.addWidget(info)
-        layout.addWidget(body(doc, 760, actions.editor_opener(library, doc, self)), 1)
+        if note := library.image_note(doc):
+            layout.addWidget(message(note))
+        layout.addWidget(body(doc, 760, actions.editor_opener(library, doc, self), library.image_marks(doc)), 1)
         row = QHBoxLayout()
         row.addStretch()
         row.addWidget(actions.edit_button(library, doc, self, before=self.close))

@@ -72,12 +72,27 @@ are scanned. A subfolder containing `.git`, `.vscode`, `pyproject.toml`,
 project. Dependency, build, cache and version-control folders are skipped, and
 links to other folders are not followed.
 
-OCR, the built-in viewer and PDF tools
-apply to PDFs only. A project opens in a window of its own.
+OCR applies to scanned PDFs and to images; the
+built-in viewer and PDF tools apply to PDFs only. A project opens in a window of its own.
 
 **Aide › Formats et outils facultatifs** (also in Settings) shows, for every
 extension, what can be searched, previewed, edited, opened and printed on this
 computer, and how to install the optional tools. It installs nothing.
+
+### Text inside images
+
+With OCR on and Tesseract installed (French and English), the visible text of
+PNG, JPEG, BMP, GIF, WebP and TIFF images, screenshots included, is found by the
+library search. The preview panel and the quick preview highlight the matching
+words. Images are only read; the text and word positions are kept in the app's
+index, updated when a file changes and removed with it. Only the first frame or
+page of an animated GIF or multi-page TIFF is read. Images over 20 MB or 40
+megapixels are skipped, and the preview says so. SVG, HEIC and AVIF are found by
+name only.
+
+Without Tesseract, or with OCR off, images are found by name only and the
+preview says why. They are read once OCR is available (restart after installing
+Tesseract).
 
 ### Programmer projects
 
@@ -345,7 +360,7 @@ missing:
 
 | Tool | Adds | Without it |
 | --- | --- | --- |
-| Tesseract, with French and English data | search inside scanned PDFs | they are found by name only |
+| Tesseract, with French and English data | search inside scanned PDFs and images | they are found by name only |
 | LibreOffice | first-page pictures, printing and PDF export of office files | text preview and search still work |
 
 Both are looked for when the app starts. After installing Tesseract, restart and

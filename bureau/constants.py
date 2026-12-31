@@ -53,7 +53,7 @@ SETTINGS = [
      [("Le dossier de la bibliothèque", "library"), ("+ Documents, Bureau et Téléchargements", "documents"),
       ("+ Les dossiers choisis ci-dessous", "custom")]),
     ("Bibliothèque", "folders", "Dossiers ajoutés", [], "folders"),
-    ("Indexation", "ocr", "Reconnaître le texte des PDF numérisés (OCR)", True, bool),
+    ("Indexation", "ocr", "Reconnaître le texte des PDF numérisés et des images (OCR)", True, bool),
 ]
 
 BUTTONS = {"panel": "Panneau d’aperçu", "clear": "Effacer les filtres", "expand": "Tout déplier",

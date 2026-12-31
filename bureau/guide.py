@@ -44,8 +44,8 @@ def optional_tools(window=None):
     tools = [
         {"name": "Reconnaissance de texte (Tesseract, français et anglais)", "ready": ocr == OCR_READY,
          "status": ocr,
-         "adds": "Chercher dans les PDF numérisés (des images de pages).",
-         "without": "Ces PDF s’affichent et se trouvent par leur nom, mais pas par leur contenu.",
+         "adds": "Chercher dans les PDF numérisés (des images de pages) et le texte visible des images.",
+         "without": "Ces PDF et ces images s’affichent et se trouvent par leur nom, mais pas par leur contenu.",
          "setup": "Windows : <a href='https://github.com/UB-Mannheim/tesseract/wiki'>installateur Tesseract</a>, "
                   "en cochant la langue française. macOS : <code>brew install tesseract tesseract-lang</code>. "
                   "Redémarre ensuite Bibliothèque, puis Paramètres › Bibliothèque › « Faire / refaire "

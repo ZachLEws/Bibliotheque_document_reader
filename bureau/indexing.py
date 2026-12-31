@@ -9,6 +9,7 @@ import zipfile
 from pathlib import Path
 from xml.etree import ElementTree
 
+from ._qt import QBuffer, QByteArray, QColor, QImage, QImageReader, QIODevice, QPainter, QSize, Qt
 from .paths import ligatures, norm
 from .constants import SIZE
 from .filetypes import KINDS, key_files
@@ -18,6 +19,11 @@ pymupdf.TOOLS.mupdf_display_errors(False)
 getattr(pymupdf.TOOLS, "mupdf_display_warnings", lambda *_: None)(False)
 
 OCR_READY = "Tesseract trouvé."
+OCR_LANGUAGE = "fra+eng"
+# Images whose visible text is recognised, and the largest ones that are read
+IMAGES = frozenset((".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp", ".tif", ".tiff"))
+IMAGE_BYTES, IMAGE_PIXELS, IMAGE_SIDE = 20 * 1024 ** 2, 40_000_000, 4000
+SMALL_SIDE = 1500  # screenshots below this are enlarged: their letters are too small to be recognised
 
 def tesseract_status():
     try:
@@ -46,7 +52,7 @@ def work(path, png, want_text):  # runs in a worker process
                 text = page.get_text()
                 if not text.strip() and page.get_images():
                     try:  # OCR works only if Tesseract is installed
-                        text = page.get_text(textpage=page.get_textpage_ocr(language="fra+eng", full=True))
+                        text = page.get_text(textpage=page.get_textpage_ocr(language=OCR_LANGUAGE, full=True))
                     except Exception:
                         pass
                 pages.append(ligatures(text))
@@ -80,6 +86,8 @@ def searchable(path, kind, home, programmer):
         return True
     if kind == "project":
         return programmer
+    if kind == "image":
+        return Path(path).suffix.lower() in IMAGES
     return (home or programmer) and has_text(path)
 
 
@@ -204,6 +212,84 @@ def text_job(path, old_hash, hash_only):
     return digest, [text] if text.strip() else [], False
 
 
+def load_image(path):
+    """The image as it is displayed, on white, at a size fit for recognition. Raises ValueError
+    if it can't be read or is too large. The file is only read."""
+    if os.stat(path).st_size > IMAGE_BYTES:
+        raise ValueError("image file too large")
+    reader = QImageReader(str(path))
+    reader.setAutoTransform(True)  # photos taken sideways
+    size = reader.size()
+    if size.isValid():
+        if size.width() * size.height() > IMAGE_PIXELS:
+            raise ValueError("image too large")
+        if max(size.width(), size.height()) > IMAGE_SIDE:
+            reader.setScaledSize(size.scaled(IMAGE_SIDE, IMAGE_SIDE, Qt.KeepAspectRatio))
+    source = reader.read()
+    if source.isNull():
+        raise ValueError(reader.errorString())
+    image = QImage(source.size(), QImage.Format_RGB32)  # transparent parts would read as black
+    image.fill(QColor("white"))
+    painter = QPainter(image)
+    painter.drawImage(0, 0, source)
+    painter.end()
+    side = max(image.width(), image.height())
+    if side < SMALL_SIDE:
+        image = image.scaled(QSize(image.width() * 2, image.height() * 2), Qt.IgnoreAspectRatio,
+                             Qt.SmoothTransformation)
+    return image
+
+
+def recognise(image):
+    """[[x0, y0, x1, y1, word, line]] read by Tesseract, the positions as fractions of the image."""
+    data = QByteArray()
+    buffer = QBuffer(data)
+    buffer.open(QIODevice.WriteOnly)
+    image.save(buffer, "PNG")
+    pixmap = pymupdf.Pixmap(bytes(data))
+    pixmap.set_dpi(300, 300)
+    with pymupdf.open("pdf", pixmap.pdfocr_tobytes(language=OCR_LANGUAGE)) as pdf:
+        page = pdf[0]
+        width, height = page.rect.width, page.rect.height
+        return [[round(x0 / width, 4), round(y0 / height, 4), round(x1 / width, 4), round(y1 / height, 4),
+                 word, f"{block}.{line}"] for x0, y0, x1, y1, word, block, line, _ in page.get_text("words")]
+
+
+class Recognised(list):
+    """What an image gives the index: its text as one page, none if it shows no text, and
+    where each word is."""
+    def __init__(self, words):
+        lines = {}
+        for *_, word, line in words:
+            lines.setdefault(line, []).append(word)
+        text = ligatures("\n".join(" ".join(x) for x in lines.values()))
+        super().__init__([text] if text.strip() else [])
+        self.words = words
+
+
+def image_job(path, old_hash, hash_only):
+    try:
+        digest = file_digest(path)
+    except OSError:
+        return None, None, False
+    if hash_only or digest == old_hash:
+        return digest, "same", False
+    try:
+        return digest, Recognised(recognise(load_image(path))), False
+    except Exception:  # damaged, too large, or Tesseract failed on it
+        return digest, None, False
+
+
+def matching_regions(words, needles):
+    """[(x0, y0, x1, y1)] of the recognised words that a search matches."""
+    tokens, owner = [], []
+    for n, word in enumerate(words):
+        for token in norm(word[4]).split():
+            tokens.append(token)
+            owner.append(n)
+    return [tuple(words[n][:4]) for n in sorted({owner[t] for t in needle_spans(tokens, needles)})]
+
+
 def project_text(folder):
     return ligatures("\n\n".join(f"{path.name}\n{file_text(path)}" for path in key_files(folder))[:TEXT_LIMIT])
 
@@ -229,6 +315,8 @@ def index_job(path, database, name, old_hash, hash_only=False, ocr=True):
     """Worker: (hash, "same" | pages | None if unreadable). OCR is saved page by page."""
     if os.path.isdir(path):
         return project_job(path, old_hash, hash_only)
+    if Path(path).suffix.lower() in IMAGES:
+        return image_job(path, old_hash, hash_only)
     if Path(path).suffix.lower() != ".pdf":
         return text_job(path, old_hash, hash_only)
     try:
@@ -248,7 +336,7 @@ def index_job(path, database, name, old_hash, hash_only=False, ocr=True):
                 text = done.get(n) or page.get_text()
                 if ocr and not text.strip() and page.get_images():
                     try:  # needs Tesseract
-                        text = page.get_text(textpage=page.get_textpage_ocr(language="fra+eng", full=True))
+                        text = page.get_text(textpage=page.get_textpage_ocr(language=OCR_LANGUAGE, full=True))
                         with db:
                             db.execute("INSERT INTO ocr VALUES (?,?,?,?)", (name, digest, n, text))
                     except Exception:
@@ -288,7 +376,7 @@ def find_occurrences(path, needles, scanned=(), ocr=True):
                 words = page.get_text("words")
                 if not words and ocr and number in scanned:
                     try:  # needs Tesseract
-                        words = page.get_text("words", textpage=page.get_textpage_ocr(language="fra+eng", full=True))
+                        words = page.get_text("words", textpage=page.get_textpage_ocr(language=OCR_LANGUAGE, full=True))
                     except Exception:
                         pass
                 tokens, owner = [], []
