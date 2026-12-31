@@ -45,7 +45,7 @@ def read_entry(library, i):
     return window
 
 
-def open_in_editor(library, key, path, line=1, parent=None):
+def open_in_editor(library, key, path, line=None, parent=None):
     """Open a text file shown by a preview: a file entry, or a file of a project entry. The
     application chosen for the format is used, else an installed editor, else the computer's
     own. A code file of a project follows the project choice of its route.
@@ -69,13 +69,13 @@ def open_in_editor(library, key, path, line=1, parent=None):
     if not (route and route["program"]):
         return library.open_with_system(doc)
     scope = None if modes.visible("projects") else False
-    route_dialogs.launch_route(library, doc, path, route, search_needles(library), scope, line if line > 1 else None)
+    route_dialogs.launch_route(library, doc, path, route, search_needles(library), scope, line)
 
 
 def editor_opener(library, doc, parent=None):
-    """edit(path, line) for the preview of this entry."""
+    """edit(path, line) for the preview of this entry. Without a line, the search decides."""
     key = doc["key"]
-    return lambda path, line=1: open_in_editor(library, key, path, line, parent)
+    return lambda path, line=None: open_in_editor(library, key, path, line, parent)
 
 
 def can_edit(path):

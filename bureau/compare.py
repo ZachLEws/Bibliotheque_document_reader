@@ -99,6 +99,7 @@ def summary(first, second, one, two, blocks):
 
 
 class DiffEdit(codeview.CodeEdit):
+    outlined = False  # rows are added to line both texts up
     """A side of the comparison: differing lines are coloured, and the numbers are those of the file."""
     def __init__(self, text, language, rows):
         self.rows = rows

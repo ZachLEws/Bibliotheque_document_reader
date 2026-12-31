@@ -174,8 +174,8 @@ class PreviewTests(Folder):
         view.show()
         self.addCleanup(view.close)
         QTest.qWait(100)
-        self.assertGreater(view.verticalScrollBar().maximum(), 0)
-        self.assertEqual(view.verticalScrollBar().value(), 0)
+        self.assertGreater(view.browser.verticalScrollBar().maximum(), 0)
+        self.assertEqual(view.browser.verticalScrollBar().value(), 0)
 
 
 class WindowTests(Settings):

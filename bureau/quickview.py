@@ -11,12 +11,12 @@ from pathlib import Path
 
 import pymupdf
 
-from . import codeview, filetypes, highlight, programmer, richdoc, sheets, slides, textfile
+from . import codeview, filetypes, highlight, outline, programmer, richdoc, sheets, slides, textfile, workspaces
 from .config import keys, style_font
 from .indexing import EXTRACTED, TEXT_LIMIT, file_text, has_text
 from .printing import page_image
 from ._qt import (QAbstractItemView, QColor, QDialog, QHBoxLayout, QImage, QImageReader, QKeySequence, QLabel, QPainter, QPen, QRectF, QTimer,
-                  QPixmap, QPushButton, QScrollArea, QShortcut, QSize, QTableWidget, QTableWidgetItem, QTabWidget,
+                  QPixmap, QPushButton, QScrollArea, QShortcut, QSize, QSplitter, QStackedWidget, QTableWidget, QTableWidgetItem, QTabWidget,
                   QTextBrowser, QTextCursor, QTextDocument, QVBoxLayout, QWidget, Qt)
 
 TABLES = frozenset((".csv", ".tsv"))
@@ -201,7 +201,8 @@ def oversized(widget, path, edit):
 
     def run():
         editor = widget.findChild(codeview.CodeEdit) if not isinstance(widget, codeview.CodeView) else widget.editor
-        edit(path, editor.textCursor().blockNumber() + 1 if editor and not packed else 1)
+        line = editor.textCursor().blockNumber() + 1 if editor and not packed else 1
+        edit(path, line if line > 1 else None)  # None: the editor goes to what is searched
     button.clicked.connect(lambda _: run())
     row = QWidget()
     layout = QHBoxLayout(row)
@@ -226,12 +227,99 @@ class Markdown(QTextBrowser):
         return None
 
 
+class MarkdownView(QWidget):
+    """Formatted Markdown with the outline of its headings. blocks: the shown heading of each
+    one, None if they can't be matched: a chosen heading then opens the source at its line."""
+    def __init__(self, browser, found, blocks, text):
+        super().__init__()
+        self.browser, self.found, self.blocks, self.text, self.source = browser, found, blocks, text, None
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        row = QHBoxLayout()
+        row.addStretch()
+        self.back = QPushButton("Version mise en forme", autoDefault=False)
+        self.back.clicked.connect(lambda _: self.show_source(False))
+        row.addWidget(self.back)
+        self.back.hide()
+        self.outline_button = QPushButton("Plan", autoDefault=False, checkable=True)
+        row.addWidget(self.outline_button)
+        layout.addLayout(row)
+        split = QSplitter(Qt.Horizontal, childrenCollapsible=False)
+        self.outline = codeview.OutlinePanel(self.go_to_line)
+        split.addWidget(self.outline)
+        self.pages = QStackedWidget()
+        self.pages.addWidget(browser)
+        split.addWidget(self.pages)
+        split.setStretchFactor(1, 1)
+        split.setSizes([260, 600])
+        layout.addWidget(split, 1)
+        self.outline.hide()
+        self.analysed = None
+        self.outline_button.toggled.connect(self.show_outline)
+        self.outline_button.setChecked(workspaces.registry().value(codeview.OUTLINE, "") == "1")
+
+    def show_outline(self, on):
+        store = workspaces.registry()
+        store.setValue(codeview.OUTLINE, "1" if on else "0")
+        store.sync()
+        self.outline.setVisible(on)
+        if on:
+            self.read_outline()
+
+    def read_outline(self):
+        self.outline.show_outline(self.found, "markdown")
+
+    def show_source(self, on):
+        if on and not self.source:
+            self.source = codeview.CodeEdit(self.text, "markdown")
+            self.source.set_numbers(codeview.line_numbers())
+            self.pages.addWidget(self.source)
+        self.pages.setCurrentWidget(self.source if on else self.browser)
+        self.back.setVisible(on)
+
+    def go_to_line(self, line):
+        """Scroll the formatted text to the heading written on this line."""
+        if self.blocks is None:
+            self.show_source(True)
+            return self.source.go_to_line(line)
+        number = next(n for n, symbol in enumerate(self.found.symbols) if symbol.line == line)
+        cursor = QTextCursor(self.blocks[number])
+        bar = self.browser.verticalScrollBar()
+        self.browser.setTextCursor(cursor)
+        bar.setValue(bar.value() + self.browser.cursorRect(cursor).top())
+
+
+def markdown_outline(browser, text):
+    """The formatted view, with an outline if the file has headings."""
+    found = outline.outline(text.replace("\r\n", "\n").replace("\r", "\n"), "markdown")
+    blocks, block = [], browser.document().begin()
+    while block.isValid():
+        if block.blockFormat().headingLevel():
+            blocks.append(block)
+        block = block.next()
+    if not found.symbols:
+        return browser
+    # past the end of a partial outline, the shown headings are simply not listed
+    matched = len(blocks) == len(found.symbols) or found.note and len(blocks) > len(found.symbols)
+    return MarkdownView(browser, found, blocks if matched else None, text)
+
+
 def text_preview(path, edit=None):
     text = file_text(path)
     truncated = len(text) >= TEXT_LIMIT or path.stat().st_size > TEXT_LIMIT and path.suffix.lower() not in EXTRACTED
     if not text.strip():
         return message("Fichier vide, binaire ou illisible : aucun texte à afficher.")
     widget = shown_text(path, text, truncated)
+    if isinstance(widget, Markdown):
+        widget = markdown_outline(widget, text)
+    view = widget if isinstance(widget, (codeview.CodeView, MarkdownView)) else None
+    if view and view.outline:
+        view.outline.truncated = truncated
+        view.analysed = None
+        if edit and path.suffix.lower() not in EXTRACTED:
+            view.outline.set_opener(lambda line: edit(path, line))
+        if not view.outline.isHidden():
+            view.read_outline()
     return oversized(widget, path, edit) if truncated else widget
 
 

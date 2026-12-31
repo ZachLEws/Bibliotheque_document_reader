@@ -241,6 +241,15 @@ sub-group there. Empty folders show as empty groups.
 creates an empty text or code file in a group or sub-group and opens it in
 the editor. An existing file is never replaced: the new one gets a number.
 
+« Plan », above a code or markup file in the preview and the editor, lists its
+classes, functions, methods and headings; choosing one goes to its line, and
+« Ouvrir à cette ligne » in a preview does so in the chosen editor. It covers
+Python, Markdown, HTML, LaTeX, JavaScript, TypeScript, Java, Kotlin, C, C++,
+C#, Go, Rust, Swift, Scala, PHP, shell and PowerShell; other languages say they
+have no outline. Files are only read, never run. Outside Python and HTML the
+reading is approximate, and the panel says when it knows it is incomplete
+(unbalanced braces, syntax errors, very long or truncated files).
+
 « Modifier le texte », beside the preview and « Ouvrir », edits code, plain text,
 Markdown, CSV, TSV and JSON files, including any such file of a project
 (« Autre fichier du projet… » opens its folder), in a

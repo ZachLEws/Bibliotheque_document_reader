@@ -3,17 +3,20 @@ the current line, selection and copy, and Ctrl+F. Read-only unless a subclass sa
 # Path from repository root: bureau/codeview.py
 from bisect import bisect_right
 
-from . import highlight, modes, workspaces
+from . import highlight, modes, outline, workspaces
 from .config import style_font
 from ._qt import (QApplication, QCheckBox, QColor, QEvent, QFontMetricsF, QHBoxLayout, QKeySequence, QLabel,
-                  QLineEdit, QPainter, QPalette, QPlainTextEdit, QPushButton, QRect, QSize, QSyntaxHighlighter,
-                  QTextCharFormat, QTextCursor, QTextDocument, QTextEdit, QTextFormat, QVBoxLayout, QWidget, Qt)
+                  QLineEdit, QPainter, QPalette, QPlainTextEdit, QPushButton, QRect, QSize, QSplitter,
+                  QSyntaxHighlighter, QTextCharFormat, QTextCursor, QTextDocument, QTextEdit, QTextFormat, QTimer,
+                  QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget, Qt)
 
 TAB_SPACES = 4
 COLORED = 100_000  # characters coloured: more would delay the preview
 LONG_LINE = 5000  # a longer line, as in minified files, is shown without colours
 MATCHES = 1000  # highlighted at once
 NUMBERS = "preview_line_numbers"
+OUTLINE = "preview_outline"
+REFRESH = 600  # ms after the last change before the outline is read again
 
 
 def dark():
@@ -79,6 +82,8 @@ class Gutter(QWidget):
 
 
 class CodeEdit(QPlainTextEdit):
+    outlined = True  # the lines are those of the file, so an outline of the text leads to them
+
     def __init__(self, text, language):
         super().__init__()
         text = text.replace("\r\n", "\n").replace("\r", "\n").replace("\u2028", "\n").replace("\u2029", "\n")
@@ -175,6 +180,13 @@ class CodeEdit(QPlainTextEdit):
             top += height
             block = block.next()
 
+    def go_to_line(self, line):
+        """Put the cursor at the start of this line, counted from 1, in the middle of the view."""
+        block = self.document().findBlockByNumber(line - 1)
+        if block.isValid():
+            self.setTextCursor(QTextCursor(block))
+            self.centerCursor()
+
     def label(self, number):
         """What the margin shows beside this line."""
         return str(number + 1)
@@ -249,6 +261,71 @@ class FindField(QLineEdit):
         event.accept()
 
 
+class OutlinePanel(QWidget):
+    """The classes, functions and headings of a file. go(line) is called for the chosen one."""
+    def __init__(self, go):
+        super().__init__()
+        self.go, self.opener, self.truncated = go, None, False
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(4)
+        self.note = QLabel(wordWrap=True, textFormat=Qt.PlainText)
+        layout.addWidget(self.note)
+        self.tree = QTreeWidget(headerHidden=True, uniformRowHeights=True)
+        self.tree.setAccessibleName("Plan du fichier")
+        layout.addWidget(self.tree, 1)
+        self.open_button = QPushButton("Ouvrir à cette ligne", autoDefault=False)
+        self.open_button.setToolTip("Ouvrir le fichier dans l’éditeur, à la ligne de l’élément choisi")
+        self.open_button.clicked.connect(lambda _: self.open_chosen())
+        layout.addWidget(self.open_button)
+        self.open_button.hide()
+        self.tree.itemClicked.connect(lambda item, _: self.go(item.data(0, Qt.UserRole)))
+        self.tree.itemActivated.connect(lambda item, _: self.go(item.data(0, Qt.UserRole)))
+        self.tree.currentItemChanged.connect(lambda item, _: self.open_button.setEnabled(item is not None))
+
+    def set_opener(self, opener):
+        """opener(line) opens the file in an editor."""
+        self.opener = opener
+        self.open_button.setVisible(opener is not None)
+        self.open_button.setEnabled(self.tree.currentItem() is not None)
+
+    def open_chosen(self):
+        item = self.tree.currentItem()
+        if item and self.opener:
+            self.opener(item.data(0, Qt.UserRole))
+
+    def show_outline(self, found, language):
+        chosen = self.tree.currentItem()
+        chosen = chosen and (chosen.text(0), chosen.data(0, Qt.UserRole))
+        self.tree.clear()
+        if found.symbols is None:
+            note = f"Pas de plan pour ce langage ({language}). « Rechercher » permet de parcourir le texte."
+        else:
+            note = found.note
+            if self.truncated:
+                note = f"{note}\nAperçu tronqué : la fin du fichier manque au plan.".strip()
+            if not found.symbols:
+                note = f"{note}\nAucun élément trouvé.".strip()
+        self.note.setText(note)
+        self.note.setVisible(bool(note))
+        parents = []  # the last item of each depth
+        for symbol in found.symbols or ():
+            label = symbol.name if symbol.kind == "titre" else f"{symbol.kind} {symbol.name}"
+            item = QTreeWidgetItem([f"{label}  ·  {symbol.line}"])
+            item.setToolTip(0, f"{label}, ligne {symbol.line}")
+            item.setData(0, Qt.UserRole, symbol.line)
+            del parents[symbol.depth:]
+            if parents:
+                parents[-1].addChild(item)
+            else:
+                self.tree.addTopLevelItem(item)
+            parents.append(item)
+            if chosen == (item.text(0), symbol.line):
+                self.tree.setCurrentItem(item)
+        self.tree.expandAll()
+        self.open_button.setEnabled(self.tree.currentItem() is not None)
+
+
 class CodeView(QWidget):
     """The text with its find bar. name is shown as the language."""
     def __init__(self, text, language=highlight.TEXT, edit_class=CodeEdit):
@@ -260,6 +337,7 @@ class CodeView(QWidget):
         if language != highlight.TEXT:
             options.addWidget(QLabel(language))
         options.addStretch()
+        self.outline_button = None
         self.numbers = QCheckBox("Numéros de ligne")
         options.addWidget(self.numbers)
         find = QPushButton("Rechercher", autoDefault=False)
@@ -269,7 +347,12 @@ class CodeView(QWidget):
         layout.addLayout(options)
 
         self.editor = edit_class(text, language)
-        layout.addWidget(self.editor, 1)
+        self.language, self.outline = language, None
+        self.split = QSplitter(Qt.Horizontal, childrenCollapsible=False)
+        self.split.addWidget(self.editor)
+        layout.addWidget(self.split, 1)
+        if language != highlight.TEXT and self.editor.outlined:
+            self.add_outline(options)
         if self.editor.partly:
             options.insertWidget(1, QLabel("(couleurs au début seulement)"))
 
@@ -293,6 +376,41 @@ class CodeView(QWidget):
         self.numbers.setChecked(line_numbers())
         self.editor.set_numbers(self.numbers.isChecked())
         self.numbers.toggled.connect(self.show_numbers)
+        if self.outline_button and workspaces.registry().value(OUTLINE, "") == "1":
+            self.outline_button.setChecked(True)
+
+    def add_outline(self, options):
+        """The « Plan » button. The text is only analysed while the outline is shown."""
+        self.outline_button = QPushButton("Plan", autoDefault=False, checkable=True)
+        self.outline_button.setToolTip("Classes, fonctions et titres du fichier")
+        options.insertWidget(options.count(), self.outline_button)
+        self.outline = OutlinePanel(self.editor.go_to_line)
+        self.split.insertWidget(0, self.outline)
+        self.split.setStretchFactor(1, 1)
+        self.split.setSizes([260, 600])
+        self.outline.hide()
+        self.stale = QTimer(self, singleShot=True, interval=REFRESH, timeout=self.read_outline)
+        self.analysed = None
+        self.editor.textChanged.connect(self.text_changed)
+        self.outline_button.toggled.connect(self.show_outline)
+
+    def show_outline(self, on):
+        store = workspaces.registry()
+        store.setValue(OUTLINE, "1" if on else "0")
+        store.sync()
+        self.outline.setVisible(on)
+        if on:
+            self.read_outline()
+
+    def text_changed(self):
+        if not self.outline.isHidden():
+            self.stale.start()
+
+    def read_outline(self):
+        text = self.editor.toPlainText()
+        if text != self.analysed:  # colouring the text also reports a change
+            self.analysed = text
+            self.outline.show_outline(outline.outline(text, self.language), self.language)
 
     def show_numbers(self, on):
         store = workspaces.registry()

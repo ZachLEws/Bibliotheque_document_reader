@@ -14,7 +14,7 @@ TITLE = "TODO et FIXME"
 SHOWN = 5000  # rows of the list
 
 
-def open_at(window, key, path, line=1, parent=None):
+def open_at(window, key, path, line=None, parent=None):
     """Open a project file with the editor configured for its format."""
     parent = parent or window
     if key is not None and key not in window.number:
@@ -236,7 +236,7 @@ class Home(QDialog):
         path = self.folder / name
         # what an editor can't show goes to the computer's application
         if actions.can_edit(path):
-            return open_at(self.library, self.key, path, 1, self)
+            return open_at(self.library, self.key, path, None, self)
         if not path.is_file():
             return QMessageBox.warning(self, "Projet", f"Ce fichier n’existe plus :\n{path}")
         QApplication.processEvents()

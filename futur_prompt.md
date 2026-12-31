@@ -1,7 +1,3 @@
-## 44. Add code outline navigation
-
-For supported code and markup files, provide a clickable outline of classes, functions, methods, and headings, with navigation to the correct line in the internal preview or configured editor. Prefer available parsing libraries and use a clear fallback for unsupported languages; do not execute project code. Keep large files responsive and report incomplete parsing. Test nested symbols, duplicate names, unsupported syntax, and line accuracy.
-
 ## 50. Add a Downloads cleanup review
 
 Add a review view for old downloads, installers, and duplicates. Group candidates by age, type, size, and duplicate status, and suggest sensible destinations such as an existing library group or project. Show why each item was suggested and preview all proposed actions. Never move or delete files automatically; require per-item or clearly reviewed batch confirmation and reuse the existing duplicate-review flow. Test date boundaries, duplicate suggestions, excluded files, cancellation, and operation outside the configured library.
