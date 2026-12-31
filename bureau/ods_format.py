@@ -9,6 +9,7 @@ from .richdoc import escape, parse_xml, spliced
 from .sheets import Book, Sheet, number, parts_of, repacked
 from .textfile import NotEditable
 from .xlsx_format import attribute
+from .i18n import tr
 
 ROW_REPEAT, COLUMN_REPEAT = "table:number-rows-repeated", "table:number-columns-repeated"
 ROW_GROUPS = ("table:table-header-rows", "table:table-rows", "table:table-row-group")
@@ -83,40 +84,40 @@ class Ods(Book):
         super().__init__(data)
         self.parts = parts = parts_of(data)
         if parts.get("mimetype", b"").strip() != b"application/vnd.oasis.opendocument.spreadsheet":
-            raise NotEditable("Ce fichier n’est pas un classeur OpenDocument.")
+            raise NotEditable(tr("Ce fichier n’est pas un classeur OpenDocument."))
         if "META-INF/documentsignatures.xml" in parts:
-            raise NotEditable("Ce classeur est signé : le modifier annulerait la signature.")
+            raise NotEditable(tr("Ce classeur est signé : le modifier annulerait la signature."))
         if b"encryption-data" in parts.get("META-INF/manifest.xml", b""):
-            raise NotEditable("Ce classeur est protégé par un mot de passe.")
+            raise NotEditable(tr("Ce classeur est protégé par un mot de passe."))
         if any(n.startswith("Basic/") and n.endswith(".xml") and b"script:module " in parts[n] for n in parts):
-            raise NotEditable("Ce classeur contient des macros.")
+            raise NotEditable(tr("Ce classeur contient des macros."))
         self.source = parts["content.xml"]
         root = parse_xml(self.source)
         if any(root.get("xmlns:" + x) != f"urn:oasis:names:tc:opendocument:xmlns:{x}:1.0" for x in ("office", "table", "text")):
-            raise NotEditable("Cette variante du format ODS n’est pas prise en charge.")
+            raise NotEditable(tr("Cette variante du format ODS n’est pas prise en charge."))
         self.of = root.get("xmlns:of") is not None
         everything = list(root.all())
         names = {n.name for n in everything}
         if "table:tracked-changes" in names:
-            raise NotEditable("Ce classeur contient des modifications suivies.")
+            raise NotEditable(tr("Ce classeur contient des modifications suivies."))
         blocking = [label for found, label in (
-            (any(n.startswith(("draw:", "chart:")) for n in names), "des images ou des graphiques"),
-            (names & {"table:named-range", "table:named-expression"}, "des plages nommées"),
-            (names & {"table:database-range", "table:data-pilot-table"}, "des filtres ou tableaux croisés"),
+            (any(n.startswith(("draw:", "chart:")) for n in names), tr("des images ou des graphiques")),
+            (names & {"table:named-range", "table:named-expression"}, tr("des plages nommées")),
+            (names & {"table:database-range", "table:data-pilot-table"}, tr("des filtres ou tableaux croisés")),
             ("calcext:conditional-format" in names or any("[" in n.get("style:condition", "") for n in everything),
-             "des mises en forme conditionnelles"),
-            (any("[" in n.get("table:condition", "") for n in everything), "des listes de validation liées à des cellules"),
-            (any(n.get("table:print-ranges") for n in everything), "des zones d’impression")) if found]
+             tr("des mises en forme conditionnelles")),
+            (any("[" in n.get("table:condition", "") for n in everything), tr("des listes de validation liées à des cellules")),
+            (any(n.get("table:print-ranges") for n in everything), tr("des zones d’impression"))) if found]
         body = root.child("office:body").child("office:spreadsheet")
         self.tables = []
         for node in body.children:
             if node.name == "table:table":
                 sheet = Sheet(unescape(node.get("table:name", "")))
                 if node.get("table:protected") == "true":
-                    sheet.readonly = "Cette feuille est protégée."
+                    sheet.readonly = tr("Cette feuille est protégée.")
                 if blocking:
-                    sheet.fixed = ("Lignes et colonnes fixes : ce classeur contient " + ", ".join(blocking)
-                                   + ", qui ne suivraient pas. Ajoute-les dans ton tableur.")
+                    sheet.fixed = (tr("Lignes et colonnes fixes : ce classeur contient ") + ", ".join(blocking)
+                                   + tr(", qui ne suivraient pas. Ajoute-les dans ton tableur."))
                 table = Table(node, self.source)
                 self.sheets.append(sheet)
                 self.tables.append(table)
@@ -136,19 +137,19 @@ class Ods(Book):
                     continue
                 if repeat > 1000 or width > 1000:
                     if value or formula:
-                        raise NotEditable("Ce classeur est trop grand pour être modifié ici.")
+                        raise NotEditable(tr("Ce classeur est trop grand pour être modifié ici."))
                     continue
                 for r in range(first, first + repeat):
                     for c in range(column, column + width):
                         if covered:
-                            sheet.locked[r, c] = "Cellule fusionnée."
+                            sheet.locked[r, c] = tr("Cellule fusionnée.")
                         if formula:
                             try:
                                 sheet.cells[r, c] = formulas.from_odf(unescape(formula))
                             except formulas.Unreadable:
                                 sheet.cells[r, c] = "=" + unescape(formula).partition("=")[2]
-                                sheet.locked[r, c] = "Cette formule ne peut pas être modifiée ici."
-                                sheet.fixed = sheet.fixed or "Lignes et colonnes fixes : une formule ne pourrait pas suivre."
+                                sheet.locked[r, c] = tr("Cette formule ne peut pas être modifiée ici.")
+                                sheet.fixed = sheet.fixed or tr("Lignes et colonnes fixes : une formule ne pourrait pas suivre.")
                             sheet.results[r, c] = value
                         elif value:
                             sheet.cells[r, c] = value
@@ -187,7 +188,7 @@ class Ods(Book):
         if text.startswith("=") and len(text) > 1:
             reason = formulas.problem(text[1:])
             if reason or not self.of:
-                raise NotEditable(reason or "Ce classeur n’accepte pas de nouvelles formules ici.")
+                raise NotEditable(reason or tr("Ce classeur n’accepte pas de nouvelles formules ici."))
             values, shown = {"table:formula": formulas.to_odf(text)}, ""
         elif not text:
             pass
@@ -302,7 +303,7 @@ class Ods(Book):
             end = start + size  # excluded
             if change.count > 0 and start < change.at < end or change.count < 0 and size > 1 \
                     and change.at < end and start < change.at - change.count:
-                raise NotEditable("Des cellules fusionnées sont à cet endroit : fais ce changement dans ton tableur.")
+                raise NotEditable(tr("Des cellules fusionnées sont à cet endroit : fais ce changement dans ton tableur."))
 
     def apply(self, index, edits, change):
         target = self.sheets[index].name
@@ -370,7 +371,7 @@ class Ods(Book):
             patches.append((row.start, row.end, b"".join(out)))
         for container, size, removed in emptied.values():
             if size and size == removed:
-                raise NotEditable("Un groupe de lignes entier serait supprimé : fais ce changement dans ton tableur.")
+                raise NotEditable(tr("Un groupe de lignes entier serait supprimé : fais ce changement dans ton tableur."))
         # rows below the last one written
         tail, at = [], total
         if rows_change and change.count > 0 and change.at >= total:

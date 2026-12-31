@@ -7,6 +7,7 @@ from pathlib import Path
 
 from .filetypes import ONLINE_ONLY
 from .paths import norm
+from .i18n import tr
 
 CHUNK = 1024 ** 2
 PASSAGE = 5      # words in a compared passage
@@ -31,9 +32,9 @@ def look(path):
     try:
         info = os.stat(path)
         if getattr(info, "st_file_attributes", 0) & ONLINE_ONLY:
-            return "en ligne seulement"  # reading it would download it
+            return tr("en ligne seulement")  # reading it would download it
         if not os.path.isfile(path):
-            return "pas un fichier"
+            return tr("pas un fichier")
     except OSError as error:
         return error.strerror or str(error)
     # two names of one file (link, overlapping folders) are not two copies
@@ -104,9 +105,9 @@ def unsafe(groups, picked, paths, step=None):
             found = look(paths[key])
             try:
                 if isinstance(found, str) or digest(paths[key], step) != group["digest"]:
-                    return f"« {key} » a changé depuis l’analyse."
+                    return tr("« {0} » a changé depuis l’analyse.").format(key)
             except OSError:
-                return f"« {key} » ne peut plus être lu."
+                return tr("« {0} » ne peut plus être lu.").format(key)
             removed.add(found[0])
         for key in group["keys"]:
             if key in picked:
@@ -119,7 +120,7 @@ def unsafe(groups, picked, paths, step=None):
             except OSError:
                 pass
         else:
-            return "Aucune copie identique ne resterait pour le groupe de « " + chosen[0] + " »."
+            return tr("Aucune copie identique ne resterait pour le groupe de « ") + chosen[0] + " »."
 
 
 def comparable(path):

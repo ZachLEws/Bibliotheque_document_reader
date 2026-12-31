@@ -11,10 +11,10 @@ from pathlib import Path
 
 import pymupdf
 
-from .constants import MONTHS
+from .i18n import long_date as long_date_text, tr
 
 PAPER = pymupdf.paper_size("letter")
-STATUSES = {"draft": "BROUILLON", "corrected": "VERSION CORRIGÉE"}
+STATUSES = {"draft": "BROUILLON", "corrected": tr("VERSION CORRIGÉE")}
 TOC_TOP, TOC_LINE, SIDE = 120, 22, 54
 
 
@@ -25,11 +25,11 @@ def parse_pages(text):
         found = re.fullmatch(r"(\d*)\s*(-?)\s*(\d*)", part)
         first, dash, last = found.groups() if found else ("", "", "")
         if not (first or last) or (not dash and last and first):
-            raise ValueError(f"pages non valides : « {part} »")
+            raise ValueError(tr("pages non valides : « {0} »").format(part))
         first = int(first) if first else 1
         last = int(last) if last else (None if dash else first)
         if first < 1 or (last is not None and last < first):
-            raise ValueError(f"pages non valides : « {part} »")
+            raise ValueError(tr("pages non valides : « {0} »").format(part))
         spans.append((first, last))
     return lambda n: not spans or any(a <= n and (b is None or n <= b) for a, b in spans)
 
@@ -63,7 +63,7 @@ def stamped(options):
 
 
 def long_date(day):
-    return f"{day.day}{'er' if day.day == 1 else ''} {MONTHS[day.month - 1]} {day.year}"
+    return long_date_text(day)
 
 
 def fit(font, text, size, width):
@@ -87,7 +87,7 @@ def stamp(page, options, number=None, total=None):
     size = max(6, min(9, width / 60))
     margin = min(24, width / 20)
     half = width / 2 - margin - 4
-    footer = f"Page {number} / {total}" if options.get("numbers") and number else ""
+    footer = tr("Page {0} / {1}").format(number, total) if options.get("numbers") and number else ""
     for text, right, bottom, color in (
             (options.get("label", ""), False, False, (0.25, 0.25, 0.25)),
             (STATUSES.get(options.get("status"), ""), True, False, (0.75, 0.1, 0.1)),
@@ -140,7 +140,7 @@ def front_matter(out, entries, cover, toc):
         page = out[bool(cover) + sheet]
         y = TOC_TOP + line * TOC_LINE
         if not line:
-            write_line(page, font, "Table des matières", SIDE, 80, 20, width - 2 * SIDE)
+            write_line(page, font, tr("Table des matières"), SIDE, 80, 20, width - 2 * SIDE)
         number = str(start + added + 1)
         write_line(page, font, title, SIDE, y, 12, width - 2 * SIDE - 60)
         page.insert_text((width - SIDE - font.text_length(number, 12), y), number, fontname="stamp", fontsize=12)
@@ -163,22 +163,22 @@ def merge(items, target, corrected_pages=None, content="all", pages="", cover=No
             try:
                 with pymupdf.open(path) as source:
                     if source.needs_pass:
-                        problems.append((title, "protégé par mot de passe"))
+                        problems.append((title, tr("protégé par mot de passe")))
                         continue
                     found = filter_print_pages([(path, i) for i in range(len(source))], corrected_pages or {}, content)
                     chosen = [i for _, i in found if keep(i + 1)]
                     if not chosen:
-                        problems.append((title, "aucune page retenue"))
+                        problems.append((title, tr("aucune page retenue")))
                         continue
                     start = len(out)
                     for first, last in runs(chosen):
                         out.insert_pdf(source, from_page=first, to_page=last)
                     entries.append((title, start))
             except Exception:
-                problems.append((title, "PDF illisible"))
+                problems.append((title, tr("PDF illisible")))
         if not entries:
             why = "\n".join(f"- {title} : {reason}" for title, reason in problems[:15])
-            raise ValueError("Aucune page à exporter." + (f"\n{why}" if why else ""))
+            raise ValueError(tr("Aucune page à exporter.") + (f"\n{why}" if why else ""))
         added = front_matter(out, entries, cover, toc) if cover or toc else 0
         if stamped(stamps):
             for number, page in enumerate(out, 1):
@@ -203,9 +203,9 @@ def target_problem(target, sources, library, home=False):
     workspace (home), the "library" is everything the person owns."""
     target, library = Path(target).resolve(), Path(library).resolve()
     if any(same_file(target, source) for source in sources):
-        return "Ce nom est celui d’un document : choisis-en un autre."
+        return tr("Ce nom est celui d’un document : choisis-en un autre.")
     if target.parent == library or (not home and target.exists() and target.is_relative_to(library)):
-        return "Choisis un dossier hors de la bibliothèque."
+        return tr("Choisis un dossier hors de la bibliothèque.")
     return None
 
 

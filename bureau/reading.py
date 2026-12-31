@@ -12,6 +12,7 @@ import pymupdf
 from . import filetypes, richdoc, textfile
 from .indexing import EXTRACTED, TEXT_LIMIT, damaged, file_text, has_text, tesseract_status
 from .paths import ligatures
+from .i18n import tr
 
 POSITIONS, KEPT = "reading_positions", 500
 SENTENCE = 400  # characters spoken at once, at most
@@ -67,19 +68,20 @@ class Pdf:
             self.pdf = pymupdf.open(stream=data, filetype="pdf")
             locked, self.pages = self.pdf.needs_pass, 0 if self.pdf.needs_pass else len(self.pdf)
         except Exception as error:
-            raise Unreadable(f"Ce PDF est illisible ou endommagé.\n{error}") from error
+            raise Unreadable(tr("Ce PDF est illisible ou endommagé.\n{0}").format(error)) from error
         if locked:
             self.close()
-            raise Unreadable("Ce PDF est protégé par un mot de passe.")
+            raise Unreadable(tr("Ce PDF est protégé par un mot de passe."))
         if not any(self.page(n) for n in range(self.pages)):
             scanned = any(self.images(n) for n in range(self.pages))
             self.close()
             if not scanned:
-                raise Unreadable("Ce PDF ne contient aucun texte à lire.")
+                raise Unreadable(tr("Ce PDF ne contient aucun texte à lire."))
             raise Unreadable(
-                "Ce PDF est numérisé : ses pages sont des images et aucun texte reconnu (OCR) n’est disponible.\n\n"
-                "Active « Reconnaître le texte des PDF numérisés (OCR) » dans les paramètres, puis attends la fin "
-                f"de l’indexation. {tesseract_status()}\nL’aperçu et l’ouverture habituelle restent disponibles.")
+                tr("Ce PDF est numérisé : ses pages sont des images et aucun texte reconnu (OCR) n’est "
+                        "disponible.\n\nActive « Reconnaître le texte des PDF numérisés (OCR) » dans les paramètres, "
+                        "puis attends la fin de l’indexation. {0}\nL’aperçu et l’ouverture habituelle restent "
+                        "disponibles.").format(tesseract_status()))
 
     def images(self, number):
         try:
@@ -109,26 +111,26 @@ def load(path, kind, ocr=lambda number: ""):
     """A Pdf or a Text. Raises Unreadable."""
     path = Path(path)
     if not supported(path, kind):
-        raise Unreadable("Ce format n’est pas pris en charge par le mode lecture. "
-                         "Utilise « Ouvrir » ou « Aperçu rapide ».")
+        raise Unreadable(tr("Ce format n’est pas pris en charge par le mode lecture. "
+                         "Utilise « Ouvrir » ou « Aperçu rapide »."))
     try:
         info = os.stat(path)
         if getattr(info, "st_file_attributes", 0) & filetypes.ONLINE_ONLY:
-            raise Unreadable("Fichier en ligne seulement : ouvre-le d’abord pour le télécharger.")
+            raise Unreadable(tr("Fichier en ligne seulement : ouvre-le d’abord pour le télécharger."))
         if kind == filetypes.PDF:
             return Pdf(path.read_bytes(), ocr)
     except OSError as error:
-        raise Unreadable(f"Lecture impossible.\n{error}") from error
+        raise Unreadable(tr("Lecture impossible.\n{0}").format(error)) from error
     suffix = path.suffix.lower()
     text = file_text(path)
     if not text.strip():
         if damaged(path):
-            raise Unreadable("Ce document est endommagé ou protégé par un mot de passe.")
+            raise Unreadable(tr("Ce document est endommagé ou protégé par un mot de passe."))
         if suffix == ".rtf" and info.st_size > richdoc.FILE_LIMIT:
-            raise Unreadable("Ce document RTF est trop volumineux pour le mode lecture.")
-        raise Unreadable("Fichier vide, binaire ou illisible : aucun texte à lire.")
+            raise Unreadable(tr("Ce document RTF est trop volumineux pour le mode lecture."))
+        raise Unreadable(tr("Fichier vide, binaire ou illisible : aucun texte à lire."))
     cut = len(text) >= TEXT_LIMIT or suffix not in EXTRACTED and info.st_size > TEXT_LIMIT
-    note = f"Document trop long : seuls les {TEXT_LIMIT // 1000} 000 premiers caractères au plus sont affichés." \
+    note = tr("Document trop long : seuls les {0} 000 premiers caractères au plus sont affichés.").format(TEXT_LIMIT // 1000) \
         if cut else ""
     return Text(re.sub(r"\r\n?|\u2028|\u2029", "\n", text), suffix in (".md", ".markdown"), note)
 

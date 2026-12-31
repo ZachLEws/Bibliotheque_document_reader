@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QAbstractItemView, QHeaderView, QTreeWidget, QTree
 
 from .config import SEP, chain, contrast, label, level_color
 from ._qt import Qt
+from .i18n import tr
 
 PALETTES = {
     "Arc-en-ciel": ["#d9534f", "#f2994a", "#d4a900", "#27ae60", "#00a3a3", "#2f80ed", "#5b6abf", "#9b51e0", "#e056a0"],
@@ -33,7 +34,7 @@ class CategoryTree(QTreeWidget):
 
     def __init__(self):
         super().__init__()
-        self.setHeaderLabels(["Groupe", "Couleur"])
+        self.setHeaderLabels([tr("Groupe"), tr("Couleur")])
         self.header().setStretchLastSection(False)
         self.header().setSectionResizeMode(0, QHeaderView.Stretch)
         self.header().resizeSection(1, 110)
@@ -78,7 +79,7 @@ class CategoryTree(QTreeWidget):
         for item in self.nodes():
             color = level_color(item.data(0, Qt.UserRole))
             ink = color and max(("#000000", "#ffffff"), key=lambda c: contrast(color, c))
-            item.setText(1, color or "Choisir…")
+            item.setText(1, color or tr("Choisir…"))
             item.setBackground(1, QBrush(QColor(color)) if color else QBrush())
             item.setForeground(1, QBrush(QColor(ink)) if color else QBrush())
         self.blockSignals(False)
@@ -126,7 +127,7 @@ def tree_html(rows, counts):
     for branch, level, name, shown in tree_lines(rows):
         color = level_color(level)
         mark = f"<span style='color:{color}'>■</span> " if color else ""
-        extra = "" if shown else " — masqué"
+        extra = "" if shown else tr(" — masqué")
         lines.append(f"{branch}{mark}{html.escape(name)} ({counts.get(level, 0)}){extra}")
-    return ("<h2>Structure des groupes</h2><pre style='font-family:Courier New, monospace; font-size:11pt'>"
+    return (tr("<h2>Structure des groupes</h2><pre style='font-family:Courier New, monospace; font-size:11pt'>")
             + "\n".join(lines) + "</pre>")

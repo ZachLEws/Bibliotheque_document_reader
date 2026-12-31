@@ -12,35 +12,37 @@ from .printing import page_image
 from .textfile import editable
 
 from ._qt import QAbstractItemView, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QHeaderView, QKeySequence, QLabel, QListWidget, QLineEdit, QListWidgetItem, QPixmap, QPushButton, QShortcut, QTreeWidget, QTreeWidgetItem, QVBoxLayout, Qt
+from .i18n import tr
+from .access import em
 
-NEW_TYPES = (("Texte", ".txt"), ("Markdown", ".md"), ("Python", ".py"), ("JavaScript", ".js"), ("HTML", ".html"),
-             ("CSS", ".css"), ("JSON", ".json"), ("CSV", ".csv"), ("Autre (extension dans le nom)", ""))
+NEW_TYPES = ((tr("Texte"), ".txt"), ("Markdown", ".md"), ("Python", ".py"), ("JavaScript", ".js"), ("HTML", ".html"),
+             ("CSS", ".css"), ("JSON", ".json"), ("CSV", ".csv"), (tr("Autre (extension dans le nom)"), ""))
 
 
 class NewFileDialog(QDialog):
     """The name, type and group of a file that does not exist yet."""
     def __init__(self, parent, level="autres"):
         super().__init__(parent)
-        self.setWindowTitle("Nouveau fichier")
+        self.setWindowTitle(tr("Nouveau fichier"))
         self.resize(460, 0)
         form = QFormLayout(self)
-        self.name = QLineEdit(placeholderText="Nom du fichier")
+        self.name = QLineEdit(placeholderText=tr("Nom du fichier"))
         self.type = QComboBox()
         for text, suffix in NEW_TYPES:
             self.type.addItem(f"{text} ({suffix})" if suffix else text, suffix)
         self.group = QComboBox()
-        self.group.addItem("Aucun groupe (racine de la bibliothèque)", "autres")
+        self.group.addItem(tr("Aucun groupe (racine de la bibliothèque)"), "autres")
         for value in sorted((x for x in LEVELS if x != "autres"), key=order):
             self.group.addItem(label(value), value)
         self.group.setCurrentIndex(max(0, self.group.findData(level)))
         self.problem = QLabel(wordWrap=True, textFormat=Qt.PlainText)
-        form.addRow("Nom :", self.name)
-        form.addRow("Type :", self.type)
-        form.addRow("Groupe :", self.group)
+        form.addRow(tr("Nom :"), self.name)
+        form.addRow(tr("Type :"), self.type)
+        form.addRow(tr("Groupe :"), self.group)
         form.addRow(self.problem)
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         self.create = buttons.button(QDialogButtonBox.Ok)
-        self.create.setText("Créer")
+        self.create.setText(tr("Créer"))
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         form.addRow(buttons)
@@ -57,10 +59,10 @@ class NewFileDialog(QDialog):
         name = self.filename()
         problem = ""
         if name and not valid_name(name):
-            problem = "Ce nom n’est pas permis."
+            problem = tr("Ce nom n’est pas permis.")
         elif name and not (kind_of(name) and editable(name)):
-            problem = "Ajoute au nom une extension de code ou de texte, par exemple .sql ou .yaml."
-        self.problem.setText(problem or (f"Fichier créé : {name}" if name else ""))
+            problem = tr("Ajoute au nom une extension de code ou de texte, par exemple .sql ou .yaml.")
+        self.problem.setText(problem or (tr("Fichier créé : {0}").format(name) if name else ""))
         self.create.setEnabled(bool(name) and not problem)
 
 
@@ -69,18 +71,18 @@ class ImportDialog(QDialog):
     def __init__(self, library, paths):
         super().__init__(library)
         self.library = library
-        self.setWindowTitle(f"Ajouter {len(paths)} fichier(s)")
+        self.setWindowTitle(tr("Ajouter {0} fichier(s)").format(len(paths)))
         self.setWindowFlag(Qt.WindowMaximizeButtonHint)
         self.resize(1250, 650)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(14, 14, 14, 14)
         layout.setSpacing(10)
-        layout.addWidget(QLabel("1. Sélectionne un ou plusieurs documents (Ctrl ou Maj + clic)."
+        layout.addWidget(QLabel(tr("1. Sélectionne un ou plusieurs documents (Ctrl ou Maj + clic)."
                                 "   2. Coche leur niveau et leur matière."
-                                "   Avec un seul niveau, la copie va dans le dossier de ce groupe.".replace("Ctrl", "⌘" if MAC else "Ctrl"),
+                                "   Avec un seul niveau, la copie va dans le dossier de ce groupe.").replace("Ctrl", "⌘" if MAC else "Ctrl"),
                                 wordWrap=True))
         self.table = QTreeWidget(rootIsDecorated=False, selectionMode=QAbstractItemView.ExtendedSelection)
-        self.table.setHeaderLabels(["Document", "Niveaux", "Matières"])
+        self.table.setHeaderLabels(["Document", tr("Niveaux"), tr("Matières")])
         subjects = library.all_subjects()
         self.rows = {}  # path: (levels, subjects)
         for path in paths:
@@ -91,16 +93,16 @@ class ImportDialog(QDialog):
         self.table.header().setSectionResizeMode(QHeaderView.Stretch)
 
         self.preview = QLabel(alignment=Qt.AlignCenter)
-        self.preview.setFixedWidth(170)
+        self.preview.setFixedWidth(170)  # a picture: it has no text to grow
         self.count = QLabel()
         self.boxes = []
         side = QHBoxLayout()
-        for n, (title, values) in enumerate((("Niveaux", [x for x in LEVELS if x != "autres"]),
-                                             ("Matières", [x for x in subjects if x != "autres"]))):
+        for n, (title, values) in enumerate(((tr("Niveaux"), [x for x in LEVELS if x != "autres"]),
+                                             (tr("Matières"), [x for x in subjects if x != "autres"]))):
             column = QVBoxLayout()
             column.addWidget(QLabel(title))
             box = QListWidget(selectionMode=QAbstractItemView.NoSelection)
-            box.setFixedWidth(235 if n else 190)
+            box.setMinimumWidth(max(235 if n else 190, em(box, 30 if n else 24)))
             box.itemClicked.connect(lambda item, n=n: self.toggle(n, item))
             QShortcut(QKeySequence(Qt.Key_Space), box, lambda b=box, n=n: b.currentItem() and self.toggle(n, b.currentItem()),
                       context=Qt.WidgetShortcut)
@@ -119,16 +121,16 @@ class ImportDialog(QDialog):
         layout.addWidget(self.count)
 
         bottom = QHBoxLayout()
-        for text, action in (("Tout sélectionner", self.table.selectAll), ("Retirer de l’importation", self.remove),
-                             ("Ajouter une matière…", self.new_subject)):
+        for text, action in ((tr("Tout sélectionner"), self.table.selectAll), (tr("Retirer de l’importation"), self.remove),
+                             (tr("Ajouter une matière…"), self.new_subject)):
             button = QPushButton(text, autoDefault=False)
             button.clicked.connect(lambda _, a=action: a())
             bottom.addWidget(button)
         bottom.addStretch()
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         self.ok = buttons.button(QDialogButtonBox.Ok)
-        self.ok.setText("Importer")
-        buttons.button(QDialogButtonBox.Cancel).setText("Annuler")
+        self.ok.setText(tr("Importer"))
+        buttons.button(QDialogButtonBox.Cancel).setText(tr("Annuler"))
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         bottom.addWidget(buttons)
@@ -171,14 +173,14 @@ class ImportDialog(QDialog):
         other = 0
         for item in self.items():
             levels, subjects = self.chosen(item)
-            item.setText(1, ", ".join(label(x) for x in sorted(levels, key=order)) or "Autres")
-            item.setText(2, ", ".join(default_label(x) for x in sorted(subjects, key=norm)) or "Autres")
+            item.setText(1, ", ".join(label(x) for x in sorted(levels, key=order)) or tr("Autres"))
+            item.setText(2, ", ".join(default_label(x) for x in sorted(subjects, key=norm)) or tr("Autres"))
             for column in (1, 2):
                 item.setToolTip(column, item.text(column))
             other += not levels or not subjects
-        text = f"Les coches s’appliquent à {len(selected)} document(s) sélectionné(s)."
+        text = tr("Les coches s’appliquent à {0} document(s) sélectionné(s).").format(len(selected))
         if other:
-            text += f"  {other} document(s) sans niveau ou sans matière iront dans « Autres »."
+            text += tr("  {0} document(s) sans niveau ou sans matière iront dans « Autres ».").format(other)
         self.count.setText(text)
         self.ok.setEnabled(bool(self.rows))
 
@@ -191,7 +193,7 @@ class ImportDialog(QDialog):
                 image = page_image(item.data(0, Qt.UserRole), 0, 50, False)
                 self.preview.setPixmap(QPixmap.fromImage(image).scaled(170, 240, Qt.KeepAspectRatio, Qt.SmoothTransformation))
             except Exception:
-                self.preview.setText("Aperçu impossible")
+                self.preview.setText(tr("Aperçu impossible"))
 
     def remove(self):
         self.table.blockSignals(True)  # no refresh while rows are half removed

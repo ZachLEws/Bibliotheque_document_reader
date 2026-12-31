@@ -11,13 +11,14 @@ from . import codeview, filetypes, highlight, textfile
 from .paths import norm
 from ._qt import (QColor, QComboBox, QDialog, QFileDialog, QHBoxLayout, QKeySequence, QLabel, QPushButton, QShortcut,
                   QSplitter, QTextCursor, QTextEdit, QTextFormat, QVBoxLayout, Qt)
+from .i18n import tr
 
 LINES = 20_000
 EXACT_LINES = 3000  # beyond this, frequent lines don't anchor the comparison: it would take half a minute
 COLORS = {"dark": {"removed": "#4b1c1c", "added": "#1d4425", "changed": "#4a3e10", "empty": "#2b2b2b"},
           "light": {"removed": "#ffd7d5", "added": "#d2f4d3", "changed": "#fff0b8", "empty": "#e8e8e8"}}
 SIGNS = {"removed": "−", "added": "+", "changed": "~"}  # the difference shows without the colours too
-UNSUPPORTED = "Format non pris en charge : seuls les fichiers de texte et de code se comparent ligne par ligne."
+UNSUPPORTED = tr("Format non pris en charge : seuls les fichiers de texte et de code se comparent ligne par ligne.")
 
 
 class Unreadable(Exception):
@@ -32,26 +33,26 @@ def read(path):
     """(bytes, lines, encoding) of a text file."""
     path = Path(path)
     if path.suffix.lower() == ".pdf":
-        raise Unreadable("Un PDF se compare avec un autre PDF, à partir de son menu « Comparer ».")
+        raise Unreadable(tr("Un PDF se compare avec un autre PDF, à partir de son menu « Comparer »."))
     if not comparable(path):
         raise Unreadable(UNSUPPORTED)
     try:
         info = os.stat(path)
         if getattr(info, "st_file_attributes", 0) & filetypes.ONLINE_ONLY:
-            raise Unreadable("Ce fichier est en ligne seulement : ouvre-le d’abord pour le télécharger.")
+            raise Unreadable(tr("Ce fichier est en ligne seulement : ouvre-le d’abord pour le télécharger."))
         if info.st_size > textfile.EDIT_LIMIT:
-            raise Unreadable(f"Ce fichier dépasse {textfile.EDIT_LIMIT // 1024 ** 2} Mo : il est trop gros pour être comparé ici.")
+            raise Unreadable(tr("Ce fichier dépasse {0} Mo : il est trop gros pour être comparé ici.").format(textfile.EDIT_LIMIT // 1024 ** 2))
         data = path.read_bytes()
         text, encoding = textfile.decode(data)
     except OSError as error:
-        raise Unreadable(f"Lecture impossible.\n{error}") from error
+        raise Unreadable(tr("Lecture impossible.\n{0}").format(error)) from error
     except textfile.NotEditable as error:
-        raise Unreadable("Ce fichier semble binaire ou son encodage n’est pas reconnu.") from error
+        raise Unreadable(tr("Ce fichier semble binaire ou son encodage n’est pas reconnu.")) from error
     lines = textfile.NEWLINE.split(text.replace("\u2028", " ").replace("\u2029", " "))
     if lines[-1] == "":  # the end of the last line, not one more line
         lines.pop()
     if len(lines) > LINES:
-        raise Unreadable(f"Ce fichier dépasse {LINES} lignes : il est trop long pour être comparé ici.")
+        raise Unreadable(tr("Ce fichier dépasse {0} lignes : il est trop long pour être comparé ici.").format(LINES))
     return data, lines, encoding
 
 
@@ -78,29 +79,29 @@ def differences(first, second):
     found = []
     if first[2] != second[2]:
         names = textfile.ENCODING_NAMES
-        found.append(f"encodage ({names[first[2]]} / {names[second[2]]})")
+        found.append(tr("encodage ({0} / {1})").format(names[first[2]], names[second[2]]))
     texts = [textfile.decode(x[0])[0] for x in (first, second)]
     if len({tuple(sorted(set(textfile.NEWLINE.findall(t)))) for t in texts}) > 1:
-        found.append("fins de ligne")
+        found.append(tr("fins de ligne"))
     if texts[0].endswith(("\n", "\r")) != texts[1].endswith(("\n", "\r")):
-        found.append("saut de ligne final")
+        found.append(tr("saut de ligne final"))
     return found
 
 
 def summary(first, second, one, two, blocks):
-    size = f"{len(first[1])} ligne(s) à gauche, {len(second[1])} à droite."
+    size = tr("{0} ligne(s) à gauche, {1} à droite.").format(len(first[1]), len(second[1]))
     if first[0] == second[0]:
-        return f"Fichiers identiques. {size}"
+        return tr("Fichiers identiques. {0}").format(size)
     if not blocks:
-        return (f"Même texte, mais les fichiers diffèrent : {', '.join(differences(first, second)) or 'octets'}. {size}")
+        return (tr("Même texte, mais les fichiers diffèrent : {0}. {1}").format(', '.join(differences(first, second)) or 'octets', size))
     count = {tag: sum(row[2] == tag for row in side) for side, tag in ((one, "removed"), (two, "added"), (two, "changed"))}
-    return (f"{len(blocks)} bloc(s) de différences : {count['changed']} ligne(s) modifiée(s), "
-            f"{count['added']} ajoutée(s) (+), {count['removed']} retirée(s) (−). {size}")
+    return (tr("{0} bloc(s) de différences : {1} ligne(s) modifiée(s), {2} ajoutée(s) (+), {3} retirée(s) "
+            "(−). {4}").format(len(blocks), count['changed'], count['added'], count['removed'], size))
 
 
 class DiffEdit(codeview.CodeEdit):
     outlined = False  # rows are added to line both texts up
-    """A side of the comparison: differing lines are coloured, and the numbers are those of the file."""
+    tr("""A side of the comparison: differing lines are coloured, and the numbers are those of the file.""")
     def __init__(self, text, language, rows):
         self.rows = rows
         super().__init__(text, language)
@@ -133,17 +134,17 @@ class TextCompare(QDialog):
         self.first = read(self.path)  # raises Unreadable before any window shows
         self.setAttribute(Qt.WA_DeleteOnClose)
         self.setWindowFlags(Qt.Window)
-        self.setWindowTitle(f"Comparer : {doc['title']}")
+        self.setWindowTitle(tr("Comparer : {0}").format(doc['title']))
         self.resize(1200, 800)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(12, 12, 12, 12)
         layout.setSpacing(10)
 
         top = QHBoxLayout()
-        name = QLabel(f"Gauche : {self.path.name}", textFormat=Qt.PlainText)
+        name = QLabel(tr("Gauche : {0}").format(self.path.name), textFormat=Qt.PlainText)
         name.setToolTip(str(self.path))
         top.addWidget(name, 1)
-        top.addWidget(QLabel("Droite :"))
+        top.addWidget(QLabel(tr("Droite :")))
         self.other = QComboBox(editable=True, insertPolicy=QComboBox.NoInsert, minimumWidth=320)
         self.other.completer().setCompletionMode(QCompleter.PopupCompletion)
         self.other.completer().setFilterMode(Qt.MatchContains)
@@ -152,17 +153,17 @@ class TextCompare(QDialog):
                     and comparable(d["path"]):
                 self.other.addItem(d["key"], str(d["path"]))
         self.other.setCurrentIndex(-1)
-        self.other.lineEdit().setPlaceholderText("Choisir un fichier de la bibliothèque")
+        self.other.lineEdit().setPlaceholderText(tr("Choisir un fichier de la bibliothèque"))
         self.other.activated.connect(lambda _: self.load(self.other.currentData()))
         top.addWidget(self.other, 2)
-        browse = QPushButton("Autre fichier…", autoDefault=False)
+        browse = QPushButton(tr("Autre fichier…"), autoDefault=False)
         browse.clicked.connect(lambda _: self.browse())
         top.addWidget(browse)
         layout.addLayout(top)
 
         row = QHBoxLayout()
-        self.previous = QPushButton("◀", autoDefault=False, toolTip="Différence précédente (Maj+F7)")
-        self.next = QPushButton("▶", autoDefault=False, toolTip="Différence suivante (F7)")
+        self.previous = QPushButton("◀", autoDefault=False, toolTip=tr("Différence précédente (Maj+F7)"))
+        self.next = QPushButton("▶", autoDefault=False, toolTip=tr("Différence suivante (F7)"))
         self.status = QLabel(wordWrap=True, textFormat=Qt.PlainText)
         for button, by in ((self.previous, -1), (self.next, 1)):
             button.clicked.connect(lambda _, b=by: self.step(b))
@@ -181,7 +182,7 @@ class TextCompare(QDialog):
             self.other.setCurrentIndex(self.other.findData(chosen))
 
     def browse(self):
-        name = QFileDialog.getOpenFileName(self, "Comparer avec", str(self.path.parent))[0]
+        name = QFileDialog.getOpenFileName(self, tr("Comparer avec"), str(self.path.parent))[0]
         if name:
             self.other.setCurrentIndex(-1)
             self.other.setEditText(Path(name).name)
@@ -197,7 +198,7 @@ class TextCompare(QDialog):
         self.previous.setEnabled(False)
         self.next.setEnabled(False)
         if not path:
-            return self.status.setText("Choisis le fichier à comparer.")
+            return self.status.setText(tr("Choisis le fichier à comparer."))
         try:
             second = read(path)
         except Unreadable as reason:

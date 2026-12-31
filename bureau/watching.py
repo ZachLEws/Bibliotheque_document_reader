@@ -8,6 +8,7 @@ import time
 import unicodedata
 
 from . import filetypes
+from .i18n import tr
 
 try:  # without it every folder is read again from time to time, as before
     from watchdog import events
@@ -57,9 +58,9 @@ def unwatchable(path):
         import ctypes
         drive = os.path.splitdrive(path)[0]
         kind = 4 if drive.startswith("\\\\") else ctypes.windll.kernel32.GetDriveTypeW(drive + "\\")
-        return {2: "disque amovible", 4: "dossier réseau", 5: "disque optique"}.get(kind)
+        return {2: tr("disque amovible"), 4: tr("dossier réseau"), 5: tr("disque optique")}.get(kind)
     if sys.platform == "darwin" and path.startswith("/Volumes/"):
-        return "volume externe ou réseau"
+        return tr("volume externe ou réseau")
     return None
 
 
@@ -165,9 +166,9 @@ class Watcher:
     def start(self, folder):
         """Ask for notifications. False, with the reason kept, if there will be none."""
         reason = unwatchable(folder.path)  # a network share is not even asked whether it is there
-        folder.missing = reason != "dossier réseau" and not os.path.isdir(folder.path)
-        folder.reason = ("dossier inaccessible" if folder.missing else
-                         reason or ("module « watchdog » absent" if Observer is None else None))
+        folder.missing = reason != tr("dossier réseau") and not os.path.isdir(folder.path)
+        folder.reason = (tr("dossier inaccessible") if folder.missing else
+                         reason or (tr("module « watchdog » absent") if Observer is None else None))
         if folder.reason:
             return False
         observer = None
@@ -178,7 +179,7 @@ class Watcher:
             observer.schedule(handler, folder.path, recursive=True)
             observer.start()
         except Exception as error:  # too many watches, no rights, a system that can't
-            folder.reason = f"surveillance impossible ({error})"
+            folder.reason = tr("surveillance impossible ({0})").format(error)
             self.stop_observer(observer)
             return False
         folder.observer = observer
@@ -206,13 +207,13 @@ class Watcher:
         self.checked, changed = now, False
         for folder in self.folders.values():
             # asking about an absent network share can block for long: it is only polled
-            there = True if folder.reason == "dossier réseau" else os.path.isdir(folder.path)
+            there = True if folder.reason == tr("dossier réseau") else os.path.isdir(folder.path)
             if folder.observer:
                 alive = folder.observer.is_alive() and all(x.is_alive() for x in folder.observer.emitters)
                 if not there or not alive:
                     self.release(folder)
                     folder.missing, changed = not there, True
-                    folder.reason = "surveillance interrompue" if there else "dossier inaccessible"
+                    folder.reason = tr("surveillance interrompue") if there else tr("dossier inaccessible")
                     if there and not self.start(folder):
                         continue
                     if there:  # what happened in between was not reported
@@ -226,7 +227,7 @@ class Watcher:
                 folder.add(EVERYTHING)
             elif not there:
                 changed |= not folder.missing
-                folder.missing, folder.reason = True, "dossier inaccessible"
+                folder.missing, folder.reason = True, tr("dossier inaccessible")
             elif now - folder.read_at >= POLL:
                 folder.read_at = now
                 folder.add(EVERYTHING)

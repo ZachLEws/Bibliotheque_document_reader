@@ -12,6 +12,8 @@ from .quickview import Markdown
 from .windows import restore_geometry, save_geometry
 from ._qt import (QApplication, QColor, QComboBox, QDialog, QFont, QFrame, QHBoxLayout, QKeySequence, QLabel, QPoint,
                   QPushButton, QShortcut, QSpinBox, QTextCursor, QTextEdit, QTimer, QVBoxLayout, QWidget, Qt)
+from .i18n import tr
+from .i18n import decimal
 
 try:
     from PySide6.QtTextToSpeech import QTextToSpeech
@@ -60,7 +62,7 @@ class Reader(QDialog):
         self.settings = library.settings
         self.setAttribute(Qt.WA_DeleteOnClose)
         self.setWindowFlags(Qt.Window)
-        self.setWindowTitle(f"Lecture : {doc['title']}")
+        self.setWindowTitle(tr("Lecture : {0}").format(doc['title']))
         # anchor: the character to come back to. moving: this code is scrolling, not the user.
         self.number, self.anchor, self.moving, self.scrolled = 0, 0, False, False
         self.speech, self.queue, self.at, self.heard, self.pending = "off", [], 0, False, False
@@ -116,43 +118,43 @@ class Reader(QDialog):
         self.pager = QWidget()
         row = QHBoxLayout(self.pager)
         row.setContentsMargins(0, 0, 0, 0)
-        self.previous = button("◀", lambda: self.turn(-1), "Page précédente (Alt+Gauche)", row)
+        self.previous = button("◀", lambda: self.turn(-1), tr("Page précédente (Alt+Gauche)"), row)
         pages = self.document.pages if self.document else 1
         self.page = QSpinBox(minimum=1, maximum=max(1, pages), keyboardTracking=False,
-                             prefix="Page ", suffix=f" / {pages}")
-        self.page.setAccessibleName("Page")
+                             prefix=tr("Page "), suffix=f" / {pages}")
+        self.page.setAccessibleName(tr("Page"))
         self.page.valueChanged.connect(lambda n: n - 1 != self.number and self.go(n - 1))
         row.addWidget(self.page)
-        self.next = button("▶", lambda: self.turn(1), "Page suivante (Alt+Droite)", row)
+        self.next = button("▶", lambda: self.turn(1), tr("Page suivante (Alt+Droite)"), row)
         bar.addWidget(self.pager)
         self.pager.setVisible(pages > 1)
 
-        button("A−", lambda: self.resize_text(-1), "Texte plus petit (Ctrl+−)")
-        button("A+", lambda: self.resize_text(1), "Texte plus grand (Ctrl++)")
+        button("A−", lambda: self.resize_text(-1), tr("Texte plus petit (Ctrl+−)"))
+        button("A+", lambda: self.resize_text(1), tr("Texte plus grand (Ctrl++)"))
         self.spacings = QComboBox()
-        self.spacings.setAccessibleName("Interligne")
+        self.spacings.setAccessibleName(tr("Interligne"))
         for percent in SPACINGS:
-            self.spacings.addItem(f"Interligne {percent / 100:g}".replace(".", ","), percent)
+            self.spacings.addItem(decimal(tr("Interligne {0:g}").format(percent / 100)), percent)
         self.spacings.setCurrentIndex(max(0, self.spacings.findData(self.spacing)))
         self.spacings.currentIndexChanged.connect(lambda _: self.set_spacing(self.spacings.currentData()))
         bar.addWidget(self.spacings)
 
-        self.play_button = button("Lire à voix haute", self.play_pause, "Lire ou mettre en pause (Ctrl+L)")
-        self.stop_button = button("Arrêter", self.stop)
+        self.play_button = button(tr("Lire à voix haute"), self.play_pause, tr("Lire ou mettre en pause (Ctrl+L)"))
+        self.stop_button = button(tr("Arrêter"), self.stop)
         self.stop_button.setEnabled(False)
         self.voice = QComboBox()
-        self.voice.setAccessibleName("Voix")
+        self.voice.setAccessibleName(tr("Voix"))
         for name, text, _, _ in self.voices:
             self.voice.addItem(text, name)
         bar.addWidget(self.voice)
-        button("Plein écran", self.full_screen, "F11 ; Échap pour revenir")
+        button(tr("Plein écran"), self.full_screen, tr("F11 ; Échap pour revenir"))
 
         self.notice = QLabel(wordWrap=True, textFormat=Qt.PlainText, alignment=Qt.AlignTop)
         self.notice.hide()
         self.view = Markdown("")  # loads nothing and follows no link
         self.view.setFrameShape(QFrame.NoFrame)
         self.view.setTextInteractionFlags(Qt.TextSelectableByMouse | Qt.TextSelectableByKeyboard)
-        self.view.setAccessibleName("Texte du document")
+        self.view.setAccessibleName(tr("Texte du document"))
         self.view.document().setDocumentMargin(24)
         self.view.viewport().installEventFilter(self)
         self.view.cursorPositionChanged.connect(self.note_cursor)
@@ -184,8 +186,8 @@ class Reader(QDialog):
             for widget in (self.play_button, self.stop_button, self.voice):
                 widget.setEnabled(False)
             self.voice.hide()
-            self.status.setText("Lecture à voix haute indisponible : aucune voix locale sur cet ordinateur. "
-                                "La lecture à l’écran fonctionne normalement.")
+            self.status.setText(tr("Lecture à voix haute indisponible : aucune voix locale sur cet ordinateur. "
+                                "La lecture à l’écran fonctionne normalement."))
 
         for shortcuts, action in (((keys("close"),), self.close),
                                   (("Ctrl++", "Ctrl+="), lambda: self.resize_text(1)),
@@ -270,7 +272,7 @@ class Reader(QDialog):
         self.page.blockSignals(False)
         self.previous.setEnabled(number > 0)
         self.next.setEnabled(number < self.document.pages - 1)
-        note = self.document.note if text else "Cette page ne contient aucun texte à lire (image ou page blanche)."
+        note = self.document.note if text else tr("Cette page ne contient aucun texte à lire (image ou page blanche).")
         self.notice.setText(note)
         self.notice.setVisible(bool(note))
         self.restore()
@@ -374,7 +376,7 @@ class Reader(QDialog):
             following = next((n for n in range(self.number + 1, self.document.pages) if self.document.page(n)), None)
             if following is None:
                 self.stop()
-                self.status.setText("Fin du document.")
+                self.status.setText(tr("Fin du document."))
                 return
             self.go(following, speaking=True)
             self.queue, self.at = self.chunks(), 0
@@ -416,7 +418,7 @@ class Reader(QDialog):
 
     def speech_failed(self, reason):
         self.stop()
-        self.status.setText(f"La lecture à voix haute a échoué : {reason or 'voix indisponible'}")
+        self.status.setText(tr("La lecture à voix haute a échoué : {0}").format(reason or tr('voix indisponible')))
 
     def stop(self):
         if self.speech == "off":
@@ -427,7 +429,7 @@ class Reader(QDialog):
         self.speech_buttons()
 
     def speech_buttons(self):
-        self.play_button.setText({"off": "Lire à voix haute", "on": "Pause", "paused": "Reprendre"}[self.speech])
+        self.play_button.setText({"off": tr("Lire à voix haute"), "on": tr("Pause"), "paused": tr("Reprendre")}[self.speech])
         self.stop_button.setEnabled(self.speech != "off")
 
     def done(self, result):

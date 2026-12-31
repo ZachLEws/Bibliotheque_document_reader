@@ -62,10 +62,9 @@ class ShortcutTests(unittest.TestCase):
         shortcut.unregister()
         self.assertEqual(keyboard.held, {})
 
-    def test_uninstalling_removes_the_choice_and_asks_to_close_the_app(self):
+    def test_uninstalling_keeps_the_choice_and_asks_to_close_the_app(self):
         script = (ROOT / "installer" / "Bibliotheque.iss").read_text(encoding="utf-8-sig")
-        self.assertIn(r'Subkey: "Software\bibliotheque\global-search"; ValueType: none; '
-                      "Flags: dontcreatekey uninsdeletekey", script)
+        self.assertNotIn(r'Subkey: "Software\bibliotheque', script)  # settings are the user's
         self.assertIn("AppMutex=BibliothequeApp", script)
         self.assertIn('"BibliothequeApp"', (ROOT / "bureau" / "app.py").read_text(encoding="utf-8"))
 

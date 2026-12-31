@@ -3,6 +3,7 @@ exact combination is pressed. No keyboard hook, so no other key is ever seen. No
 # Path from repository root: bureau/hotkey.py
 import re
 import sys
+from .i18n import tr
 
 DEFAULT = "Ctrl+Shift+Space"
 MODIFIERS = {"Alt": 0x1, "Ctrl": 0x2, "Shift": 0x4}  # MOD_ALT, MOD_CONTROL, MOD_SHIFT
@@ -18,20 +19,20 @@ def parse(text):
     """(modifiers, virtual key) of a shortcut in Qt's portable form, such as "Ctrl+Shift+Space"."""
     *mods, key = text.split("+")
     if not set(mods) <= set(MODIFIERS) or len(mods) != len(set(mods)):
-        raise ValueError("Utilise Ctrl, Alt et Maj (la touche Windows est réservée au système).")
+        raise ValueError(tr("Utilise Ctrl, Alt et Maj (la touche Windows est réservée au système)."))
     if len(mods) < 2 or not {"Ctrl", "Alt"} & set(mods):
-        raise ValueError("Ce raccourci vaut pour tous les programmes : utilise au moins deux touches parmi "
-                         "Ctrl, Alt et Maj, dont Ctrl ou Alt.")
+        raise ValueError(tr("Ce raccourci vaut pour tous les programmes : utilise au moins deux touches parmi "
+                         "Ctrl, Alt et Maj, dont Ctrl ou Alt."))
     if key == "Space":
         code = 0x20
     elif re.fullmatch(r"[A-Z0-9]", key):
         if {"Ctrl", "Alt"} <= set(mods):
-            raise ValueError("Ctrl+Alt avec une lettre ou un chiffre sert à taper des caractères (AltGr).")
+            raise ValueError(tr("Ctrl+Alt avec une lettre ou un chiffre sert à taper des caractères (AltGr)."))
         code = ord(key)
     elif re.fullmatch(r"F([1-9]|1[01])", key):  # F12 is kept by Windows for debuggers
         code = 0x70 + int(key[1:]) - 1
     else:
-        raise ValueError("Termine par une lettre, un chiffre, Espace ou une touche de F1 à F11.")
+        raise ValueError(tr("Termine par une lettre, un chiffre, Espace ou une touche de F1 à F11."))
     return sum(MODIFIERS[m] for m in mods), code
 
 
@@ -68,15 +69,15 @@ class Hotkey:
             return
         if self.api is None:
             if not supported():
-                raise OSError("Le raccourci global n’existe que sous Windows.")
+                raise OSError(tr("Le raccourci global n’existe que sous Windows."))
             self.api = Windows()
         number = FIRST_ID + 1 if self.number == FIRST_ID else FIRST_ID
         error = self.api.register(number, mods | NO_REPEAT, code)
         if error == ALREADY_TAKEN:
-            raise OSError(f"{text} est déjà pris par Windows, une autre application ou une autre fenêtre de "
-                          "Bibliothèque. Choisis un autre raccourci.")
+            raise OSError(tr("{0} est déjà pris par Windows, une autre application ou une autre fenêtre de "
+                    "Bibliothèque. Choisis un autre raccourci.").format(text))
         if error:
-            raise OSError(f"Windows a refusé le raccourci {text} (erreur {error}).")
+            raise OSError(tr("Windows a refusé le raccourci {0} (erreur {1}).").format(text, error))
         self.unregister()
         self.text, self.number = text, number
 

@@ -6,11 +6,12 @@ import time
 
 from . import cards, filetypes, workspaces
 from .filetypes import PROJECT
+from .i18n import tr
 
 PRESET = "programmeur"
 MARKS = ["Actif", "En pause", "Terminé"]
 # id: label
-SMART_VIEWS = {"active": "Projets actifs", "recent": "Projets modifiés récemment", "loose": "Code et config isolés"}
+SMART_VIEWS = {"active": tr("Projets actifs"), "recent": tr("Projets modifiés récemment"), "loose": tr("Code et config isolés")}
 ACTIVE_DAYS, RECENT_DAYS = 60, 14
 PROSE = frozenset((".txt", ".md", ".markdown", ".rst", ".tex", ".log"))
 CHECK_EVERY, CHECK_LIMIT = 60, 2000  # seconds between two looks inside a project, files looked at

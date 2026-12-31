@@ -6,10 +6,11 @@ from pathlib import Path
 from . import filetypes
 from .indexing import EXTRACTED, SPREADSHEETS, TEXT_LIMIT, has_text, searchable
 from .paths import norm
+from .i18n import tr
 
 # (title of the column, key of a row)
-COLUMNS = (("Type de fichier", "name"), ("Recherche", "search"), ("Aperçu", "preview"),
-           ("Modifier ici", "edit"), ("Ouvrir", "open"), ("Imprimer / PDF", "output"))
+COLUMNS = ((tr("Type de fichier"), "name"), (tr("Recherche"), "search"), (tr("Aperçu"), "preview"),
+           (tr("Modifier ici"), "edit"), (tr("Ouvrir"), "open"), (tr("Imprimer / PDF"), "output"))
 
 
 def rows(*, home, programmer, ocr_ready, ocr_on, office, office_missing, image_formats, pdf_external, pdf_tools):
@@ -19,76 +20,76 @@ def rows(*, home, programmer, ocr_ready, ocr_on, office, office_missing, image_f
     from . import actions, cards, printing, quickview, sheets, slides, richdoc, textfile
 
     def mb(size):
-        return f"{size // 1024 ** 2} Mo"
+        return tr("{0} Mo").format(size // 1024 ** 2)
 
     def search(path, kind):
         if not searchable(path, kind, home, programmer):
-            later = " (contenu dans les espaces Utilisateur et Programmeur)" if has_text(path) else ""
-            return "Nom seulement" + later
+            later = tr(" (contenu dans les espaces Utilisateur et Programmeur)") if has_text(path) else ""
+            return tr("Nom seulement") + later
         if kind == filetypes.PDF:
             if not ocr_ready:
-                return "Contenu, sauf les PDF numérisés (Tesseract indisponible)"
-            return "Contenu, PDF numérisés compris" if ocr_on else "Contenu, sauf les PDF numérisés (OCR désactivé)"
+                return tr("Contenu, sauf les PDF numérisés (Tesseract indisponible)")
+            return tr("Contenu, PDF numérisés compris") if ocr_on else tr("Contenu, sauf les PDF numérisés (OCR désactivé)")
         if kind == "image":
             if not ocr_ready:
-                return "Nom seulement (Tesseract indisponible)"
-            return "Texte visible (OCR, 20 Mo et 40 mégapixels au plus)" if ocr_on else "Nom seulement (OCR désactivé)"
+                return tr("Nom seulement (Tesseract indisponible)")
+            return tr("Texte visible (OCR, 20 Mo et 40 mégapixels au plus)") if ocr_on else tr("Nom seulement (OCR désactivé)")
         if path.suffix in SPREADSHEETS:
-            return "Valeurs des cellules (les dates comme des nombres)"
-        return f"Contenu ({TEXT_LIMIT // 1000} 000 premiers caractères)"
+            return tr("Valeurs des cellules (les dates comme des nombres)")
+        return tr("Contenu ({0} 000 premiers caractères)").format(TEXT_LIMIT // 1000)
 
     def preview(path, kind):
         how = quickview.preview_kind(path, kind)
         suffix = path.suffix
         if how == "pages":
-            return f"Pages (les {quickview.PAGES} premières dans l’aperçu)"
+            return tr("Pages (les {0} premières dans l’aperçu)").format(quickview.PAGES)
         if how == "picture":
-            return "Image" if suffix[1:] in image_formats else "Non : format illisible sur cet ordinateur"
+            return "Image" if suffix[1:] in image_formats else tr("Non : format illisible sur cet ordinateur")
         if how != "text":
-            return "Non"
+            return tr("Non")
         if suffix in quickview.TABLES:
-            return f"Tableau ({quickview.ROWS} lignes, {quickview.COLUMNS} colonnes au plus)"
+            return tr("Tableau ({0} lignes, {1} colonnes au plus)").format(quickview.ROWS, quickview.COLUMNS)
         if suffix in SPREADSHEETS:
-            return "Valeurs des cellules, sans mise en page (dates en nombres)"
+            return tr("Valeurs des cellules, sans mise en page (dates en nombres)")
         if suffix in EXTRACTED:
-            return "Texte seul, sans mise en page"
-        return "Markdown mis en forme" if suffix in (".md", ".markdown") else "Texte"
+            return tr("Texte seul, sans mise en page")
+        return tr("Markdown mis en forme") if suffix in (".md", ".markdown") else tr("Texte")
 
     def edit(path, kind):
         how, suffix = actions.editor_kind(path, kind), path.suffix
         if how == "table":
             limit = textfile.EDIT_LIMIT if suffix in (".csv", ".tsv") else sheets.FILE_LIMIT
-            return f"Cellules du tableau (jusqu’à {mb(limit)})"
+            return tr("Cellules du tableau (jusqu’à {0})").format(mb(limit))
         if how == "slides":
-            return f"Texte et ordre des diapositives ({mb(slides.FILE_LIMIT)}, {slides.SLIDES} diapositives au plus)"
+            return tr("Texte et ordre des diapositives ({0}, {1} diapositives au plus)").format(mb(slides.FILE_LIMIT), slides.SLIDES)
         if how == "formatted":
-            return f"Texte, gras, italique, souligné (jusqu’à {mb(richdoc.FILE_LIMIT)})"
+            return tr("Texte, gras, italique, souligné (jusqu’à {0})").format(mb(richdoc.FILE_LIMIT))
         if how == "text":
-            return f"Texte brut (jusqu’à {mb(textfile.EDIT_LIMIT)})"
+            return tr("Texte brut (jusqu’à {0})").format(mb(textfile.EDIT_LIMIT))
         if kind == filetypes.PDF:
-            return "Non (voir « Outils PDF » dans le menu ⋮)" if pdf_tools else "Non"
+            return tr("Non (voir « Outils PDF » dans le menu ⋮)") if pdf_tools else tr("Non")
         if suffix in (*richdoc.LEGACY, *sheets.LEGACY, *slides.LEGACY):
-            return "Non : ancien format, en lecture seule"
-        return "Non (application externe)"
+            return tr("Non : ancien format, en lecture seule")
+        return tr("Non (application externe)")
 
     def opening(path, kind):
         if kind == filetypes.PDF:
-            return "Application de l’ordinateur" if pdf_external else "Visionneuse intégrée"
+            return tr("Application de l’ordinateur") if pdf_external else tr("Visionneuse intégrée")
         if path.suffix in filetypes.RUNNABLE:
-            return "Application choisie, sinon le dossier : jamais exécuté"
+            return tr("Application choisie, sinon le dossier : jamais exécuté")
         if path.suffix == ".zip":
-            return "Navigateur d’archive intégré, ou l’application choisie"
-        return "Application choisie ou celle de l’ordinateur, s’il y en a une"
+            return tr("Navigateur d’archive intégré, ou l’application choisie")
+        return tr("Application choisie ou celle de l’ordinateur, s’il y en a une")
 
     def output(path):
         how = printing.print_route(path.suffix)
         if how == "pdf":
-            return "Oui"
+            return tr("Oui")
         if how == "picture":
-            return "Oui, une page" if path.suffix[1:] in image_formats else "Non : format illisible sur cet ordinateur"
+            return tr("Oui, une page") if path.suffix[1:] in image_formats else tr("Non : format illisible sur cet ordinateur")
         if how == "office":
-            return "Oui, avec LibreOffice" if office else f"Non : {office_missing}"
-        return "Non"
+            return tr("Oui, avec LibreOffice") if office else tr("Non : {0}").format(office_missing)
+        return tr("Non")
 
     out = []
     for kind, (name, extensions) in filetypes.KINDS.items():
@@ -97,14 +98,14 @@ def rows(*, home, programmer, ocr_ready, ocr_on, office, office_missing, image_f
             out.append({"extension": "." + extension, "name": f".{extension} · {name}", "search": search(path, kind),
                         "preview": preview(path, kind), "edit": edit(path, kind), "open": opening(path, kind),
                         "output": output(path)})
-    out.append({"extension": "", "name": "Dossier de projet",
-                "search": "README et manifestes" if searchable(Path("x"), filetypes.PROJECT, home, programmer)
-                else "Nom seulement",
-                "preview": "README, sinon la liste du contenu", "edit": "Les fichiers texte à la racine et au choix",
-                "open": "Dans une fenêtre de recherche à part", "output": "Non"})
-    out.append({"extension": "", "name": "Autre fichier (espace Utilisateur)", "search": "Nom seulement",
-                "preview": "Non", "edit": "Non", "open": "Application de l’ordinateur, s’il y en a une",
-                "output": "Non"})
+    out.append({"extension": "", "name": tr("Dossier de projet"),
+                "search": tr("README et manifestes") if searchable(Path("x"), filetypes.PROJECT, home, programmer)
+                else tr("Nom seulement"),
+                "preview": tr("README, sinon la liste du contenu"), "edit": tr("Les fichiers texte à la racine et au choix"),
+                "open": tr("Dans une fenêtre de recherche à part"), "output": tr("Non")})
+    out.append({"extension": "", "name": tr("Autre fichier (espace Utilisateur)"), "search": tr("Nom seulement"),
+                "preview": tr("Non"), "edit": tr("Non"), "open": tr("Application de l’ordinateur, s’il y en a une"),
+                "output": tr("Non")})
     return out
 
 

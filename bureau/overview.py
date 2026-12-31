@@ -9,6 +9,7 @@ from collections import Counter
 from pathlib import Path
 
 from . import cards, filetypes, todos
+from .i18n import tr
 
 RECENT, GIT_TIMEOUT, SHOWN = 15, 15, 20
 # repository settings that make Git start programs chosen by the repository
@@ -24,7 +25,7 @@ def collect(folder, cancelled=None):
     try:
         files = todos.project_files(folder, result["problems"], cancelled)
     except OSError:
-        result["error"] = "Ce dossier n’existe plus ou n’est pas accessible."
+        result["error"] = tr("Ce dossier n’existe plus ou n’est pas accessible.")
         return result
     for path in filetypes.key_files(folder):
         if path.name.casefold() in filetypes.READMES:
@@ -89,7 +90,7 @@ def parse_status(output):
         if entry.startswith("## "):
             found = re.search(r"\[(.*)\]$", entry)
             if found:
-                result["tracking"] = found[1].replace("ahead", "en avance de").replace("behind", "en retard de")
+                result["tracking"] = found[1].replace("ahead", tr("en avance de")).replace("behind", tr("en retard de"))
             continue
         if len(entry) < 4:
             continue
@@ -121,17 +122,17 @@ def git_info(folder):
         if head.startswith("ref:"):
             result["branch"] = head[4:].strip().removeprefix("refs/heads/")
         elif head:
-            result["branch"] = f"détachée ({head[:8]})"
+            result["branch"] = tr("détachée ({0})").format(head[:8])
         safe = _safe_to_ask(gitdir)
     except OSError:
-        result["why"] = "Le dossier .git est illisible."
+        result["why"] = tr("Le dossier .git est illisible.")
         return result
     program = git_program(top)
     if not program:
-        result["why"] = "Git n’est pas installé : la branche vient du dossier .git, l’état n’est pas disponible."
+        result["why"] = tr("Git n’est pas installé : la branche vient du dossier .git, l’état n’est pas disponible.")
     elif not safe:
-        result["why"] = ("L’état n’est pas demandé à Git : la configuration de ce dépôt peut lancer des programmes "
-                         "(filtres ou inclusions).")
+        result["why"] = (tr("L’état n’est pas demandé à Git : la configuration de ce dépôt peut lancer des programmes "
+                         "(filtres ou inclusions)."))
     else:
         environment = {k: v for k, v in os.environ.items()
                        if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_CONFIG_PARAMETERS")}
@@ -144,9 +145,9 @@ def git_info(folder):
                                   stdin=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             if done.returncode:
                 message = done.stderr.decode("utf-8", "replace").strip().splitlines()
-                result["why"] = "Git n’a pas pu donner l’état : " + (message[0] if message else "erreur")
+                result["why"] = tr("Git n’a pas pu donner l’état : ") + (message[0] if message else tr("erreur"))
             else:
                 result["status"] = parse_status(done.stdout.decode("utf-8", "replace"))
         except (OSError, subprocess.TimeoutExpired) as error:
-            result["why"] = f"Git n’a pas pu donner l’état : {error}"
+            result["why"] = tr("Git n’a pas pu donner l’état : {0}").format(error)
     return result

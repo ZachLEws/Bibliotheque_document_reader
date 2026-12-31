@@ -11,7 +11,7 @@ from .filetypes import PDF, PROJECT
 from . import cards
 from .agenda import clean_agenda
 
-from ._qt import QColor, QFont, QLayout, QPainter, QPainterPath, QPoint, QRect, QSize, QStyle, QStyledItemDelegate, Qt
+from ._qt import QColor, QFont, QLayout, QPainter, QPainterPath, QPen, QPoint, QRect, QSize, QStyle, QStyledItemDelegate, Qt
 
 def read_backup(data):
     """The valid parts of a backup file. Raises ValueError if it isn't one."""
@@ -89,6 +89,11 @@ class Delegate(QStyledItemDelegate):
         font = painter.font()
         is_dark = QColor(colors["window"]).lightness() < 128
         hairline = QColor("#363b45" if is_dark else "#dcdfe4")
+
+        if option.state & QStyle.State_HasFocus:
+            painter.setPen(QPen(QColor(colors["accent"]), 2, Qt.DashLine))
+            painter.setBrush(Qt.NoBrush)
+            painter.drawRoundedRect(r.adjusted(2, 1, -2, -1), 5, 5)
 
         if level:
             # Clean typographic section header with a subtle bottom hairline

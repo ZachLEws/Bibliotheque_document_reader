@@ -16,6 +16,7 @@ from xml.parsers import expat
 
 from . import filetypes
 from .textfile import NotEditable, digest
+from .i18n import tr
 
 SUFFIXES = (".docx", ".odt", ".rtf")
 LEGACY = (".doc",)  # binary format: cannot be rewritten safely
@@ -49,12 +50,12 @@ def read_only_reason(path):
     """Why « Modifier le texte » is not offered for this format."""
     suffix = Path(path).suffix.lower()
     if suffix in (*LEGACY, ".xls", ".ppt", ".pps"):
-        return (f"Lecture seule : l’ancien format {suffix} ne peut pas être modifié sans risque. "
-                "Utilise « Ouvrir » pour le modifier avec une application externe.")
-    return "Aperçu seulement : ce format se modifie avec une application externe."
+        return (tr("Lecture seule : l’ancien format {0} ne peut pas être modifié sans risque. Utilise « "
+                "Ouvrir » pour le modifier avec une application externe.").format(suffix))
+    return tr("Aperçu seulement : ce format se modifie avec une application externe.")
 
 
-def label(text, kind="élément"):
+def label(text, kind=tr("élément")):
     """How a protected object is shown."""
     text = " ".join(text.split())
     return f"⟦{kind} : {text[:200]}⟧" if text else f"⟦{kind}⟧"
@@ -108,23 +109,23 @@ class Model:
         except NotEditable:
             found = None
         if found != expected:
-            raise NotEditable("Le résultat ne correspondrait pas à ce qui est affiché : rien n’est écrit. "
-                              "Fais ce changement avec une application externe.")
+            raise NotEditable(tr("Le résultat ne correspondrait pas à ce qui est affiché : rien n’est écrit. "
+                              "Fais ce changement avec une application externe."))
         return made
 
     def check(self, content):
         """Every paragraph and protected object is still there, once and in order."""
         numbers = [number for number, _ in content]
         if numbers != sorted(numbers) or set(numbers) != set(range(len(self.paragraphs))):
-            raise NotEditable("Des paragraphes du document ont été supprimés ou déplacés.")
+            raise NotEditable(tr("Des paragraphes du document ont été supprimés ou déplacés."))
         found = [(number, seg.obj, seg.text) for number, segs in content for seg in segs if seg.obj is not None]
         wanted = [(number, j, s.text) for number, p in enumerate(self.paragraphs)
                   for j, s in enumerate(p.slots) if s.kind == "object"]
         if found != wanted:
-            raise NotEditable("Un élément protégé du document a été modifié.")
+            raise NotEditable(tr("Un élément protégé du document a été modifié."))
         for number, p in enumerate(self.paragraphs):
             if not p.split and numbers.count(number) > 1:
-                raise NotEditable("Ce paragraphe ne peut pas être coupé en deux.")
+                raise NotEditable(tr("Ce paragraphe ne peut pas être coupé en deux."))
 
     def patch(self, paragraph, blocks):
         slots = paragraph.slots
@@ -188,7 +189,7 @@ def spliced(data, patches):
     out, at = [], 0
     for start, end, new in sorted(patches, key=lambda p: (p[0], p[1])):
         if start < at:
-            raise NotEditable("Structure de document inattendue : rien n’est écrit.")
+            raise NotEditable(tr("Structure de document inattendue : rien n’est écrit."))
         out += [data[at:start], new]
         at = end
     return b"".join(out) + data[at:]
@@ -238,16 +239,16 @@ def parse_xml(data):
             node.end = data.index(b">", node.close_start) + 1
 
     def refuse(*_):
-        raise NotEditable("Ce document contient des déclarations XML inhabituelles.")
+        raise NotEditable(tr("Ce document contient des déclarations XML inhabituelles."))
     parser.StartElementHandler, parser.EndElementHandler = start, end
     parser.StartDoctypeDeclHandler = refuse
     declared = re.match(rb"""(?:\xef\xbb\xbf)?<\?xml[^>]*encoding=["']([^"']+)""", data)
     if data.startswith((b"\xff\xfe", b"\xfe\xff")) or declared and declared[1].lower() != b"utf-8":
-        raise NotEditable("Seuls les documents encodés en UTF-8 sont modifiables.")
+        raise NotEditable(tr("Seuls les documents encodés en UTF-8 sont modifiables."))
     try:
         parser.Parse(data, True)
     except expat.ExpatError as error:
-        raise NotEditable("Ce document est endommagé.") from error
+        raise NotEditable(tr("Ce document est endommagé.")) from error
     return root[0]
 
 
@@ -264,21 +265,21 @@ class Zipped(Model):
             with zipfile.ZipFile(io.BytesIO(data)) as archive:
                 self.names = archive.namelist()
                 if len(set(self.names)) != len(self.names):
-                    raise NotEditable("Ce document contient des fichiers en double.")
+                    raise NotEditable(tr("Ce document contient des fichiers en double."))
                 self.source = self.read(archive, self.part)
                 if self.source is None:
-                    raise NotEditable("Ce fichier n’est pas un document de ce format.")
+                    raise NotEditable(tr("Ce fichier n’est pas un document de ce format."))
                 self.analyse(archive)
         except (zipfile.BadZipFile, RuntimeError, NotImplementedError) as error:
-            raise NotEditable("Ce document est protégé par un mot de passe ou endommagé.") from error
+            raise NotEditable(tr("Ce document est protégé par un mot de passe ou endommagé.")) from error
         if len(self.paragraphs) > PARAGRAPHS:
-            raise NotEditable("Ce document est trop long pour être modifié ici.")
+            raise NotEditable(tr("Ce document est trop long pour être modifié ici."))
 
     def read(self, archive, name):
         if name not in archive.namelist():
             return None
         if archive.getinfo(name).file_size > PART_LIMIT:
-            raise NotEditable("Ce document est trop long pour être modifié ici.")
+            raise NotEditable(tr("Ce document est trop long pour être modifié ici."))
         return archive.read(name)
 
     def analyse(self, archive):
@@ -312,13 +313,13 @@ def parse(suffix, data):
     from .rtf_format import Rtf
     kind = {".docx": Docx, ".odt": Odt, ".rtf": Rtf}.get(suffix.lower())
     if kind is None:
-        raise NotEditable("Ce format n’est pas modifiable ici.")
+        raise NotEditable(tr("Ce format n’est pas modifiable ici."))
     try:
         return kind(data)
     except NotEditable:
         raise
     except (ValueError, KeyError, IndexError, AttributeError, TypeError, RecursionError, OSError) as error:
-        raise NotEditable("La structure de ce document n’est pas reconnue.") from error
+        raise NotEditable(tr("La structure de ce document n’est pas reconnue.")) from error
 
 
 def load(path):
@@ -326,12 +327,12 @@ def load(path):
     try:
         info = os.stat(path)
         if not stat.S_ISREG(info.st_mode):
-            raise NotEditable("Ce n’est pas un fichier.")
+            raise NotEditable(tr("Ce n’est pas un fichier."))
         if getattr(info, "st_file_attributes", 0) & filetypes.ONLINE_ONLY:
-            raise NotEditable("Ce fichier est en ligne seulement : ouvre-le d’abord pour le télécharger.")
+            raise NotEditable(tr("Ce fichier est en ligne seulement : ouvre-le d’abord pour le télécharger."))
         if info.st_size > FILE_LIMIT:
-            raise NotEditable(f"Ce document dépasse {FILE_LIMIT // 1024 ** 2} Mo.")
+            raise NotEditable(tr("Ce document dépasse {0} Mo.").format(FILE_LIMIT // 1024 ** 2))
         data = path.read_bytes()
     except OSError as error:
-        raise NotEditable(f"Lecture impossible.\n{error}") from error
+        raise NotEditable(tr("Lecture impossible.\n{0}").format(error)) from error
     return Document(path, data, parse(path.suffix, data))

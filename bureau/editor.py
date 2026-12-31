@@ -9,6 +9,8 @@ from . import codeview, highlight, textfile
 from .config import keys, style_font
 from ._qt import (QDesktopServices, QDialog, QEvent, QFileDialog, QHBoxLayout, QKeySequence, QLabel, QMessageBox,
                   QPushButton, QShortcut, QStandardPaths, QTextCursor, QTimer, QUrl, QVBoxLayout, QWidget, Qt, Signal)
+from .i18n import tr
+from .access import announce, leave_editor
 
 RECOLOR, DRAFT, WATCH = 300, 2000, 2000  # milliseconds
 HISTORY, HISTORY_BYTES = 100, 100 * 1024 ** 2  # of the states a DataView can undo
@@ -42,6 +44,8 @@ class EditArea(codeview.CodeEdit):
         return self.document().toRawText().replace("\u2029", "\n").replace("\u2028", "\n")
 
     def keyPressEvent(self, event):
+        if leave_editor(self, event):
+            return
         key, modifiers = event.key(), event.modifiers()
         if key in (Qt.Key_Return, Qt.Key_Enter):  # Shift+Enter too: Qt would insert U+2028
             return self.new_line()
@@ -125,12 +129,12 @@ class Editor(QDialog):
         row = QHBoxLayout()
         self.buttons = {}
         for key, label, run, shortcut in (
-                ("save", "Enregistrer", self.save, QKeySequence(QKeySequence.Save)),
-                ("save_as", "Enregistrer sous…", self.save_as, QKeySequence("Ctrl+Shift+S")),
-                ("undo", "Annuler", self.text.undo, QKeySequence(QKeySequence.Undo)),
-                ("redo", "Rétablir", self.text.redo, QKeySequence(QKeySequence.Redo)),
-                ("copies", "Copies de sauvegarde", self.show_copies, None),
-                ("close", "Fermer", self.close, None)):
+                ("save", tr("Enregistrer"), self.save, QKeySequence(QKeySequence.Save)),
+                ("save_as", tr("Enregistrer sous…"), self.save_as, QKeySequence("Ctrl+Shift+S")),
+                ("undo", tr("Annuler"), self.text.undo, QKeySequence(QKeySequence.Undo)),
+                ("redo", tr("Rétablir"), self.text.redo, QKeySequence(QKeySequence.Redo)),
+                ("copies", tr("Copies de sauvegarde"), self.show_copies, None),
+                ("close", tr("Fermer"), self.close, None)):
             button = self.buttons[key] = QPushButton(label, autoDefault=False)
             button.clicked.connect(lambda _, a=run: a())
             if shortcut:
@@ -148,7 +152,7 @@ class Editor(QDialog):
         self.text.redoAvailable.connect(self.buttons["redo"].setEnabled)
 
         self.banner = QLabel(textFormat=Qt.PlainText, wordWrap=True)
-        self.reload_button = QPushButton("Recharger", autoDefault=False)
+        self.reload_button = QPushButton(tr("Recharger"), autoDefault=False)
         self.reload_button.clicked.connect(lambda _: self.reload())
         warning = QHBoxLayout()
         warning.addWidget(self.banner, 1)
@@ -180,7 +184,7 @@ class Editor(QDialog):
         view = codeview.CodeView(file.text, highlight.language_of(file.path, file.text), EditArea)
         if view.editor.raw() != file.text:
             view.deleteLater()
-            raise textfile.NotEditable("Ce fichier contient des caractères que l’éditeur ne sait pas conserver.")
+            raise textfile.NotEditable(tr("Ce fichier contient des caractères que l’éditeur ne sait pas conserver."))
         view.editor.tabular = file.path.suffix.lower() in (".csv", ".tsv")
         self.colored = file.text
         return view
@@ -220,16 +224,17 @@ class Editor(QDialog):
         return self.text.document().isModified()
 
     def about(self):
-        endings = "fins de ligne mélangées, conservées" if self.file.mixed else textfile.NEWLINE_NAMES[self.file.newline]
-        indent = "tabulations" if self.text.unit == "\t" else f"{len(self.text.unit)} espaces"
-        return f"{textfile.ENCODING_NAMES[self.file.encoding]} · {endings} · indentation : {indent}"
+        endings = tr("fins de ligne mélangées, conservées") if self.file.mixed else textfile.NEWLINE_NAMES[self.file.newline]
+        indent = tr("tabulations") if self.text.unit == "\t" else tr("{0} espaces").format(len(self.text.unit))
+        return tr("{0} · {1} · indentation : {2}").format(textfile.ENCODING_NAMES[self.file.encoding], endings, indent)
 
     def say(self, message):
         self.status.setText(message)
+        announce(self.status, message)
 
     def show_name(self):
         star = "● " if self.modified() else ""
-        self.setWindowTitle(f"{star}{self.path.name} — Modifier")
+        self.setWindowTitle(tr("{0}{1} — Modifier").format(star, self.path.name))
         self.name.setText(star + self.path.name)
         self.name.setToolTip(str(self.path))
         if not self.modified():
@@ -255,7 +260,7 @@ class Editor(QDialog):
             textfile.save_draft(self.root, self.path, self.draft_text(), self.file.digest)
             self.kept_draft = True
         except (OSError, textfile.NotEditable) as error:
-            self.say(f"Copie de récupération impossible : {error}")
+            self.say(tr("Copie de récupération impossible : {0}").format(error))
 
     def forget_draft(self):
         if self.kept_draft:
@@ -269,30 +274,30 @@ class Editor(QDialog):
         if not found or found[0] == self.file.text:
             return textfile.drop_draft(self.root, self.path)
         text, base = found
-        answer = ask(self, "Récupération", "Des modifications non enregistrées de ce fichier ont été retrouvées. "
-                     "Les reprendre ?\nSinon, elles sont rangées avec les copies de sauvegarde.",
-                     (("yes", "Reprendre", QMessageBox.AcceptRole), ("no", "Ne pas reprendre", QMessageBox.RejectRole)))
+        answer = ask(self, tr("Récupération"), tr("Des modifications non enregistrées de ce fichier ont été retrouvées. "
+                     "Les reprendre ?\nSinon, elles sont rangées avec les copies de sauvegarde."),
+                     (("yes", tr("Récupérer"), QMessageBox.AcceptRole), ("no", tr("Ne pas récupérer"), QMessageBox.RejectRole)))
         if answer != "yes":
             try:
                 textfile.backup(self.root, self.path, self.draft_bytes(text), "abandon")
             except (OSError, ValueError) as error:
-                return self.say(f"Copie impossible, récupération conservée : {error}")
+                return self.say(tr("Copie impossible, récupération conservée : {0}").format(error))
             return textfile.drop_draft(self.root, self.path)
         try:
             self.restore(text)
         except (ValueError, textfile.NotEditable) as error:
-            return self.say(f"Récupération illisible, conservée dans les copies : {error}")
+            return self.say(tr("Récupération illisible, conservée dans les copies : {0}").format(error))
         self.kept_draft = True
         self.file.digest = base  # if the file changed since, saving asks first
-        self.say("Modifications récupérées : enregistre pour les conserver.")
+        self.say(tr("Modifications récupérées : enregistre pour les conserver."))
 
     def show_copies(self):
         folder = textfile.folder_for(self.root, self.path)
         try:
             folder.mkdir(parents=True, exist_ok=True)
         except OSError as error:
-            return self.say(f"Dossier des copies inaccessible : {error}")
-        self.say(f"Copies de sauvegarde : {folder}")
+            return self.say(tr("Dossier des copies inaccessible : {0}").format(error))
+        self.say(tr("Copies de sauvegarde : {0}").format(folder))
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
 
     # ------------------------------------------------------------ changes made elsewhere
@@ -317,8 +322,8 @@ class Editor(QDialog):
             return
         self.stamp = stamp
         changed = self.disk_changed()
-        self.banner.setText("⚠ Ce fichier a été supprimé ou déplacé par un autre programme." if stamp is None else
-                            "⚠ Ce fichier a été modifié par un autre programme.")
+        self.banner.setText(tr("⚠ Ce fichier a été supprimé ou déplacé par un autre programme.") if stamp is None else
+                            tr("⚠ Ce fichier a été modifié par un autre programme."))
         self.banner.setVisible(changed)
         self.reload_button.setVisible(changed and stamp is not None)
 
@@ -331,8 +336,8 @@ class Editor(QDialog):
     def reload(self, asking=True):
         """Replace the text by what the file now holds. True if it was done."""
         if asking and self.modified() and ask(
-                self, "Recharger", "Recharger efface tes modifications non enregistrées.",
-                (("reload", "Recharger", QMessageBox.DestructiveRole), ("cancel", "Annuler", QMessageBox.RejectRole))
+                self, tr("Recharger"), tr("Recharger efface tes modifications non enregistrées."),
+                (("reload", tr("Recharger"), QMessageBox.DestructiveRole), ("cancel", tr("Annuler"), QMessageBox.RejectRole))
                 ) != "reload":
             return False
         try:
@@ -340,14 +345,14 @@ class Editor(QDialog):
             if self.modified():
                 textfile.backup(self.root, self.path, self.draft_bytes(self.draft_text()), "abandon")
         except (textfile.NotEditable, OSError) as error:
-            QMessageBox.warning(self, "Recharger", str(error))
+            QMessageBox.warning(self, tr("Recharger"), str(error))
             return False
         self.show_file(file)
         self.text.document().setModified(False)
         self.forget_draft()
         self.settle()
         self.show_name()
-        self.say("Rechargé. " + self.about())
+        self.say(tr("Rechargé. ") + self.about())
         return True
 
     # ------------------------------------------------------------ saving
@@ -359,14 +364,14 @@ class Editor(QDialog):
         except UnicodeEncodeError:
             pass
         name = textfile.ENCODING_NAMES[self.file.encoding]
-        if ask(self, "Encodage", f"Certains caractères n’existent pas en {name}. Enregistrer ce fichier en UTF-8 ?",
-               (("utf8", "Enregistrer en UTF-8", QMessageBox.AcceptRole),
-                ("cancel", "Annuler", QMessageBox.RejectRole))) != "utf8":
+        if ask(self, tr("Encodage"), tr("Certains caractères n’existent pas en {0}. Enregistrer ce fichier en UTF-8 ?").format(name),
+               (("utf8", tr("Enregistrer en UTF-8"), QMessageBox.AcceptRole),
+                ("cancel", tr("Annuler"), QMessageBox.RejectRole))) != "utf8":
             return None
         try:
             return self.file.encode(text, "utf-8"), "utf-8"
         except UnicodeEncodeError as error:  # half of a character pair
-            QMessageBox.warning(self, "Encodage", str(error))
+            QMessageBox.warning(self, tr("Encodage"), str(error))
             return None
 
     def write(self, target, data, old):
@@ -377,15 +382,15 @@ class Editor(QDialog):
             try:
                 copy = textfile.backup(self.root, target, old)
             except OSError as error:
-                if ask(self, "Copie de sauvegarde", f"Impossible de garder une copie de l’ancienne version.\n{error}",
-                       (("write", "Enregistrer sans copie", QMessageBox.DestructiveRole),
-                        ("cancel", "Annuler", QMessageBox.RejectRole))) != "write":
+                if ask(self, tr("Copie de sauvegarde"), tr("Impossible de garder une copie de l’ancienne version.\n{0}").format(error),
+                       (("write", tr("Enregistrer sans copie"), QMessageBox.DestructiveRole),
+                        ("cancel", tr("Annuler"), QMessageBox.RejectRole))) != "write":
                     return None
         try:
             textfile.write_atomic(target, data)
         except OSError as error:
-            QMessageBox.warning(self, "Enregistrement impossible",
-                                f"Le fichier n’a pas été modifié. Essaie « Enregistrer sous… ».\n{error}")
+            QMessageBox.warning(self, tr("Enregistrement impossible"),
+                                tr("Le fichier n’a pas été modifié. Essaie « Enregistrer sous… ».\n{0}").format(error))
             return None
         return copy
 
@@ -394,22 +399,22 @@ class Editor(QDialog):
         try:
             old = textfile.read_bytes(self.path)
         except OSError as error:
-            QMessageBox.warning(self, "Enregistrement impossible", f"{error}\nEssaie « Enregistrer sous… ».")
+            QMessageBox.warning(self, tr("Enregistrement impossible"), tr("{0}\nEssaie « Enregistrer sous… ».").format(error))
             return False
         outside = old is None or textfile.digest(old) != self.file.digest
         if not outside and not self.modified():
             return True
         if outside:
             gone = old is None
-            choices = [("overwrite", "Recréer le fichier" if gone else "Écraser", QMessageBox.DestructiveRole),
-                       ("save_as", "Enregistrer sous…", QMessageBox.ActionRole)]
+            choices = [("overwrite", tr("Recréer le fichier") if gone else tr("Écraser"), QMessageBox.DestructiveRole),
+                       ("save_as", tr("Enregistrer sous…"), QMessageBox.ActionRole)]
             if not gone:
-                choices.append(("reload", "Recharger", QMessageBox.ActionRole))
-            choices.append(("cancel", "Annuler", QMessageBox.RejectRole))
-            answer = ask(self, "Conflit", "Ce fichier a été supprimé ou déplacé depuis son ouverture." if gone else
-                         "Ce fichier a été modifié par un autre programme depuis son ouverture.\n"
+                choices.append(("reload", tr("Recharger"), QMessageBox.ActionRole))
+            choices.append(("cancel", tr("Annuler"), QMessageBox.RejectRole))
+            answer = ask(self, tr("Conflit"), tr("Ce fichier a été supprimé ou déplacé depuis son ouverture.") if gone else
+                         tr("Ce fichier a été modifié par un autre programme depuis son ouverture.\n"
                          "La version remplacée (la sienne si tu écrases, la tienne si tu recharges) est gardée "
-                         "dans les copies de sauvegarde.", choices)
+                         "dans les copies de sauvegarde."), choices)
             if answer == "save_as":
                 return self.save_as()
             if answer == "reload":
@@ -428,7 +433,7 @@ class Editor(QDialog):
 
     def save_as(self):
         """Write to another file, which becomes the one being edited."""
-        name, _ = QFileDialog.getSaveFileName(self, "Enregistrer sous", str(self.path))
+        name, _ = QFileDialog.getSaveFileName(self, tr("Enregistrer sous"), str(self.path))
         if not name:
             return False
         target = self.target_for(name)
@@ -440,7 +445,7 @@ class Editor(QDialog):
         try:
             old = textfile.read_bytes(target)
         except OSError as error:
-            QMessageBox.warning(self, "Enregistrement impossible", str(error))
+            QMessageBox.warning(self, tr("Enregistrement impossible"), str(error))
             return False
         copy = self.write(target, made[0], old)
         if copy is None:
@@ -454,7 +459,7 @@ class Editor(QDialog):
         self.text.document().setModified(False)
         self.settle()
         self.show_name()
-        self.say(f"Enregistré. Version précédente : {copy}" if copy else "Enregistré.")
+        self.say(tr("Enregistré. Version précédente : {0}").format(copy) if copy else tr("Enregistré."))
         if self.saved:
             self.saved(target)
 
@@ -471,11 +476,11 @@ class Editor(QDialog):
         """True if the window may close: nothing to lose, saved, or given up on purpose."""
         if not self.modified():
             return True
-        answer = ask(self, "Modifications non enregistrées", f"Enregistrer les modifications de « {self.path.name} » ?",
-                     (("save", "Enregistrer", QMessageBox.AcceptRole),
-                      ("save_as", "Enregistrer sous…", QMessageBox.ActionRole),
-                      ("discard", "Ne pas enregistrer", QMessageBox.DestructiveRole),
-                      ("cancel", "Annuler", QMessageBox.RejectRole)))
+        answer = ask(self, tr("Modifications non enregistrées"), tr("Enregistrer les modifications de « {0} » ?").format(self.path.name),
+                     (("save", tr("Enregistrer"), QMessageBox.AcceptRole),
+                      ("save_as", tr("Enregistrer sous…"), QMessageBox.ActionRole),
+                      ("discard", tr("Ne pas enregistrer"), QMessageBox.DestructiveRole),
+                      ("cancel", tr("Annuler"), QMessageBox.RejectRole)))
         if answer == "save":
             return self.save()
         if answer == "save_as":

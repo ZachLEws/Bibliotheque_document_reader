@@ -9,6 +9,8 @@ from . import codeview, editor, highlight, richdoc, textfile
 from .config import style_font
 from ._qt import (QColor, QFont, QKeySequence, QLabel, QMenu, QMessageBox, QPlainTextEdit, QPushButton, QShortcut,
                   QTextCharFormat, QTextCursor, QTextFormat, Qt)
+from .i18n import tr
+from .access import leave_editor
 
 SLOT, OBJECT = QTextFormat.UserProperty + 1, QTextFormat.UserProperty + 2  # of a character
 PARAGRAPH = QTextFormat.UserProperty + 3  # of a block: undo and Enter keep it
@@ -114,10 +116,10 @@ class RichArea(codeview.CodeEdit):
         """True if the selection can be replaced; else says why not."""
         start, end = cursor.selectionStart(), cursor.selectionEnd()
         if self.paragraph_at(start) != self.paragraph_at(end):
-            self.refused("Les paragraphes du document ne peuvent pas être supprimés ni réunis.")
+            self.refused(tr("Les paragraphes du document ne peuvent pas être supprimés ni réunis."))
         elif any(self.object_at(n) for n in range(start, end)) or (
                 start == end and self.object_at(start) and self.object_at(start) == self.object_at(start - 1)):
-            self.refused("Les éléments ⟦…⟧ sont protégés : ils sont conservés tels quels.")
+            self.refused(tr("Les éléments ⟦…⟧ sont protégés : ils sont conservés tels quels."))
         else:
             return True
         return False
@@ -154,7 +156,7 @@ class RichArea(codeview.CodeEdit):
         if not self.allowed(cursor):
             return
         if not self.paragraphs[self.paragraph_at(cursor.selectionStart())].split:
-            return self.refused("Ce paragraphe ne peut pas être coupé. Maj+Entrée ajoute un saut de ligne.")
+            return self.refused(tr("Ce paragraphe ne peut pas être coupé. Maj+Entrée ajoute un saut de ligne."))
         cursor.insertBlock(cursor.blockFormat(), self.typing_format())
         self.setTextCursor(cursor)
         self.ensureCursorVisible()
@@ -209,6 +211,8 @@ class RichArea(codeview.CodeEdit):
     # ------------------------------------------------------------ every way of changing the text
 
     def keyPressEvent(self, event):
+        if leave_editor(self, event):
+            return
         key, modifiers, text = event.key(), event.modifiers(), event.text()
         word = bool(modifiers & Qt.ControlModifier)
         if event.matches(QKeySequence.Undo):
@@ -264,10 +268,10 @@ class RichArea(codeview.CodeEdit):
     def context_menu(self):
         menu = QMenu(self)
         selected = self.textCursor().hasSelection()
-        for label, run, enabled in (("Annuler", self.undo, self.document().isUndoAvailable()),
-                                    ("Rétablir", self.redo, self.document().isRedoAvailable()),
-                                    ("Couper", self.cut, selected), ("Copier", self.copy, selected),
-                                    ("Coller", self.paste, True), ("Tout sélectionner", self.selectAll, True)):
+        for label, run, enabled in ((tr("Annuler"), self.undo, self.document().isUndoAvailable()),
+                                    (tr("Rétablir"), self.redo, self.document().isRedoAvailable()),
+                                    (tr("Couper"), self.cut, selected), (tr("Copier"), self.copy, selected),
+                                    (tr("Coller"), self.paste, True), (tr("Tout sélectionner"), self.selectAll, True)):
             menu.addAction(label, lambda *_, a=run: a()).setEnabled(enabled)
         return menu
 
@@ -285,12 +289,12 @@ class DocumentEditor(editor.BinaryEditor):
         if richdoc.signature(s for _, s in view.editor.content()) != richdoc.signature(
                 s for _, s in file.model.initial()):
             view.deleteLater()
-            raise textfile.NotEditable("Ce document contient des caractères que l’éditeur ne sait pas conserver.")
+            raise textfile.NotEditable(tr("Ce document contient des caractères que l’éditeur ne sait pas conserver."))
         return view
 
     def add_tools(self, row):
         self.styles = {}
-        for which, (label, shortcut) in enumerate((("Gras", "Ctrl+B"), ("Italique", "Ctrl+I"), ("Souligné", "Ctrl+U"))):
+        for which, (label, shortcut) in enumerate(((tr("Gras"), "Ctrl+B"), (tr("Italique"), "Ctrl+I"), (tr("Souligné"), "Ctrl+U"))):
             button = self.styles[which] = QPushButton(label, autoDefault=False, checkable=True)
             button.setToolTip(QKeySequence(shortcut).toString(QKeySequence.NativeText))
             button.clicked.connect(lambda _, n=which: self.toggle(n))
@@ -316,8 +320,8 @@ class DocumentEditor(editor.BinaryEditor):
             self.place.setText(" · ".join(x for x in (paragraph.style, paragraph.where) if x))
 
     def about(self):
-        return (f"{self.path.suffix[1:].upper()} · le texte et le gras, l’italique, le souligné se modifient. "
-                "Le reste (images, notes, en-têtes, mise en page) est conservé tel quel.")
+        return (tr("{0} · le texte et le gras, l’italique, le souligné se modifient. Le reste (images, notes, "
+                "en-têtes, mise en page) est conservé tel quel.").format(self.path.suffix[1:].upper()))
 
     def content(self):
         return self.text.content()
@@ -340,5 +344,5 @@ class DocumentEditor(editor.BinaryEditor):
         try:
             return self.file.model.serialize(content), None
         except textfile.NotEditable as error:
-            QMessageBox.warning(self, "Enregistrement impossible", str(error))
+            QMessageBox.warning(self, tr("Enregistrement impossible"), str(error))
             return None

@@ -20,6 +20,7 @@ from .constants import SIZE
 from .filetypes import IGNORED_FOLDERS, KINDS, ONLINE_ONLY, PDF, PROJECT
 from .paths import resource_path
 from ._qt import QColor, QFont, QFontMetrics, QImage, QImageReader, QPainter, QPainterPath, QPointF, QRect, QRectF, QSvgRenderer, Qt
+from .i18n import tr
 
 # Office files that LibreOffice can turn into a first page
 OFFICE = frozenset(".doc .docx .docm .odt .rtf .ppt .pptx .pptm .pps .ppsx .odp".split())
@@ -149,8 +150,8 @@ LANGUAGES = {suffix: name for name, suffixes in {
     "Shell": "sh bash zsh", "PowerShell": "ps1", "Batch": "bat cmd", "VBScript": "vbs", "HTML": "html htm",
     "CSS": "css scss less", "Vue": "vue", "Svelte": "svelte",
 }.items() for suffix in ("." + x for x in suffixes.split())}
-FORMATS = {".txt": "Texte", ".md": "Markdown", ".markdown": "Markdown", ".rst": "reStructuredText", ".tex": "LaTeX",
-           ".log": "Journal", ".json": "JSON", ".jsonc": "JSON", ".xml": "XML", ".yaml": "YAML", ".yml": "YAML",
+FORMATS = {".txt": tr("Texte"), ".md": "Markdown", ".markdown": "Markdown", ".rst": "reStructuredText", ".tex": "LaTeX",
+           ".log": tr("Journal"), ".json": "JSON", ".jsonc": "JSON", ".xml": "XML", ".yaml": "YAML", ".yml": "YAML",
            ".toml": "TOML", ".ini": "Configuration", ".cfg": "Configuration", ".conf": "Configuration"}
 READ_BYTES, LISTED = 64 * 1024, 1000
 
@@ -158,7 +159,7 @@ READ_BYTES, LISTED = 64 * 1024, 1000
 def language_of(suffix):
     """The language or format of a code or configuration file, from its extension."""
     suffix = suffix.lower()
-    return LANGUAGES.get(suffix) or FORMATS.get(suffix) or "Code ou texte"
+    return LANGUAGES.get(suffix) or FORMATS.get(suffix) or tr("Code ou texte")
 
 
 def _head(path):
@@ -443,7 +444,7 @@ def draw(painter, box, doc, colors, info=None, note=""):
     if project:
         write(doc["path"].name, box.width() // 11, 2, True)
         info = info or {}
-        write(" · ".join(x for x in (info.get("language"), info.get("framework")) if x) or "Projet",
+        write(" · ".join(x for x in (info.get("language"), info.get("framework")) if x) or tr("Projet"),
               box.width() // 14, 2, color=colors["accent"])
         write(info.get("readme"), box.width() // 15, 5)
     else:

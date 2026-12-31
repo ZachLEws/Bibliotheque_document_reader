@@ -19,6 +19,8 @@ from .config import CFG
 from .fileops import COPY, MOVE
 from .groups import valid_name
 from .windows import bring_to_front, restore_geometry, save_geometry
+from .i18n import tr
+from .i18n import decimal
 
 SETTING = "explorer"
 CLOSED_KEPT = 20
@@ -30,10 +32,10 @@ SYSTEM_DIRECTORIES = ("windows", "program files", "program files (x86)", "progra
 
 
 def size_text(size):
-    for unit, scale in (("Go", 1e9), ("Mo", 1e6), ("ko", 1e3)):
+    for unit, scale in ((tr("Go"), 1e9), (tr("Mo"), 1e6), (tr("ko"), 1e3)):
         if size >= scale:
-            return f"{size / scale:.1f} {unit}".replace(".", ",")
-    return f"{size} o"
+            return decimal(f"{size / scale:.1f} {unit}")
+    return f"{size} {tr('o')}"
 
 
 def read_folder(path, hidden=False):
@@ -58,21 +60,21 @@ class ScopeDialog(QDialog):
     """The consent to list and index a folder, with the subfolders to leave out."""
     def __init__(self, parent, path, excluded):
         super().__init__(parent)
-        self.setWindowTitle("Ajouter à l’analyse")
+        self.setWindowTitle(tr("Ajouter à l’analyse"))
         layout = QVBoxLayout(self)
-        text = (f"Ajouter ce dossier à l’analyse ?\n\n{path}\n\nSes fichiers et ceux de ses sous-dossiers seront "
-                "listés dans la bibliothèque et indexés sur cet ordinateur. Rien n’est copié ni déplacé.")
+        text = (tr("Ajouter ce dossier à l’analyse ?\n\n{0}\n\nSes fichiers et ceux de ses sous-dossiers seront "
+                "listés dans la bibliothèque et indexés sur cet ordinateur. Rien n’est copié ni déplacé.").format(path))
         whole, network = navigation.parent(path) is None, drives.is_network(path)
         if whole or network:
-            what = "un disque entier" if whole and not network else "un emplacement réseau"
-            text += (f"\n\nC’est {what} : l’analyse peut être très longue. Elle avance en arrière-plan, "
-                     "son nombre d’éléments s’affiche sous la bibliothèque et « Annuler » l’arrête.")
+            what = tr("un disque entier") if whole and not network else tr("un emplacement réseau")
+            text += (tr("\n\nC’est {0} : l’analyse peut être très longue. Elle avance en arrière-plan, son nombre "
+                    "d’éléments s’affiche sous la bibliothèque et « Annuler » l’arrête.").format(what))
         message = QLabel(text, wordWrap=True, textFormat=Qt.PlainText)
         message.setProperty("verbatim", True)
         layout.addWidget(message)
-        layout.addWidget(QLabel("Coche les sous-dossiers à exclure :"))
+        layout.addWidget(QLabel(tr("Coche les sous-dossiers à exclure :")))
         self.folders = QListWidget()
-        self.folders.setAccessibleName("Sous-dossiers à exclure")
+        self.folders.setAccessibleName(tr("Sous-dossiers à exclure"))
         try:
             found = [(name, full) for name, full, folder, *_ in read_folder(path) if folder]
         except OSError:
@@ -86,8 +88,8 @@ class ScopeDialog(QDialog):
             item.setCheckState(Qt.Checked if left_out else Qt.Unchecked)
         layout.addWidget(self.folders, 1)
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        buttons.button(QDialogButtonBox.Ok).setText("Ajouter")
-        buttons.button(QDialogButtonBox.Cancel).setText("Annuler")
+        buttons.button(QDialogButtonBox.Ok).setText(tr("Ajouter"))
+        buttons.button(QDialogButtonBox.Cancel).setText(tr("Annuler"))
         buttons.button(QDialogButtonBox.Ok).setAutoDefault(False)
         buttons.button(QDialogButtonBox.Cancel).setDefault(True)
         buttons.accepted.connect(self.accept)
@@ -193,7 +195,7 @@ class Files(QTreeWidget):
     def __init__(self, pane):
         super().__init__()
         self.pane = pane
-        self.setHeaderLabels(["Nom", "Taille", "Modifié", "Type"])
+        self.setHeaderLabels([tr("Nom"), tr("Taille"), tr("Modifié"), "Type"])
         self.setRootIsDecorated(False)
         self.setUniformRowHeights(True)
         self.setSelectionMode(QAbstractItemView.ExtendedSelection)
@@ -296,8 +298,8 @@ class Pane(QWidget):
         self.bar.tabCloseRequested.connect(self.close_tab)
         self.bar.tabMoved.connect(lambda a, b: self.tabs.insert(b, self.tabs.pop(a)))
         add = QPushButton("+", autoDefault=False)
-        add.setToolTip("Nouvel onglet (Ctrl+T)")
-        add.setAccessibleName("Nouvel onglet")
+        add.setToolTip(tr("Nouvel onglet (Ctrl+T)"))
+        add.setAccessibleName(tr("Nouvel onglet"))
         add.clicked.connect(lambda _: self.new_tab())
         top = QHBoxLayout()
         top.addWidget(self.bar, 1)
@@ -313,37 +315,37 @@ class Pane(QWidget):
             found.clicked.connect(lambda _: (window_.activate(self), run()))
             row.addWidget(found)
             return found
-        self.back_button = button("←", "Précédent", "Précédent (Alt+Gauche)", self.back)
-        self.forward_button = button("→", "Suivant", "Suivant (Alt+Droite)", self.forward)
-        self.up_button = button("↑", "Dossier parent", "Dossier parent (Alt+Haut)", self.up)
+        self.back_button = button("←", tr("Précédent"), tr("Précédent (Alt+Gauche)"), self.back)
+        self.forward_button = button("→", tr("Suivant"), tr("Suivant (Alt+Droite)"), self.forward)
+        self.up_button = button("↑", tr("Dossier parent"), tr("Dossier parent (Alt+Haut)"), self.up)
         self.location = QStackedWidget()
         crumbs = QWidget()
         self.crumb_row = QHBoxLayout(crumbs)
         self.crumb_row.setContentsMargins(0, 0, 0, 0)
         self.crumb_row.setSpacing(2)
-        self.field = QLineEdit(placeholderText="Chemin complet d’un dossier")
-        self.field.setAccessibleName("Chemin du dossier")
+        self.field = QLineEdit(placeholderText=tr("Chemin complet d’un dossier"))
+        self.field.setAccessibleName(tr("Chemin du dossier"))
         self.field.returnPressed.connect(self.typed)
         self.field.installEventFilter(self)
         self.location.addWidget(crumbs)
         self.location.addWidget(self.field)
         self.location.setFixedHeight(self.field.sizeHint().height() + 6)
         row.addWidget(self.location, 1)
-        button("✎", "Saisir un chemin", "Saisir un chemin (Ctrl+L)", self.edit_location)
-        self.pin_button = button("☆", "Épingler ce dossier", "Épingler ce dossier", lambda: window_.toggle_pin(self.path))
+        button("✎", tr("Saisir un chemin"), tr("Saisir un chemin (Ctrl+L)"), self.edit_location)
+        self.pin_button = button("☆", tr("Épingler ce dossier"), tr("Épingler ce dossier"), lambda: window_.toggle_pin(self.path))
         layout.addLayout(row)
 
         scope = QHBoxLayout()
         self.scope = QLabel(wordWrap=True, textFormat=Qt.PlainText)
         self.scope.setProperty("verbatim", True)
         scope.addWidget(self.scope, 1)
-        self.add_scope = QPushButton("Ajouter à l’analyse…", autoDefault=False)
+        self.add_scope = QPushButton(tr("Ajouter à l’analyse…"), autoDefault=False)
         self.add_scope.clicked.connect(lambda _: window_.add_to_scope(self.path))
         scope.addWidget(self.add_scope)
         layout.addLayout(scope)
 
-        self.filter = QLineEdit(placeholderText="Filtrer les noms de ce dossier", clearButtonEnabled=True)
-        self.filter.setAccessibleName("Filtrer les noms de ce dossier")
+        self.filter = QLineEdit(placeholderText=tr("Filtrer les noms de ce dossier"), clearButtonEnabled=True)
+        self.filter.setAccessibleName(tr("Filtrer les noms de ce dossier"))
         self.filter.textChanged.connect(self.filtered)
         layout.addWidget(self.filter)
 
@@ -353,7 +355,7 @@ class Pane(QWidget):
         self.problem_text = QLabel(wordWrap=True, textFormat=Qt.PlainText, alignment=Qt.AlignCenter)
         self.problem_text.setProperty("verbatim", True)
         problem.addWidget(self.problem_text)
-        for text, run in (("Réessayer", self.reload), ("Aller au dossier disponible le plus proche", self.go_nearest)):
+        for text, run in ((tr("Réessayer"), self.reload), (tr("Aller au dossier disponible le plus proche"), self.go_nearest)):
             found = QPushButton(text, autoDefault=False)
             found.clicked.connect(lambda _, a=run: a())
             problem.addWidget(found, alignment=Qt.AlignCenter)
@@ -480,7 +482,7 @@ class Pane(QWidget):
     def typed(self):
         folder, select, problem = navigation.validate(self.field.text())
         if problem:
-            return QMessageBox.warning(self, "Chemin", problem)
+            return QMessageBox.warning(self, tr("Chemin"), problem)
         self.files.setFocus()
         self.navigate(folder, select)
 
@@ -507,7 +509,7 @@ class Pane(QWidget):
         self.files.setSortingEnabled(False)
         base = os.path.realpath(self.path)  # once, not for every file
         for name, path, folder, size, mtime in entries:
-            kind = "Dossier" if folder else (Path(name).suffix[1:].upper() or "Fichier")
+            kind = tr("Dossier") if folder else (Path(name).suffix[1:].upper() or tr("Fichier"))
             listed = not folder and \
                 transfer.key_of(self.library, os.path.join(base, name), resolved=True) in self.library.number
             item = Row([name, "" if folder else size_text(size),
@@ -517,14 +519,14 @@ class Pane(QWidget):
             item.setData(0, PATH, path)
             item.setData(0, FOLDER, folder)
             item.setIcon(0, icons[folder])
-            item.setToolTip(0, path + ("\nDans la bibliothèque" if listed else ""))
+            item.setToolTip(0, path + (tr("\nDans la bibliothèque") if listed else ""))
             self.files.addTopLevelItem(item)
         self.files.setSortingEnabled(True)
         self.select(self.tab.selected)
         self.filling = False
         if error is not None:
-            self.problem_text.setText(f"Ce dossier est introuvable ou inaccessible :\n{self.path}\n\n{error}\n\n"
-                                      "Rien n’est considéré comme supprimé. L’emplacement reste dans l’historique.")
+            self.problem_text.setText(tr("Ce dossier est introuvable ou inaccessible :\n{0}\n\n{1}\n\nRien n’est considéré comme "
+                    "supprimé. L’emplacement reste dans l’historique.").format(self.path, error))
         self.body.setCurrentIndex(1 if self.broken else 0)
         self.filtered(self.filter.text())
         self.update_controls()
@@ -558,8 +560,8 @@ class Pane(QWidget):
         rows = [self.files.topLevelItem(n) for n in range(self.files.topLevelItemCount())]
         shown = sum(not item.isHidden() for item in rows)
         chosen = len(self.files.paths())
-        self.status.setText("" if self.broken else f"{shown} élément(s)" + (f" · {len(rows) - shown} filtré(s)"
-                            if shown < len(rows) else "") + (f" · {chosen} sélectionné(s)" if chosen else ""))
+        self.status.setText("" if self.broken else tr("{0} élément(s)").format(shown) + (tr(" · {0} filtré(s)").format(len(rows) - shown)
+                            if shown < len(rows) else "") + (tr(" · {0} sélectionné(s)").format(chosen) if chosen else ""))
 
     def update_controls(self):
         history = self.tab.history
@@ -568,7 +570,7 @@ class Pane(QWidget):
         self.up_button.setEnabled(navigation.parent(self.path) is not None)
         pinned = self.window_.pinned(self.path)
         self.pin_button.setText("★" if pinned else "☆")
-        self.pin_button.setAccessibleName("Retirer des dossiers épinglés" if pinned else "Épingler ce dossier")
+        self.pin_button.setAccessibleName(tr("Retirer des dossiers épinglés") if pinned else tr("Épingler ce dossier"))
         self.pin_button.setToolTip(self.pin_button.accessibleName())
         self.build_crumbs()
         text, addable = self.window_.scope_of(self.path)
@@ -607,7 +609,7 @@ class Pane(QWidget):
         paths = self.files.paths()
         transfer.to_clipboard(paths, cut=True)
         if paths:
-            self.status.setText(f"{len(paths)} élément(s) coupé(s) : colle-les dans le dossier voulu.")
+            self.status.setText(tr("{0} élément(s) coupé(s) : colle-les dans le dossier voulu.").format(len(paths)))
 
     def paste(self, folder=None):
         if not self.broken:
@@ -620,18 +622,18 @@ class Pane(QWidget):
             self.window_.preview(paths[0])
 
     def new_folder(self):
-        name, ok = QInputDialog.getText(self, "Nouveau dossier", "Nom :")
+        name, ok = QInputDialog.getText(self, tr("Nouveau dossier"), tr("Nom :"))
         if not ok:
             return
         name = name.strip()
         if not valid_name(name):
-            return QMessageBox.warning(self, "Nouveau dossier", f"« {name} » n’est pas un nom de dossier valide.")
+            return QMessageBox.warning(self, tr("Nouveau dossier"), tr("« {0} » n’est pas un nom de dossier valide.").format(name))
         if problem := transfer.destination_problem(self.library, self.path):
-            return QMessageBox.warning(self, "Nouveau dossier", problem)
+            return QMessageBox.warning(self, tr("Nouveau dossier"), problem)
         try:
             os.mkdir(os.path.join(self.path, name))
         except OSError as error:
-            return QMessageBox.warning(self, "Nouveau dossier", str(error))
+            return QMessageBox.warning(self, tr("Nouveau dossier"), str(error))
         if transfer.in_library(self.library, self.path):
             self.library.files_changed()
         self.reload()
@@ -647,32 +649,32 @@ class Pane(QWidget):
         add = menu.addAction
         if item:
             path, folder = item.data(0, PATH), item.data(0, FOLDER)
-            add("Ouvrir", lambda: self.activate_item(item))
+            add(tr("Ouvrir"), lambda: self.activate_item(item))
             if folder:
-                add("Ouvrir dans un nouvel onglet", lambda: self.new_tab(path))
-                add("Ouvrir dans l’autre volet", lambda: self.window_.other(self).navigate(path))
-                add("Retirer des épinglés" if self.window_.pinned(path) else "Épingler",
+                add(tr("Ouvrir dans un nouvel onglet"), lambda: self.new_tab(path))
+                add(tr("Ouvrir dans l’autre volet"), lambda: self.window_.other(self).navigate(path))
+                add(tr("Retirer des épinglés") if self.window_.pinned(path) else tr("Épingler"),
                     lambda: self.window_.toggle_pin(path))
             else:
-                add("Aperçu rapide\tEspace", self.preview)
+                add(tr("Aperçu rapide\tEspace"), self.preview)
                 if transfer.key_of(self.library, path) in self.library.number:
-                    add("Afficher dans la bibliothèque", lambda: self.window_.show_in_library(path))
+                    add(tr("Afficher dans la bibliothèque"), lambda: self.window_.show_in_library(path))
             menu.addSeparator()
-            add("Copier\tCtrl+C", self.copy)
-            add("Couper\tCtrl+X", self.cut)
-        paste = add("Coller ici\tCtrl+V", lambda: self.paste())
+            add(tr("Copier\tCtrl+C"), self.copy)
+            add(tr("Couper\tCtrl+X"), self.cut)
+        paste = add(tr("Coller ici\tCtrl+V"), lambda: self.paste())
         paste.setEnabled(bool(transfer.from_clipboard()[0]) and not self.broken)
         if item:
             menu.addSeparator()
             if self.window_.two.isChecked():
-                add("Copier vers l’autre volet", lambda: self.window_.to_other(self, COPY))
-                add("Déplacer vers l’autre volet…", lambda: self.window_.to_other(self, MOVE))
-            add("Copier vers…", lambda: self.window_.send(paths, COPY))
-            add("Déplacer vers…", lambda: self.window_.send(paths, MOVE))
+                add(tr("Copier vers l’autre volet"), lambda: self.window_.to_other(self, COPY))
+                add(tr("Déplacer vers l’autre volet…"), lambda: self.window_.to_other(self, MOVE))
+            add(tr("Copier vers…"), lambda: self.window_.send(paths, COPY))
+            add(tr("Déplacer vers…"), lambda: self.window_.send(paths, MOVE))
             menu.addSeparator()
             add(reveal.title(), lambda: reveal.show(item.data(0, PATH), self.window_))
         menu.addSeparator()
-        add("Nouveau dossier…", self.new_folder).setEnabled(not self.broken)
+        add(tr("Nouveau dossier…"), self.new_folder).setEnabled(not self.broken)
         add("Actualiser\tF5", self.reload)
         menu.exec(self.files.viewport().mapToGlobal(point))
         menu.deleteLater()
@@ -702,7 +704,7 @@ class Explorer(QWidget):
         super().__init__(None)
         self.library = library
         self.setWindowFlags(Qt.Window)
-        self.setWindowTitle("Explorateur de dossiers")
+        self.setWindowTitle(tr("Explorateur de dossiers"))
         saved = self.saved()
         self.pins = [p for p in saved.get("pins", []) if isinstance(p, str)]
         self.active = None
@@ -710,21 +712,21 @@ class Explorer(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(10, 10, 10, 10)
         top = QHBoxLayout()
-        note = QLabel("Les dossiers tels qu’ils sont sur le disque. Les filtres de la bibliothèque ne "
-                      "s’appliquent pas ici, et parcourir un dossier ne l’indexe pas.", wordWrap=True)
+        note = QLabel(tr("Les dossiers tels qu’ils sont sur le disque. Les filtres de la bibliothèque ne "
+                      "s’appliquent pas ici, et parcourir un dossier ne l’indexe pas."), wordWrap=True)
         top.addWidget(note, 1)
-        self.hidden = QCheckBox("Fichiers masqués")
+        self.hidden = QCheckBox(tr("Fichiers masqués"))
         self.hidden.setChecked(bool(saved.get("hidden")))
         self.hidden.toggled.connect(lambda _: self.refresh())
         top.addWidget(self.hidden)
-        self.two = QCheckBox("Deux volets")
+        self.two = QCheckBox(tr("Deux volets"))
         self.two.setChecked(bool(saved.get("two")))
         self.two.toggled.connect(self.set_two)
         top.addWidget(self.two)
         layout.addLayout(top)
 
         self.places = Places(self)
-        self.places.setAccessibleName("Dossiers épinglés et emplacements")
+        self.places.setAccessibleName(tr("Dossiers épinglés et emplacements"))
         self.places.itemClicked.connect(self.go_place)
         self.places.itemActivated.connect(self.go_place)
         self.places.setContextMenuPolicy(Qt.CustomContextMenu)
@@ -846,7 +848,7 @@ class Explorer(QWidget):
         here = os.path.normcase(os.path.abspath(folder))
         paths = [p for p in paths if os.path.normcase(os.path.abspath(p.parent)) != here or modifiers & Qt.ControlModifier]
         if not paths:  # said, so that it does not look broken
-            self.active.status.setText("Déjà dans ce dossier : dépose sur un autre dossier, un onglet ou l’autre volet.")
+            self.active.status.setText(tr("Déjà dans ce dossier : dépose sur un autre dossier, un onglet ou l’autre volet."))
             return
         mode = transfer.drop_mode(modifiers, position, self)
         if mode:
@@ -856,12 +858,12 @@ class Explorer(QWidget):
     def to_other(self, pane, mode):
         other = self.other(pane)
         if other.broken:
-            return QMessageBox.warning(self, "Destination", "Le dossier de l’autre volet n’est pas accessible.")
+            return QMessageBox.warning(self, tr("Destination"), tr("Le dossier de l’autre volet n’est pas accessible."))
         transfer.transfer(self.library, pane.files.paths(), other.path, mode, self)
         self.refresh()
 
     def send(self, paths, mode):
-        folder = QFileDialog.getExistingDirectory(self, "Déplacer vers" if mode == MOVE else "Copier vers",
+        folder = QFileDialog.getExistingDirectory(self, tr("Déplacer vers") if mode == MOVE else tr("Copier vers"),
                                                   self.active.path)
         if folder and paths:
             transfer.transfer(self.library, paths, folder, mode, self)
@@ -931,23 +933,23 @@ class Explorer(QWidget):
             item.setData(PATH, path)
             item.setToolTip(path)
             self.places.addItem(item)
-        heading("Emplacements")
-        place("Bibliothèque", str(self.library.lib))
-        place("Dossier personnel", str(sources.user_folder()))
+        heading(tr("Emplacements"))
+        place(tr("Bibliothèque"), str(self.library.lib))
+        place(tr("Dossier personnel"), str(sources.user_folder()))
         for folder in sources.standard_folders():
             place(Path(folder).name, folder)
-        heading("Disques et lecteurs")
+        heading(tr("Disques et lecteurs"))
         self.connected = drives.signature()
         for location in drives.locations():
             place(location.name, location.path)
             item = self.places.item(self.places.count() - 1)
             item.setToolTip(f"{location.path}\n{drives.NAMES[location.kind]}")
         if os.name == "nt":
-            item = QListWidgetItem("Emplacement réseau…")
-            item.setToolTip("Saisir un chemin \\\\serveur\\partage")
+            item = QListWidgetItem(tr("Emplacement réseau…"))
+            item.setToolTip(tr("Saisir un chemin \\\\serveur\\partage"))
             item.setData(FOLDER, True)
             self.places.addItem(item)
-        heading("Épinglés")
+        heading(tr("Épinglés"))
         for folder in self.pins:
             place(Path(folder).name or folder, folder)
 
@@ -964,9 +966,9 @@ class Explorer(QWidget):
         if not path:
             return
         menu = QMenu(self)
-        menu.addAction("Ouvrir dans un nouvel onglet", lambda: self.active.new_tab(path))
+        menu.addAction(tr("Ouvrir dans un nouvel onglet"), lambda: self.active.new_tab(path))
         if self.pinned(path):
-            menu.addAction("Retirer des épinglés", lambda: self.toggle_pin(path))
+            menu.addAction(tr("Retirer des épinglés"), lambda: self.toggle_pin(path))
         menu.exec(self.places.viewport().mapToGlobal(point))
         menu.deleteLater()
 
@@ -977,18 +979,18 @@ class Explorer(QWidget):
         path = sources.canonical(path)
         if library.home:
             if sources.inside(path, str(library.lib)):
-                return "Cet espace liste votre dossier personnel, sauf les dossiers cachés ou système.", False
-            return "Navigation seule : ce dossier n’est ni listé ni indexé.", False
+                return tr("Cet espace liste votre dossier personnel, sauf les dossiers cachés ou système."), False
+            return tr("Navigation seule : ce dossier n’est ni listé ni indexé."), False
         if sources.inside(path, str(library.lib)):
-            return "Dossier de la bibliothèque : ses fichiers sont listés.", False
+            return tr("Dossier de la bibliothèque : ses fichiers sont listés."), False
         holding = [root for root in library.roots if sources.inside(path, root)]
         if holding:
             if all(library.excluded(path, root) for root in holding):
-                return "Dossier exclu de l’analyse : ses fichiers ne sont ni listés ni indexés.", not library.project
+                return tr("Dossier exclu de l’analyse : ses fichiers ne sont ni listés ni indexés."), not library.project
             if sources.other_disk(path):
                 return sources.OTHER_DISK, False
-            return "Dossier analysé par la bibliothèque : ses fichiers sont listés.", False
-        return "Navigation seule : ce dossier n’est ni ajouté à la bibliothèque ni indexé.", not library.project
+            return tr("Dossier analysé par la bibliothèque : ses fichiers sont listés."), False
+        return tr("Navigation seule : ce dossier n’est ni ajouté à la bibliothèque ni indexé."), not library.project
 
     def add_to_scope(self, path):
         dialog = ScopeDialog(self, path, CFG["excluded"])

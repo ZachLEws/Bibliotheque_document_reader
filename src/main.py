@@ -8,6 +8,8 @@ project_root = Path(__file__).resolve().parent.parent
 if str(project_root) not in sys.path:
     sys.path.insert(0, str(project_root))
 
+from bureau import i18n
+i18n.choose()  # before the labels built at import time
 from bureau.app import *
 from bureau.app import run
 

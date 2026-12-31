@@ -5,22 +5,23 @@ from pathlib import Path
 from . import editor, filetypes, lifecycle, rename, routes, textfile
 from ._qt import (QComboBox, QDialog, QDialogButtonBox, QLabel, QLineEdit, QMessageBox, QTreeWidget,
                   QTreeWidgetItem, QVBoxLayout)
+from .i18n import tr
 
-TITLE = "Renommage en lot"
+TITLE = tr("Renommage en lot")
 
 
 def blocked(window, key, path):
     """Why this file must keep its name, or None."""
     if path.is_dir():
-        return "dossier de projet : renomme-le seul"
+        return tr("dossier de projet : renomme-le seul")
     problem = window.protected(path)
     if problem:
         return problem
     resolved = path.resolve()
     if any(x.path == resolved for x in window.editors):
-        return "ouvert dans l’éditeur : ferme-le d’abord"
+        return tr("ouvert dans l’éditeur : ferme-le d’abord")
     if textfile.draft_file(editor.backup_root(), resolved).exists():
-        return "du texte non enregistré reste à récupérer : ouvre-le dans l’éditeur"
+        return tr("du texte non enregistré reste à récupérer : ouvre-le dans l’éditeur")
 
 
 def items(window, keys):
@@ -34,7 +35,7 @@ def items(window, keys):
         else:
             root = routes.find_project_root(path, window.lib, Path.home(), window.roots)
             project = Path(root).name if root else None
-        why = "dossier de projet : renomme-le seul" if d["kind"] == filetypes.PROJECT else blocked(window, key, path)
+        why = tr("dossier de projet : renomme-le seul") if d["kind"] == filetypes.PROJECT else blocked(window, key, path)
         out.append({"key": key, "path": path, "title": d["title"], "project": project, "blocked": why})
     return out
 
@@ -49,8 +50,8 @@ def extension(row):
         return f"{old} → {new}"
     typed = Path(Path(row["name"]).stem).suffix.lower()
     if typed in filetypes.EXTENSIONS:  # "notes.txt.pdf": the pattern does not change the type
-        return f"reste {old} (« {typed} » fait partie du nom)"
-    return f"{old} conservée"
+        return tr("reste {0} (« {1} » fait partie du nom)").format(old, typed)
+    return tr("{0} conservée").format(old)
 
 
 class Preview(QDialog):
@@ -69,14 +70,14 @@ class Preview(QDialog):
         self.summary = QLabel(wordWrap=True)
         layout.addWidget(self.summary)
         self.tree = QTreeWidget()
-        self.tree.setHeaderLabels(["Nom actuel", "Nouveau nom", "Extension", "État"])
+        self.tree.setHeaderLabels([tr("Nom actuel"), tr("Nouveau nom"), tr("Extension"), tr("État")])
         self.tree.setRootIsDecorated(False)
-        self.tree.setAccessibleName("Noms proposés")
+        self.tree.setAccessibleName(tr("Noms proposés"))
         layout.addWidget(self.tree)
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         self.confirm = buttons.button(QDialogButtonBox.Ok)
         cancel = buttons.button(QDialogButtonBox.Cancel)
-        cancel.setText("Annuler")
+        cancel.setText(tr("Annuler"))
         # Enter in the pattern field must never rename
         self.confirm.setAutoDefault(False)
         cancel.setDefault(True)
@@ -92,7 +93,7 @@ class Preview(QDialog):
             self.rows, problem = [], str(error)
         self.tree.clear()
         for row in self.rows:
-            state = row["problem"] or ("inchangé" if row["same"] else "sera renommé")
+            state = row["problem"] or (tr("inchangé") if row["same"] else tr("sera renommé"))
             new = "" if row["problem"] and row["name"] == row["path"].name else row["name"]
             line = QTreeWidgetItem(self.tree, [row["path"].name, new, extension(row), state])
             for column in range(4):
@@ -101,16 +102,16 @@ class Preview(QDialog):
             self.tree.setColumnWidth(column, width)
         count = len(rename.ready(self.rows))
         refused = sum(bool(r["problem"]) for r in self.rows)
-        self.summary.setText(problem or f"{count} fichier(s) seront renommés sur le disque."
-                             + (f" {refused} ne peuvent pas l’être et garderont leur nom." if refused else ""))
-        self.confirm.setText(f"{self.action} {count} fichier(s)")
+        self.summary.setText(problem or tr("{0} fichier(s) seront renommés sur le disque.").format(count)
+                             + (tr(" {0} ne peuvent pas l’être et garderont leur nom.").format(refused) if refused else ""))
+        self.confirm.setText(tr("{0} {1} fichier(s)").format(self.action, count))
         self.confirm.setEnabled(bool(count))
 
     def accept(self):
         shown = self.rows
         self.fill()
         if self.rows != shown:
-            return QMessageBox.warning(self, TITLE, "Les fichiers ont changé. Vérifie la liste, puis confirme de nouveau.")
+            return QMessageBox.warning(self, TITLE, tr("Les fichiers ont changé. Vérifie la liste, puis confirme de nouveau."))
         if rename.ready(self.rows):
             super().accept()
 
@@ -130,13 +131,13 @@ def perform(window, parent, operation):
         follow(window, operation())
     except rename.Failed as failed:
         follow(window, failed.stuck)
-        rest = "\nIls gardent leur nouveau nom :\n" + "\n".join(failed.stuck.values()) if failed.stuck else ""
-        QMessageBox.warning(parent, TITLE, f"Le renommage a échoué et a été annulé (fichier ouvert ?).\n{failed}{rest}")
+        rest = tr("\nIls gardent leur nouveau nom :\n") + "\n".join(failed.stuck.values()) if failed.stuck else ""
+        QMessageBox.warning(parent, TITLE, tr("Le renommage a échoué et a été annulé (fichier ouvert ?).\n{0}{1}").format(failed, rest))
     except rename.Interrupted as error:
         done = False
-        QMessageBox.warning(parent, TITLE, f"Le renommage a été interrompu. Il sera proposé de le rétablir.\n{error}")
+        QMessageBox.warning(parent, TITLE, tr("Le renommage a été interrompu. Il sera proposé de le rétablir.\n{0}").format(error))
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
-        QMessageBox.warning(parent, TITLE, f"Rien n’a été renommé.\n{error}")
+        QMessageBox.warning(parent, TITLE, tr("Rien n’a été renommé.\n{0}").format(error))
     window.archived = lifecycle.archived(window.root)
     window.save_state()
     if done and not waiting:
@@ -150,7 +151,7 @@ def recover(window, parent=None):
     parent = parent or window
     if not rename.pending(window.root):
         return True
-    if QMessageBox.question(parent, TITLE, "Un renommage en lot a été interrompu. Remettre les anciens noms ?") \
+    if QMessageBox.question(parent, TITLE, tr("Un renommage en lot a été interrompu. Remettre les anciens noms ?")) \
             != QMessageBox.Yes:
         return False
     try:
@@ -160,13 +161,13 @@ def recover(window, parent=None):
         if not left:
             rename.finish(window.root)
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
-        QMessageBox.warning(parent, TITLE, f"Rétablissement impossible :\n{error}")
+        QMessageBox.warning(parent, TITLE, tr("Rétablissement impossible :\n{0}").format(error))
         return False
     window.archived = lifecycle.archived(window.root)
     window.scan()
     window.redraw()
     if left:
-        QMessageBox.warning(parent, TITLE, "Ces fichiers n’ont pas pu reprendre leur ancien nom :\n" + "\n".join(left))
+        QMessageBox.warning(parent, TITLE, tr("Ces fichiers n’ont pas pu reprendre leur ancien nom :\n") + "\n".join(left))
     return not left
 
 
@@ -177,12 +178,12 @@ def edit(window, chosen, parent=None):
         return
     keys = list(dict.fromkeys(window.docs[i]["key"] for i in chosen))
     pattern, case = QLineEdit("{nom}"), QComboBox()
-    pattern.setAccessibleName("Modèle de nom")
-    case.addItem("Extensions : les garder telles quelles", False)
-    case.addItem("Extensions : les mettre en minuscules", True)
-    case.setAccessibleName("Extensions")
-    text = "Modèle (sans l’extension) : " + ", ".join(f"{{{k}}} {v}" for k, v in rename.TOKENS.items()) + \
-        ". Les titres, étiquettes et notes ne changent pas."
+    pattern.setAccessibleName(tr("Modèle de nom"))
+    case.addItem(tr("Extensions : les garder telles quelles"), False)
+    case.addItem(tr("Extensions : les mettre en minuscules"), True)
+    case.setAccessibleName(tr("Extensions"))
+    text = tr("Modèle (sans l’extension) : ") + ", ".join(f"{{{k}}} {v}" for k, v in rename.TOKENS.items()) + \
+        tr(". Les titres, étiquettes et notes ne changent pas.")
 
     def plan():
         problem = rename.pattern_problem(pattern.text())
@@ -192,7 +193,7 @@ def edit(window, chosen, parent=None):
         return rename.plan(rename.proposals(items(window, present), pattern.text(), case.currentData()),
                            rename.used_keys(window.root, saved(window)))
 
-    dialog = Preview(window, plan, "Renommer", parent, (QLabel(text, wordWrap=True), pattern, case))
+    dialog = Preview(window, plan, tr("Renommer"), parent, (QLabel(text, wordWrap=True), pattern, case))
     pattern.textChanged.connect(lambda _: dialog.fill())
     case.currentIndexChanged.connect(lambda _: dialog.fill())
     if dialog.exec() == QDialog.Accepted:
@@ -216,17 +217,17 @@ def undo(window, parent=None):
     try:
         past = rename.history(window.root)
     except (OSError, ValueError) as error:
-        return QMessageBox.warning(parent, TITLE, f"Annulation impossible : {error}")
+        return QMessageBox.warning(parent, TITLE, tr("Annulation impossible : {0}").format(error))
     if not past:
-        return QMessageBox.information(parent, TITLE, "Aucun renommage en lot à annuler.")
+        return QMessageBox.information(parent, TITLE, tr("Aucun renommage en lot à annuler."))
     step = past[-1]
 
     def plan():
         proposed = rename.reversal(step, window.lib, lambda key, path: blocked(window, key, path))
         return rename.plan(proposed, rename.used_keys(window.root, saved(window)))
 
-    note = QLabel(f"Annuler le renommage du {step['when']} : les anciens noms reviennent.", wordWrap=True)
-    dialog = Preview(window, plan, "Rétablir", parent, (note,))
+    note = QLabel(tr("Annuler le renommage du {0} : les anciens noms reviennent.").format(step['when']), wordWrap=True)
+    dialog = Preview(window, plan, tr("Rétablir"), parent, (note,))
     if dialog.exec() == QDialog.Accepted:
         rows = dialog.rows
         window.close_viewers([r["key"] for r in rename.ready(rows)])

@@ -12,6 +12,7 @@ from datetime import datetime
 from pathlib import Path
 
 from . import filetypes
+from .i18n import tr
 
 # Listing. zipfile holds the whole central directory in memory, so it is measured first.
 MAX_DIRECTORY = 16 * 1024 ** 2  # bytes of the central directory
@@ -54,13 +55,13 @@ class Entry:
         if self.problem:
             pass
         elif stat.S_IFMT(mode) not in (0, stat.S_IFREG, stat.S_IFDIR):
-            self.problem = "lien symbolique ou fichier spécial"
+            self.problem = tr("lien symbolique ou fichier spécial")
         elif self.encrypted:
-            self.problem = "chiffré (protégé par un mot de passe)"
+            self.problem = tr("chiffré (protégé par un mot de passe)")
         elif info.compress_type not in METHODS:
-            self.problem = "méthode de compression non prise en charge"
+            self.problem = tr("méthode de compression non prise en charge")
         elif too_dense(self.size, self.packed):
-            self.problem = f"compression anormale (plus de {MAX_RATIO} fois) : possible « bombe ZIP »"
+            self.problem = tr("compression anormale (plus de {0} fois) : possible « bombe ZIP »").format(MAX_RATIO)
 
     @property
     def path(self):
@@ -70,10 +71,10 @@ class Entry:
     def kind(self):
         """The type, from the name: the content is only read for a preview."""
         if self.folder:
-            return "Dossier"
+            return tr("Dossier")
         kind = filetypes.kind_of(self.parts[-1] if self.parts else "")
         suffix = os.path.splitext(self.name)[1].lower()
-        label = filetypes.KINDS[kind][0] if kind else "Fichier"
+        label = filetypes.KINDS[kind][0] if kind else tr("Fichier")
         return f"{label} ({suffix})" if suffix and kind != filetypes.PDF else label
 
 
@@ -91,26 +92,26 @@ def split(name):
     (None, why). Backslashes count as separators everywhere."""
     path = name.replace("\\", "/")
     if path.startswith("/"):
-        return None, "chemin absolu"
+        return None, tr("chemin absolu")
     if re.match(r"[A-Za-z]:", path):
-        return None, "chemin avec une lettre de lecteur"
+        return None, tr("chemin avec une lettre de lecteur")
     parts = path[:-1].split("/") if path.endswith("/") else path.split("/")
     parts = [x for x in parts if x != "."]
     if not parts or "" in parts:
-        return None, "nom vide"
+        return None, tr("nom vide")
     if ".." in parts:
-        return None, "chemin qui sort du dossier (..)"
+        return None, tr("chemin qui sort du dossier (..)")
     if len(parts) > MAX_DEPTH:
-        return None, "trop de dossiers imbriqués"
+        return None, tr("trop de dossiers imbriqués")
     for part in parts:
         if FORBIDDEN.search(part):
-            return None, "caractère interdit dans le nom"
+            return None, tr("caractère interdit dans le nom")
         if part.endswith((".", " ")):
-            return None, "nom terminé par un point ou une espace"
+            return None, tr("nom terminé par un point ou une espace")
         if part.split(".")[0].rstrip().casefold() in RESERVED:
-            return None, "nom réservé par Windows"
+            return None, tr("nom réservé par Windows")
         if len(part) > MAX_NAME:
-            return None, "nom trop long"
+            return None, tr("nom trop long")
     return tuple(parts), None
 
 
@@ -125,22 +126,22 @@ def open_zip(path):
     try:
         info = os.stat(path)
         if getattr(info, "st_file_attributes", 0) & filetypes.ONLINE_ONLY:
-            raise ArchiveError("Archive en ligne seulement : ouvre-la d’abord pour la télécharger.")
+            raise ArchiveError(tr("Archive en ligne seulement : ouvre-la d’abord pour la télécharger."))
         if not stat.S_ISREG(info.st_mode):
-            raise ArchiveError("Ce n’est pas un fichier.")
+            raise ArchiveError(tr("Ce n’est pas un fichier."))
         with open(path, "rb") as file:
             end = zipfile._EndRecData(file)  # the reading zipfile itself relies on
         if not end:
-            raise ArchiveError("Ce fichier n’est pas une archive ZIP lisible (endommagée ou incomplète).")
+            raise ArchiveError(tr("Ce fichier n’est pas une archive ZIP lisible (endommagée ou incomplète)."))
         if end[zipfile._ECD_SIZE] > MAX_DIRECTORY or end[zipfile._ECD_ENTRIES_TOTAL] > MAX_ENTRIES:
             raise too_many()
         archive = zipfile.ZipFile(path)
     except ArchiveError:
         raise
     except OSError as error:
-        raise ArchiveError(f"Impossible de lire l’archive : {error.strerror or error}") from error
+        raise ArchiveError(tr("Impossible de lire l’archive : {0}").format(error.strerror or error)) from error
     except Exception as error:  # a hostile file can make the parser raise almost anything
-        raise ArchiveError(f"Archive ZIP endommagée ou non prise en charge : {error}") from error
+        raise ArchiveError(tr("Archive ZIP endommagée ou non prise en charge : {0}").format(error)) from error
     if len(archive.infolist()) > MAX_ENTRIES:
         archive.close()
         raise too_many()
@@ -148,8 +149,8 @@ def open_zip(path):
 
 
 def too_many():
-    return ArchiveError(f"Archive trop grande pour être parcourue (plus de {MAX_ENTRIES} éléments). "
-                        "Ouvre-la avec une application externe.")
+    return ArchiveError(tr("Archive trop grande pour être parcourue (plus de {0} éléments). Ouvre-la avec une "
+            "application externe.").format(MAX_ENTRIES))
 
 
 class Listing:
@@ -159,7 +160,7 @@ class Listing:
         try:
             self.signature = signature(path)
         except OSError as error:
-            raise ArchiveError(f"Impossible de lire l’archive : {error.strerror or error}") from error
+            raise ArchiveError(tr("Impossible de lire l’archive : {0}").format(error.strerror or error)) from error
         with open_zip(path) as archive:
             self.entries = [Entry(n, info) for n, info in enumerate(archive.infolist())]
         self.refused = [x for x in self.entries if x.parts is None]
@@ -178,12 +179,12 @@ class Listing:
             if not entry.folder:
                 if entry.parts in self.entry_of:  # the last one wins, as in most tools
                     self.refused.append(self.entry_of[entry.parts])
-                    self.entry_of[entry.parts].problem = "nom en double dans l’archive"
+                    self.entry_of[entry.parts].problem = tr("nom en double dans l’archive")
                     self.entry_of[entry.parts].parts = None
                 self.entry_of[entry.parts] = entry
         for parts in [x for x in self.entry_of if x in self.folders]:  # a file and a folder of one name
             entry = self.entry_of.pop(parts)
-            entry.problem, entry.parts = "même nom qu’un dossier de l’archive", None
+            entry.problem, entry.parts = tr("même nom qu’un dossier de l’archive"), None
             self.refused.append(entry)
 
     @property
@@ -206,7 +207,7 @@ class Listing:
         except OSError:
             same = False
         if not same:
-            raise ArchiveError("L’archive a été modifiée ou supprimée : ferme cette fenêtre et ouvre-la de nouveau.")
+            raise ArchiveError(tr("L’archive a été modifiée ou supprimée : ferme cette fenêtre et ouvre-la de nouveau."))
 
 
 def stream(archive, entry, write, limit=None, step=None):
@@ -231,9 +232,9 @@ def stream(archive, entry, write, limit=None, step=None):
     except (ArchiveError, Cancelled, OSError):
         raise
     except Exception as error:  # BadZipFile, zlib.error, EOFError…
-        raise ArchiveError(f"Contenu endommagé : {error}") from error
+        raise ArchiveError(tr("Contenu endommagé : {0}").format(error)) from error
     if done != wanted:
-        raise ArchiveError("Contenu incomplet : l’archive est endommagée.")
+        raise ArchiveError(tr("Contenu incomplet : l’archive est endommagée."))
     return done
 
 
@@ -248,7 +249,7 @@ def read(listing, entry, limit=None, step=None):
 
 # --- extraction ---------------------------------------------------------------------------
 
-NEW, EXISTS, REFUSED = "nouveau", "existe déjà", "refusé"
+NEW, EXISTS, REFUSED = "nouveau", tr("existe déjà"), tr("refusé")
 
 
 class Item:
@@ -280,13 +281,13 @@ def blocked(root, parts, folder=False):
     for n, part in enumerate(parts):
         current = os.path.join(current, part)
         if os.path.normcase(os.path.realpath(current)) != os.path.normcase(current):
-            return "un lien ou un raccourci de dossier se trouve sur le chemin"
+            return tr("un lien ou un raccourci de dossier se trouve sur le chemin")
         last = n == len(parts) - 1
         if os.path.lexists(current):
             if (not last or folder) and not os.path.isdir(current):
-                return "un fichier porte le nom d’un dossier à créer"
+                return tr("un fichier porte le nom d’un dossier à créer")
             if last and not folder and not os.path.isfile(current):
-                return "un dossier porte déjà ce nom"
+                return tr("un dossier porte déjà ce nom")
     return None
 
 
@@ -294,29 +295,29 @@ def plan(listing, chosen, destination):
     """chosen: parts of the files and folders picked, () for everything."""
     listing.check_unchanged()
     if not os.path.isdir(destination):
-        raise ArchiveError("Le dossier de destination n’existe plus.")
+        raise ArchiveError(tr("Le dossier de destination n’existe plus."))
     root = os.path.realpath(destination)
     files, empty = listing.under(chosen)
     refused = listing.refused if () in set(chosen) else []
     if len(files) + len(empty) > MAX_FILES:
-        raise ArchiveError(f"Trop d’éléments à extraire d’un coup (plus de {MAX_FILES}). Choisis des sous-dossiers.")
+        raise ArchiveError(tr("Trop d’éléments à extraire d’un coup (plus de {0}). Choisis des sous-dossiers.").format(MAX_FILES))
     items, taken = [], set()
     for entry, parts in [(x, x.parts) for x in files] + [(None, x) for x in empty]:
         target = Path(root, *parts)
         same = os.path.normcase(str(target)).casefold()
         why = entry.problem if entry else None
         if not why and same in taken:
-            why = "autre élément de même nom (majuscules mises à part)"
+            why = tr("autre élément de même nom (majuscules mises à part)")
         why = why or blocked(root, parts, entry is None)
         if not why and entry and os.path.exists(target) and os.path.samefile(target, listing.path):
-            why = "c’est l’archive elle-même"
+            why = tr("c’est l’archive elle-même")
         taken.add(same)
         state = REFUSED if why else EXISTS if entry and os.path.exists(target) else NEW
         items.append(Item(entry, parts, target, state, why or ""))
     items += [Item(x, None, None, REFUSED, x.problem) for x in refused]
     found = Plan(listing, root, items)
     if found.total > MAX_TOTAL:
-        raise ArchiveError(f"Le contenu choisi dépasse {MAX_TOTAL // 1024 ** 3} Go une fois décompressé.")
+        raise ArchiveError(tr("Le contenu choisi dépasse {0} Go une fois décompressé.").format(MAX_TOTAL // 1024 ** 3))
     return found
 
 
@@ -376,7 +377,7 @@ def write_file(archive, item, replace, zone, step):
         if replace:
             os.replace(temp, item.target)
         elif os.path.lexists(item.target):
-            raise ArchiveError("Ce fichier est apparu depuis l’aperçu : il n’a pas été remplacé.")
+            raise ArchiveError(tr("Ce fichier est apparu depuis l’aperçu : il n’a pas été remplacé."))
         else:
             os.rename(temp, item.target)
     finally:
@@ -397,7 +398,7 @@ def extract(found, overwrite=False, step=None):
             raise Cancelled
     found.listing.check_unchanged()
     if total > shutil.disk_usage(found.root).free:
-        raise ArchiveError("Pas assez d’espace libre dans le dossier de destination.")
+        raise ArchiveError(tr("Pas assez d’espace libre dans le dossier de destination."))
     zone = origin(found.listing.path)
     with open_zip(found.listing.path) as archive:
         try:

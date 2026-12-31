@@ -14,8 +14,9 @@ from .config import CFG
 from .indexing import file_text, needle_spans
 from .paths import norm
 from .windows import allow_foreground
+from .i18n import tr
 
-TITLE = "Ouverture"
+TITLE = tr("Ouverture")
 
 
 def store():
@@ -51,9 +52,9 @@ def runs_when_opened(extension):
 
 def system_label(extension):
     if runs_when_opened(extension):
-        return "Par défaut : ouvrir le dossier (le système exécuterait ce script)"
+        return tr("Par défaut : ouvrir le dossier (le système exécuterait ce script)")
     name = routes.system_default_name(extension)
-    return f"Application par défaut de l’ordinateur ({name})" if name else "Application par défaut de l’ordinateur"
+    return tr("Application par défaut de l’ordinateur ({0})").format(name) if name else tr("Application par défaut de l’ordinateur")
 
 
 def kind_label(extension):
@@ -72,14 +73,13 @@ class RouteDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(14, 14, 14, 14)
         layout.setSpacing(10)
-        layout.addWidget(QLabel(f"Avec quelle application ouvrir les fichiers {names} "
-                                f"({kind_label(self.extensions[0])}) ?", wordWrap=True, textFormat=Qt.PlainText))
+        layout.addWidget(QLabel(tr("Avec quelle application ouvrir les fichiers {0} ({1}) ?").format(names, kind_label(self.extensions[0])), wordWrap=True, textFormat=Qt.PlainText))
 
         self.apps = QListWidget()
         self.add_choice(system_label(self.extensions[0]), dict(routes.SYSTEM))
         for name, route in routes.detect_apps(self.extensions[0]):
             self.add_choice(name, route)
-        self.other = self.add_choice("Autre programme…", None)
+        self.other = self.add_choice(tr("Autre programme…"), None)
         layout.addWidget(self.apps)
 
         self.advanced = QWidget()
@@ -87,32 +87,32 @@ class RouteDialog(QDialog):
         form.setContentsMargins(0, 0, 0, 0)
         row = QHBoxLayout()
         self.program = QLineEdit()
-        browse = QPushButton("Parcourir…", autoDefault=False)
+        browse = QPushButton(tr("Parcourir…"), autoDefault=False)
         browse.clicked.connect(self.browse)
         row.addWidget(self.program)
         row.addWidget(browse)
-        form.addRow("Programme", row)
+        form.addRow(tr("Programme"), row)
         self.args, self.project_args = QPlainTextEdit(), QPlainTextEdit()
         for box in (self.args, self.project_args):
             box.setMaximumHeight(70)
-        form.addRow("Arguments du fichier", self.args)
-        form.addRow("Arguments du projet", self.project_args)
+        form.addRow(tr("Arguments du fichier"), self.args)
+        form.addRow(tr("Arguments du projet"), self.project_args)
         self.mode = QComboBox()
-        for text, value in (("Demander", "ask"), ("Seulement le fichier", "file"), ("Le projet", "project")):
+        for text, value in ((tr("Demander"), "ask"), (tr("Seulement le fichier"), "file"), (tr("Le projet"), "project")):
             self.mode.addItem(text, value)
-        form.addRow("Fichier de code dans un projet", self.mode)
-        form.addRow(QLabel("Un argument par ligne. Variables : {file}, {project_root} (le dossier du fichier s’il "
-                           "n’y a pas de projet), {line}. Sans arguments du projet, seul le fichier est proposé.",
+        form.addRow(tr("Fichier de code dans un projet"), self.mode)
+        form.addRow(QLabel(tr("Un argument par ligne. Variables : {file}, {project_root} (le dossier du fichier s’il "
+                           "n’y a pas de projet), {line}. Sans arguments du projet, seul le fichier est proposé."),
                            wordWrap=True, textFormat=Qt.PlainText))
         layout.addWidget(self.advanced)
-        more = QPushButton("Options avancées", checkable=True, autoDefault=False)
+        more = QPushButton(tr("Options avancées"), checkable=True, autoDefault=False)
         more.toggled.connect(self.advanced.setVisible)
         layout.addWidget(more)
 
-        self.remember = QCheckBox("Retenir ce choix (modifiable dans Paramètres › Ouverture)")
+        self.remember = QCheckBox(tr("Retenir ce choix (modifiable dans Paramètres › Ouverture)"))
         self.remember.setChecked(not once)
         if once:  # "Open with…": a single time unless asked
-            self.remember.setText("Toujours utiliser ce choix pour ce format")
+            self.remember.setText(tr("Toujours utiliser ce choix pour ce format"))
         self.remember.setVisible(asking)
         layout.addWidget(self.remember)
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
@@ -152,7 +152,7 @@ class RouteDialog(QDialog):
         self.mode.setCurrentIndex(self.mode.findData(route["project"]))
 
     def browse(self):
-        path = QFileDialog.getOpenFileName(self, "Choisir un programme")[0]
+        path = QFileDialog.getOpenFileName(self, tr("Choisir un programme"))[0]
         if path:
             self.apps.setCurrentItem(self.other)
             self.program.setText(os.path.normpath(path))
@@ -162,7 +162,7 @@ class RouteDialog(QDialog):
         program = self.program.text().strip()
         if not program:
             if self.apps.currentItem() is self.other:
-                raise routes.LaunchError("Choisis un programme.")
+                raise routes.LaunchError(tr("Choisis un programme."))
             return dict(routes.SYSTEM)
         args = [x for x in self.args.toPlainText().splitlines() if x.strip()] or ["{file}"]
         project_args = [x for x in self.project_args.toPlainText().splitlines() if x.strip()]
@@ -201,9 +201,9 @@ def ask_scope(parent, path, root):
     box = QMessageBox(parent)
     box.setWindowTitle(TITLE)
     box.setTextFormat(Qt.PlainText)
-    box.setText(f"« {path.name} » fait partie du projet « {root.name} ».\n{root}")
-    project = box.addButton("Ouvrir le projet", QMessageBox.AcceptRole)
-    single = box.addButton("Seulement ce fichier", QMessageBox.AcceptRole)
+    box.setText(tr("« {0} » fait partie du projet « {1} ».\n{2}").format(path.name, root.name, root))
+    project = box.addButton(tr("Ouvrir le projet"), QMessageBox.AcceptRole)
+    single = box.addButton(tr("Seulement ce fichier"), QMessageBox.AcceptRole)
     box.addButton(QMessageBox.Cancel)
     box.exec()
     clicked = box.clickedButton()
@@ -215,7 +215,7 @@ def report(parent, extension, message):
     """An application could not be started: say why and offer to change the choice."""
     box = QMessageBox(QMessageBox.Warning, TITLE, message, QMessageBox.Close, parent)
     box.setTextFormat(Qt.PlainText)
-    change = box.addButton("Changer d’application…", QMessageBox.ActionRole) if modes.visible("routing") else None
+    change = box.addButton(tr("Changer d’application…"), QMessageBox.ActionRole) if modes.visible("routing") else None
     box.exec()
     if change and box.clickedButton() is change:
         result = choose(parent, [extension], load().get(extension))
@@ -229,7 +229,7 @@ def watch(parent, extension, process, program):
     def check():
         code = process.poll()
         if code not in (None, 0):
-            report(parent, extension, f"Le programme s’est arrêté avec une erreur (code {code}) :\n{program}")
+            report(parent, extension, tr("Le programme s’est arrêté avec une erreur (code {0}) :\n{1}").format(code, program))
     QTimer.singleShot(2000, parent, check)
 
 
@@ -262,7 +262,7 @@ def launch_route(library, doc, path, route, needles=(), scope=None, line=None):
     None to follow the route. Without a line, the first one matching the search is used."""
     extension = path.suffix.lower()
     if not path.is_file():
-        return QMessageBox.warning(library, TITLE, f"Ce fichier n’existe plus :\n{path}")
+        return QMessageBox.warning(library, TITLE, tr("Ce fichier n’existe plus :\n{0}").format(path))
     root, use_project = None, False
     if doc["kind"] == "code":
         root = routes.find_project_root(path, library.lib, Path.home(), [doc["source"]] if doc.get("source") else [])
@@ -286,24 +286,24 @@ def launch_route(library, doc, path, route, needles=(), scope=None, line=None):
 def edit_routes(library, parent):
     """The Settings editor: every format and the application that opens it."""
     dialog = QDialog(parent)
-    dialog.setWindowTitle("Applications par format")
+    dialog.setWindowTitle(tr("Applications par format"))
     dialog.resize(620, 520)
     layout = QVBoxLayout(dialog)
     layout.setContentsMargins(14, 14, 14, 14)
     layout.setSpacing(10)
-    layout.addWidget(QLabel("Sélectionne un ou plusieurs formats. Les PDF suivent le réglage « Ouvrir les documents ».",
+    layout.addWidget(QLabel(tr("Sélectionne un ou plusieurs formats. Les PDF suivent le réglage « Ouvrir les documents »."),
                             wordWrap=True))
     listed = QTreeWidget(selectionMode=QAbstractItemView.ExtendedSelection, rootIsDecorated=False)
-    listed.setHeaderLabels(["Format", "Langage ou type", "Application"])
+    listed.setHeaderLabels([tr("Format"), tr("Langage ou type"), tr("Application")])
     layout.addWidget(listed)
     present = {Path(d["path"]).suffix.lower() for d in library.docs if routes.routable(d["path"], d["kind"])}
     added = set()
 
     def described(extension, route):
         if route is None:
-            return "Demander" if CFG["ask_app"] else "Par défaut de l’ordinateur"
+            return tr("Demander") if CFG["ask_app"] else tr("Par défaut de l’ordinateur")
         if not route["program"]:
-            return "Dossier du fichier" if runs_when_opened(extension) else "Par défaut de l’ordinateur"
+            return tr("Dossier du fichier") if runs_when_opened(extension) else tr("Par défaut de l’ordinateur")
         return Path(route["program"]).stem
 
     def fill():
@@ -333,17 +333,17 @@ def edit_routes(library, parent):
         fill()
 
     def add():
-        text, ok = QInputDialog.getText(dialog, "Ajouter un format", "Extension (par exemple .blend) :")
+        text, ok = QInputDialog.getText(dialog, tr("Ajouter un format"), tr("Extension (par exemple .blend) :"))
         extension = "." + text.strip().lower().lstrip(".")
         if ok and len(extension) > 1:
             if not routes.routable("x" + extension, filetypes.EXTENSIONS.get(extension, "other")):
-                return QMessageBox.information(dialog, TITLE, f"{extension} garde l’ouverture par défaut.")
+                return QMessageBox.information(dialog, TITLE, tr("{0} garde l’ouverture par défaut.").format(extension))
             added.add(extension)
             fill()
     listed.itemDoubleClicked.connect(change)
     row = QHBoxLayout()
-    for text, action in (("Choisir l’application…", change), ("Oublier le choix", forget), ("Ajouter un format…", add),
-                         ("Fermer", dialog.accept)):
+    for text, action in ((tr("Choisir l’application…"), change), (tr("Oublier le choix"), forget), (tr("Ajouter un format…"), add),
+                         (tr("Fermer"), dialog.accept)):
         button = QPushButton(text, autoDefault=False)
         button.clicked.connect(lambda _, a=action: a())
         row.addWidget(button)

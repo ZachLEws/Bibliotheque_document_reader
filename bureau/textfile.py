@@ -18,13 +18,14 @@ from pathlib import Path
 
 from . import filetypes, highlight
 from .indexing import PACKED, PLAIN
+from .i18n import tr
 
 EDIT_LIMIT = 2 * 1024 ** 2  # bytes: a larger file is for a real editor
 KEPT = 10  # backup copies of one file
 NEWLINE = re.compile(r"\r\n|\r|\n")
 NAMES = frozenset((*filetypes.MANIFESTS, *filetypes.READMES, *highlight.BY_NAME))
 NEWLINE_NAMES = {"\r\n": "CRLF (Windows)", "\n": "LF", "\r": "CR"}
-ENCODING_NAMES = {"utf-8": "UTF-8", "utf-8-sig": "UTF-8 avec BOM", "utf-16-le": "UTF-16 LE",
+ENCODING_NAMES = {"utf-8": "UTF-8", "utf-8-sig": tr("UTF-8 avec BOM"), "utf-16-le": "UTF-16 LE",
                   "utf-16-be": "UTF-16 BE", "cp1252": "Windows-1252"}
 BOMS = {"utf-8-sig": codecs.BOM_UTF8, "utf-16-le": codecs.BOM_UTF16_LE, "utf-16-be": codecs.BOM_UTF16_BE}
 
@@ -88,14 +89,14 @@ class TextFile:
 def decode(data):
     """(text, encoding), only if writing the text back gives the same bytes."""
     if data.startswith((codecs.BOM_UTF32_LE, codecs.BOM_UTF32_BE)):
-        raise NotEditable("L’encodage UTF-32 n’est pas pris en charge.")
+        raise NotEditable(tr("L’encodage UTF-32 n’est pas pris en charge."))
     for encoding, bom in BOMS.items():
         if data.startswith(bom):
             tries, body = [encoding], data[len(bom):]
             break
     else:
         if b"\0" in data:
-            raise NotEditable("Ce fichier semble binaire.")
+            raise NotEditable(tr("Ce fichier semble binaire."))
         tries, body = ["utf-8", "cp1252"], data
     for encoding in tries:
         try:
@@ -105,7 +106,7 @@ def decode(data):
             continue
         if text.encode(codec) == body:
             return text, encoding
-    raise NotEditable("L’encodage de ce fichier n’est pas reconnu : le modifier risquerait de l’abîmer.")
+    raise NotEditable(tr("L’encodage de ce fichier n’est pas reconnu : le modifier risquerait de l’abîmer."))
 
 
 def read_bytes(path):
@@ -121,17 +122,17 @@ def load(path):
     try:
         info = os.stat(path)
         if not stat.S_ISREG(info.st_mode):
-            raise NotEditable("Ce n’est pas un fichier.")
+            raise NotEditable(tr("Ce n’est pas un fichier."))
         if getattr(info, "st_file_attributes", 0) & filetypes.ONLINE_ONLY:
-            raise NotEditable("Ce fichier est en ligne seulement : ouvre-le d’abord pour le télécharger.")
+            raise NotEditable(tr("Ce fichier est en ligne seulement : ouvre-le d’abord pour le télécharger."))
         if info.st_size > EDIT_LIMIT:
-            raise NotEditable(f"Ce fichier dépasse {EDIT_LIMIT // 1024 ** 2} Mo : modifie-le avec une application externe.")
+            raise NotEditable(tr("Ce fichier dépasse {0} Mo : modifie-le avec une application externe.").format(EDIT_LIMIT // 1024 ** 2))
         data = path.read_bytes()
     except OSError as error:
-        raise NotEditable(f"Lecture impossible.\n{error}") from error
+        raise NotEditable(tr("Lecture impossible.\n{0}").format(error)) from error
     text, encoding = decode(data)
     if "\u2028" in text or "\u2029" in text:
-        raise NotEditable("Ce fichier contient des séparateurs de ligne Unicode que l’éditeur ne sait pas conserver.")
+        raise NotEditable(tr("Ce fichier contient des séparateurs de ligne Unicode que l’éditeur ne sait pas conserver."))
     endings = NEWLINE.findall(text)
     newline = max(dict.fromkeys(endings), key=endings.count) if endings else os.linesep
     lines = None
@@ -156,7 +157,7 @@ def write_atomic(path, data):
     """Readers see the old content or the new one, never a part of it. A link stays a link."""
     target = Path(os.path.realpath(path))
     if target.exists() and not os.access(target, os.W_OK):
-        raise PermissionError(f"Fichier en lecture seule : {target}")
+        raise PermissionError(tr("Fichier en lecture seule : {0}").format(target))
     handle, temp = tempfile.mkstemp(prefix=".bibliotheque-", suffix=".tmp", dir=target.parent)
     try:
         with os.fdopen(handle, "wb") as file:

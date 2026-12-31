@@ -5,6 +5,7 @@ from . import editor, formulas, sheets, textfile
 from ._qt import (QAbstractItemDelegate, QAbstractItemView, QAbstractTableModel, QApplication, QColor, QHBoxLayout,
                   QKeySequence, QLabel, QLineEdit, QMessageBox, QModelIndex, QPushButton, QStyledItemDelegate, QTabBar,
                   QTableView, QVBoxLayout, Qt)
+from .i18n import tr
 
 HISTORY, HISTORY_BYTES = 100, 100 * 1024 ** 2
 SPARE_ROWS, SPARE_COLUMNS = 20, 5  # empty ones shown around the data, to type in
@@ -31,7 +32,7 @@ class Cells(QAbstractTableModel):
             if at in sheet.locked:
                 return sheet.locked[at]
             if sheet.results.get(at):
-                return f"Dernier résultat calculé : {sheet.results[at]}"
+                return tr("Dernier résultat calculé : {0}").format(sheet.results[at])
 
     def headerData(self, section, orientation, role=Qt.DisplayRole):
         if role == Qt.DisplayRole:
@@ -97,17 +98,17 @@ class SheetView(editor.DataView):
         layout.setSpacing(6)
         row = QHBoxLayout()
         self.buttons = {}
-        for key, label, run in (("row_above", "+ Ligne au-dessus", lambda: self.insert(0, False)),
-                                ("row_below", "+ Ligne au-dessous", lambda: self.insert(0, True)),
-                                ("rows_out", "Supprimer les lignes", lambda: self.remove(0)),
-                                ("column_left", "+ Colonne à gauche", lambda: self.insert(1, False)),
-                                ("column_right", "+ Colonne à droite", lambda: self.insert(1, True)),
-                                ("columns_out", "Supprimer les colonnes", lambda: self.remove(1))):
+        for key, label, run in (("row_above", tr("+ Ligne au-dessus"), lambda: self.insert(0, False)),
+                                ("row_below", tr("+ Ligne au-dessous"), lambda: self.insert(0, True)),
+                                ("rows_out", tr("Supprimer les lignes"), lambda: self.remove(0)),
+                                ("column_left", tr("+ Colonne à gauche"), lambda: self.insert(1, False)),
+                                ("column_right", tr("+ Colonne à droite"), lambda: self.insert(1, True)),
+                                ("columns_out", tr("Supprimer les colonnes"), lambda: self.remove(1))):
             button = self.buttons[key] = QPushButton(label, autoDefault=False)
             button.clicked.connect(lambda _, a=run: a())
             row.addWidget(button)
         row.addStretch()
-        self.field = QLineEdit(placeholderText="Rechercher", clearButtonEnabled=True)
+        self.field = QLineEdit(placeholderText=tr("Rechercher"), clearButtonEnabled=True)
         self.field.returnPressed.connect(self.find_next)
         row.addWidget(self.field)
         layout.addLayout(row)
@@ -174,7 +175,7 @@ class SheetView(editor.DataView):
         if chosen:
             at = max(chosen) + 1 if after else min(chosen)
             if at >= self.sheet.size()[axis]:
-                return self.refused("Il y a déjà des cellules vides à cet endroit : saisis directement la valeur.")
+                return self.refused(tr("Il y a déjà des cellules vides à cet endroit : saisis directement la valeur."))
             count = max(chosen) - min(chosen) + 1
             self.apply(lambda book: book.reshape(max(0, self.tabs.currentIndex()), axis, at, count))
 
@@ -212,7 +213,7 @@ class SheetView(editor.DataView):
         wanted, current = self.field.text().casefold(), self.table.currentIndex()
         found = sorted(at for at, value in self.sheet.cells.items() if wanted and wanted in value.casefold())
         if not found:
-            return self.refused("Aucun résultat dans cette feuille.")
+            return self.refused(tr("Aucun résultat dans cette feuille."))
         after = [at for at in found if at > (current.row(), current.column())]
         index = self.model.index(*(after or found)[0])
         self.table.setCurrentIndex(index)
@@ -236,9 +237,8 @@ class SheetEditor(editor.DataEditor):
     def about(self):
         kind = self.path.suffix[1:].upper()
         if self.file.book.formulas:
-            return (f"{kind} · les formules s’affichent à la place de leur résultat, recalculé à la prochaine "
-                    "ouverture dans un tableur. Ce que la grille ne montre pas est conservé.")
+            return (tr("{0} · les formules s’affichent à la place de leur résultat, recalculé à la prochaine "
+                    "ouverture dans un tableur. Ce que la grille ne montre pas est conservé.").format(kind))
         book = self.file.book
         separator = {"\t": "tabulation"}.get(book.delimiter, f"« {book.delimiter} »")
-        return (f"{kind} · {textfile.ENCODING_NAMES[book.encoding]} · {textfile.NEWLINE_NAMES[book.newline]} · "
-                f"séparateur : {separator}")
+        return (tr("{0} · {1} · {2} · séparateur : {3}").format(kind, textfile.ENCODING_NAMES[book.encoding], textfile.NEWLINE_NAMES[book.newline], separator))

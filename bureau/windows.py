@@ -7,6 +7,8 @@ from PySide6.QtCore import QByteArray
 
 from .config import keys
 from ._qt import QDialog, QKeySequence, QShortcut, QVBoxLayout, Qt
+from .i18n import tr
+from .access import unless_button
 
 
 def bring_to_front(window):
@@ -65,13 +67,13 @@ class PreviewWindow(QDialog):
         super().__init__(None)
         self.library = library
         self.setWindowFlags(Qt.Window)
-        self.setWindowTitle("Aperçu")
+        self.setWindowTitle(tr("Aperçu"))
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         if not restore_geometry(library.settings, self, "preview_geometry"):
             self.resize(520, 800)
         QShortcut(keys("close"), self, self.reject)
-        QShortcut(QKeySequence(Qt.Key_Space), self, self.quick_preview)
+        QShortcut(QKeySequence(Qt.Key_Space), self, unless_button(self.quick_preview))
 
     def quick_preview(self):
         from . import actions  # actions imports this module

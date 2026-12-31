@@ -13,11 +13,12 @@ from . import filetypes
 from .richdoc import BREAK, spliced
 from .sheets import Workbook, repacked
 from .textfile import NotEditable
+from .i18n import tr
 
 SUFFIXES = (".pptx", ".odp")
 LEGACY = (".ppt", ".pps")  # binary formats: cannot be rewritten safely
 FILE_LIMIT, SLIDES = 60 * 1024 ** 2, 300
-FIELD = "Ce champ (numéro, date…) est protégé : il est conservé tel quel."
+FIELD = tr("Ce champ (numéro, date…) est protégé : il est conservé tel quel.")
 
 
 def editable(path):
@@ -58,7 +59,7 @@ class Slide:
     @property
     def title(self):
         return next((box.text.split("\n")[0].replace(BREAK, " ") for box in self.boxes
-                     if box.text.strip() and box.label != "Notes du présentateur"), "(sans texte)")
+                     if box.text.strip() and box.label != tr("Notes du présentateur")), tr("(sans texte)"))
 
 
 class Deck:
@@ -186,7 +187,7 @@ class Deck:
         except NotEditable:
             found = None
         if found != expected:
-            raise NotEditable("Ce changement ne peut pas être écrit sans abîmer la présentation : il n’est pas fait.")
+            raise NotEditable(tr("Ce changement ne peut pas être écrit sans abîmer la présentation : il n’est pas fait."))
         return data
 
 
@@ -195,17 +196,17 @@ def parse(suffix, data):
     from .pptx_format import Pptx
     kind = {".pptx": Pptx, ".odp": Odp}.get(suffix.lower())
     if kind is None:
-        raise NotEditable("Ce format n’est pas modifiable ici.")
+        raise NotEditable(tr("Ce format n’est pas modifiable ici."))
     try:
         deck = kind(data)
     except NotEditable:
         raise
     except (ValueError, KeyError, IndexError, AttributeError, TypeError, RecursionError) as error:
-        raise NotEditable("La structure de cette présentation n’est pas reconnue.") from error
+        raise NotEditable(tr("La structure de cette présentation n’est pas reconnue.")) from error
     if len(deck.slides) > SLIDES:
-        raise NotEditable("Cette présentation a trop de diapositives pour être modifiée ici.")
+        raise NotEditable(tr("Cette présentation a trop de diapositives pour être modifiée ici."))
     if not deck.slides:
-        raise NotEditable("Cette présentation n’a pas de diapositive.")
+        raise NotEditable(tr("Cette présentation n’a pas de diapositive."))
     return deck
 
 
@@ -214,12 +215,12 @@ def load(path):
     try:
         info = os.stat(path)
         if not stat.S_ISREG(info.st_mode):
-            raise NotEditable("Ce n’est pas un fichier.")
+            raise NotEditable(tr("Ce n’est pas un fichier."))
         if getattr(info, "st_file_attributes", 0) & filetypes.ONLINE_ONLY:
-            raise NotEditable("Ce fichier est en ligne seulement : ouvre-le d’abord pour le télécharger.")
+            raise NotEditable(tr("Ce fichier est en ligne seulement : ouvre-le d’abord pour le télécharger."))
         if info.st_size > FILE_LIMIT:
-            raise NotEditable(f"Cette présentation dépasse {FILE_LIMIT // 1024 ** 2} Mo.")
+            raise NotEditable(tr("Cette présentation dépasse {0} Mo.").format(FILE_LIMIT // 1024 ** 2))
         data = path.read_bytes()
     except OSError as error:
-        raise NotEditable(f"Lecture impossible.\n{error}") from error
+        raise NotEditable(tr("Lecture impossible.\n{0}").format(error)) from error
     return Workbook(path, data, parse(path.suffix, data))

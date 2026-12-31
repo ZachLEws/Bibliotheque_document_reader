@@ -18,6 +18,8 @@ from .printing import page_image
 from ._qt import (QAbstractItemView, QColor, QDialog, QHBoxLayout, QImage, QImageReader, QKeySequence, QLabel, QPainter, QPen, QRectF, QTimer,
                   QPixmap, QPushButton, QScrollArea, QShortcut, QSize, QSplitter, QStackedWidget, QTableWidget, QTableWidgetItem, QTabWidget,
                   QTextBrowser, QTextCursor, QTextDocument, QVBoxLayout, QWidget, Qt)
+from .i18n import tr
+from .access import unless_button
 
 TABLES = frozenset((".csv", ".tsv"))
 ROWS, COLUMNS, PAGES, SIDE = 500, 50, 10, 4000
@@ -26,25 +28,25 @@ ROWS, COLUMNS, PAGES, SIDE = 500, 50, 10, 4000
 def details(doc):
     """Where the entry is, when it changed and what was noted about it."""
     path = Path(doc["path"])
-    lines = [f"Emplacement : {path}"]
+    lines = [tr("Emplacement : {0}").format(path)]
     try:
         info = os.stat(path)
-        lines.append(f"Modifié le {datetime.fromtimestamp(info.st_mtime):%Y-%m-%d à %H:%M}")
+        lines.append(tr("Modifié le {0:%Y-%m-%d à %H:%M}").format(datetime.fromtimestamp(info.st_mtime)))
         if doc["kind"] != filetypes.PROJECT:
             size = info.st_size
-            lines[-1] += " · " + (f"{size / 1024 ** 2:.1f} Mo" if size >= 1024 ** 2 else f"{max(1, round(size / 1024))} Ko")
+            lines[-1] += " · " + (tr("{0:.1f} Mo").format(size / 1024 ** 2) if size >= 1024 ** 2 else tr("{0} Ko").format(max(1, round(size / 1024))))
     except OSError:
-        lines.append("Fichier introuvable")
+        lines.append(tr("Fichier introuvable"))
     if doc["kind"] != filetypes.PROJECT and (
             doc["kind"] in (filetypes.PDF, "image") or not (textfile.editable(path) or richdoc.editable(path) or sheets.editable(path)
                                                         or slides.editable(path))):
         lines.append(richdoc.read_only_reason(path))
     if doc.get("language"):
-        lines.append("Langage : " + " · ".join(x for x in (doc["language"], doc["framework"]) if x))
+        lines.append(tr("Langage : ") + " · ".join(x for x in (doc["language"], doc["framework"]) if x))
     if doc.get("tags"):
-        lines.append("Étiquettes : " + ", ".join(doc["tags"]))
+        lines.append(tr("Étiquettes : ") + ", ".join(doc["tags"]))
     if doc.get("notes"):
-        lines.append("Notes : " + doc["notes"])
+        lines.append(tr("Notes : ") + doc["notes"])
     return "\n".join(lines)
 
 
@@ -73,7 +75,7 @@ class Pictures(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         row = QHBoxLayout()
         for text, action in (("−", lambda: self.zoom(self.scale / 1.25)), ("+", lambda: self.zoom(self.scale * 1.25)),
-                             ("Ajuster", lambda: self.zoom(self.fit)), ("100 %", lambda: self.zoom(1.0))):
+                             (tr("Ajuster"), lambda: self.zoom(self.fit)), ("100 %", lambda: self.zoom(1.0))):
             button = QPushButton(text, autoDefault=False)
             button.clicked.connect(lambda _, a=action: a())
             row.addWidget(button)
@@ -130,7 +132,7 @@ def picture(path, width, marks=()):
         reader.setScaledSize(size.scaled(SIDE, SIDE, Qt.KeepAspectRatio))
     image = reader.read()
     if image.isNull():
-        return message("Aperçu impossible pour cette image.")
+        return message(tr("Aperçu impossible pour cette image."))
     if not marks:
         return Pictures([image], width)
     view = Pictures([highlight_regions(image, marks)], width)
@@ -142,7 +144,7 @@ def picture(path, width, marks=()):
         view.area.ensureVisible(left + int((x0 + x1) / 2 * shown.width()),
                                 view.labels[0].y() + int((y0 + y1) / 2 * shown.height()))
     QTimer.singleShot(0, view, show_first)  # once laid out
-    return stack(message("Texte recherché surligné dans l’image."), view)
+    return stack(message(tr("Texte recherché surligné dans l’image.")), view)
 
 
 def pages(path, width):
@@ -151,9 +153,9 @@ def pages(path, width):
         widths = [pdf[n].rect.width for n in range(min(PAGES, total))]
     images = [page_image(path, n, int(72 * max(900, width) / size), False) for n, size in enumerate(widths)]
     if not images:
-        return message("Ce PDF n’a aucune page.")
+        return message(tr("Ce PDF n’a aucune page."))
     view = Pictures(images, width)
-    return view if total <= PAGES else stack(view, message(f"Les {PAGES} premières pages sur {total}."))
+    return view if total <= PAGES else stack(view, message(tr("Les {0} premières pages sur {1}.").format(PAGES, total)))
 
 
 def table(rows, header=None):
@@ -172,7 +174,7 @@ def table(rows, header=None):
         widget.setColumnWidth(c, max(90, min(widget.columnWidth(c) + 24, 320)))
     if len(rows) <= ROWS:
         return widget
-    return stack(widget, message(f"Les {ROWS} premières lignes seulement."))
+    return stack(widget, message(tr("Les {0} premières lignes seulement.").format(ROWS)))
 
 
 def parse_csv(text, suffix):
@@ -193,11 +195,11 @@ def plain(text, language=highlight.TEXT):
 def oversized(widget, path, edit):
     """Say that only the start is shown, and offer to open the whole file. edit(path, line) does it."""
     packed = path.suffix.lower() in EXTRACTED
-    note = message(f"Fichier trop volumineux pour l’aperçu : seuls les {TEXT_LIMIT // 1000} 000 premiers "
-                   "caractères au plus sont affichés.")
+    note = message(tr("Fichier trop volumineux pour l’aperçu : seuls les {0} 000 premiers caractères au plus "
+            "sont affichés.").format(TEXT_LIMIT // 1000))
     if not edit:
         return stack(note, widget)
-    button = QPushButton("Ouvrir le fichier" if packed else "Ouvrir dans l’éditeur", autoDefault=False)
+    button = QPushButton(tr("Ouvrir le fichier") if packed else tr("Ouvrir dans l’éditeur"), autoDefault=False)
 
     def run():
         editor = widget.findChild(codeview.CodeEdit) if not isinstance(widget, codeview.CodeView) else widget.editor
@@ -237,11 +239,11 @@ class MarkdownView(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         row = QHBoxLayout()
         row.addStretch()
-        self.back = QPushButton("Version mise en forme", autoDefault=False)
+        self.back = QPushButton(tr("Version mise en forme"), autoDefault=False)
         self.back.clicked.connect(lambda _: self.show_source(False))
         row.addWidget(self.back)
         self.back.hide()
-        self.outline_button = QPushButton("Plan", autoDefault=False, checkable=True)
+        self.outline_button = QPushButton(tr("Plan"), autoDefault=False, checkable=True)
         row.addWidget(self.outline_button)
         layout.addLayout(row)
         split = QSplitter(Qt.Horizontal, childrenCollapsible=False)
@@ -308,7 +310,7 @@ def text_preview(path, edit=None):
     text = file_text(path)
     truncated = len(text) >= TEXT_LIMIT or path.stat().st_size > TEXT_LIMIT and path.suffix.lower() not in EXTRACTED
     if not text.strip():
-        return message("Fichier vide, binaire ou illisible : aucun texte à afficher.")
+        return message(tr("Fichier vide, binaire ou illisible : aucun texte à afficher."))
     widget = shown_text(path, text, truncated)
     if isinstance(widget, Markdown):
         widget = markdown_outline(widget, text)
@@ -341,7 +343,7 @@ def shown_text(path, text, truncated):
             header = list(dict.fromkeys(k for row in data[:ROWS] for k in row))
             return table([[row.get(k, "") for k in header] for row in data], header)
         if isinstance(data, dict) and data and not any(isinstance(x, (dict, list)) for x in data.values()):
-            return table([list(item) for item in data.items()], ["Clé", "Valeur"])
+            return table([list(item) for item in data.items()], [tr("Clé"), tr("Valeur")])
         return plain(json.dumps(data, ensure_ascii=False, indent=2), "json")
     if suffix in (".md", ".markdown"):
         return Markdown(text)
@@ -362,13 +364,13 @@ def project_preview(folder, edit=None):
         with os.scandir(folder) as listing:
             entries = list(listing)
     except OSError:
-        return message("Dossier illisible.")
+        return message(tr("Dossier illisible."))
     files = {x.name.casefold(): x.path for x in entries if x.is_file(follow_symlinks=False)}
     readme = next((Path(files[name]) for name in filetypes.READMES if name in files), None)
     if readme and readable(readme):
         return text_preview(readme, edit)
     names = sorted((x.name + ("/" if x.is_dir(follow_symlinks=False) else "") for x in entries), key=str.casefold)
-    return stack(message("Aucun README. Contenu du projet :"), plain("\n".join(names[:ROWS])))
+    return stack(message(tr("Aucun README. Contenu du projet :")), plain("\n".join(names[:ROWS])))
 
 
 def readable(path):
@@ -402,18 +404,18 @@ def body(doc, width=700, edit=None, marks=()):
         if kind == filetypes.PROJECT:
             widget = project_preview(path, edit)
         elif not path.is_file():
-            widget = message("Ce fichier n’existe plus.")
+            widget = message(tr("Ce fichier n’existe plus."))
         elif not readable(path):
-            widget = message("Fichier en ligne seulement : ouvre-le pour le télécharger.")
+            widget = message(tr("Fichier en ligne seulement : ouvre-le pour le télécharger."))
         elif how := preview_kind(path, kind):
             if how == "text":
                 widget = text_preview(path, edit)
             else:
                 widget = picture(path, width, marks) if how == "picture" else pages(path, width)
         else:
-            widget = message("Pas d’aperçu intégré pour ce format. Utilise « Ouvrir ».")
+            widget = message(tr("Pas d’aperçu intégré pour ce format. Utilise « Ouvrir »."))
     except Exception as error:  # a damaged file must not stop the window
-        widget = message(f"Aperçu impossible.\n{error}")
+        widget = message(tr("Aperçu impossible.\n{0}").format(error))
     return widget
 
 
@@ -424,7 +426,7 @@ class QuickView(QDialog):
         super().__init__(parent)
         self.setAttribute(Qt.WA_DeleteOnClose)
         self.setWindowFlags(Qt.Window)
-        self.setWindowTitle(f"Aperçu : {doc['title']}")
+        self.setWindowTitle(tr("Aperçu : {0}").format(doc['title']))
         self.resize(QSize(820, 700))
         self.library, self.key, self.doc = library, doc["key"], doc
         layout = QVBoxLayout(self)
@@ -446,15 +448,15 @@ class QuickView(QDialog):
         shown = QPushButton(reveal.title(), autoDefault=False)
         shown.clicked.connect(lambda _: reveal.show(doc["path"], self))
         row.addWidget(shown)
-        for text, action in (("Ouvrir", self.open), ("Fermer", self.close)):
+        for text, action in ((tr("Ouvrir"), self.open), (tr("Fermer"), self.close)):
             button = QPushButton(text, autoDefault=False)
             button.clicked.connect(lambda _, a=action: a())
             row.addWidget(button)
         layout.addLayout(row)
         for key in (QKeySequence(Qt.Key_Space), keys("close")):
-            QShortcut(key, self, self.close)
+            QShortcut(key, self, unless_button(self.close))
         for key in (Qt.Key_Return, Qt.Key_Enter):
-            QShortcut(QKeySequence(key), self, self.open)
+            QShortcut(QKeySequence(key), self, unless_button(self.open))
 
     def open(self):
         i = self.library.number.get(self.key)

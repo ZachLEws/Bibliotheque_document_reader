@@ -4,6 +4,7 @@ import re
 
 from .richdoc import BREAK, PARAGRAPHS, PLAIN, Model, Paragraph, Slot, label, spliced
 from .textfile import NotEditable
+from .i18n import tr
 
 TOKEN = re.compile(rb"(?P<open>\{)|(?P<close>\})|\\(?P<word>[a-zA-Z]+)(?P<number>-?\d+)? ?|\\'(?P<hex>[0-9a-fA-F]{2})"
                    rb"|\\(?P<symbol>[^a-zA-Z'])|(?P<newline>[\r\n]+)|(?P<text>[^\\{}\r\n]+)", re.DOTALL)
@@ -17,9 +18,9 @@ CHARS = {"emdash": "—", "endash": "–", "bullet": "•", "lquote": "‘", "rq
 SYMBOLS = {"{": "{", "}": "}", "\\": "\\", "~": "\u00a0", "_": "\u2011", "-": "\u00ad"}
 CHARSETS = {128: "cp932", 129: "cp949", 134: "cp936", 136: "cp950", 161: "cp1253", 162: "cp1254", 163: "cp1258",
             177: "cp1255", 178: "cp1256", 186: "cp1257", 204: "cp1251", 222: "cp874", 238: "cp1250", 77: "mac_roman"}
-REFUSED = {"revised": "des modifications suivies", "deleted": "des modifications suivies",
-           "revisions": "le suivi des modifications activé", "formprot": "une protection",
-           "annotprot": "une protection", "allprot": "une protection", "readprot": "une protection"}
+REFUSED = {"revised": tr("des modifications suivies"), "deleted": tr("des modifications suivies"),
+           "revisions": tr("le suivi des modifications activé"), "formprot": tr("une protection"),
+           "annotprot": tr("une protection"), "allprot": tr("une protection"), "readprot": tr("une protection")}
 
 
 def tokens(data):
@@ -28,7 +29,7 @@ def tokens(data):
     while at < len(data):
         found = TOKEN.match(data, at)
         if not found:
-            raise NotEditable("Ce document RTF est endommagé.")
+            raise NotEditable(tr("Ce document RTF est endommagé."))
         kind = found.lastgroup if found.lastgroup != "number" else "word"
         value = found[kind]
         number = int(found["number"]) if found["number"] else None
@@ -45,7 +46,7 @@ class Rtf(Model):
         super().__init__(data)
         self.source = data
         if not data.startswith(b"{\\rtf"):
-            raise NotEditable("Ce fichier n’est pas un document RTF.")
+            raise NotEditable(tr("Ce fichier n’est pas un document RTF."))
         self.tokens = tokens(data)
         self.codepage, self.charsets, self.names = "cp1252", {}, {}
         self.header()
@@ -128,11 +129,11 @@ class Rtf(Model):
             if intable:
                 if not tabled:
                     table, row, cell = table + 1, 1, 1
-                paragraph.where = f"Tableau {table} · ligne {row}, colonne {cell}"
+                paragraph.where = tr("Tableau {0} · ligne {1}, colonne {2}").format(table, row, cell)
             tabled = intable
             self.paragraphs.append(paragraph)
             if len(self.paragraphs) > PARAGRAPHS:
-                raise NotEditable("Ce document est trop long pour être modifié ici.")
+                raise NotEditable(tr("Ce document est trop long pour être modifié ici."))
             paragraph = Paragraph()
 
         while n < len(ts):
@@ -174,7 +175,7 @@ class Rtf(Model):
                     flush()
             elif kind == "word":
                 if value in REFUSED and number != 0:
-                    raise NotEditable(f"Ce document contient {REFUSED[value]}.")
+                    raise NotEditable(tr("Ce document contient {0}.").format(REFUSED[value]))
                 if value == "u" and number is not None:
                     add(start, end, chr(number % 0x10000))
                     n = self.fallback(n, state["uc"], add)
@@ -192,7 +193,7 @@ class Rtf(Model):
                     row, cell = row + 1, 1
                 elif value == "page":
                     flush()
-                    paragraph.slots.append(Slot(start, end, "object", label("", "saut de page")))
+                    paragraph.slots.append(Slot(start, end, "object", label("", tr("saut de page"))))
                 else:
                     flush()
                     if value in ("b", "i"):
@@ -217,7 +218,7 @@ class Rtf(Model):
                         intable = True
             n += 1
         if closing is None:
-            raise NotEditable("Ce document RTF est incomplet.")
+            raise NotEditable(tr("Ce document RTF est incomplet."))
         flush()
         if paragraph.slots or not self.paragraphs:
             finish(closing)
@@ -229,10 +230,10 @@ class Rtf(Model):
             kind = self.tokens[k][0]
             depth += 1 if kind == "open" else -1 if kind == "close" else 0
             if kind == "word" and self.tokens[k][1] in ("revised", "deleted"):
-                raise NotEditable("Ce document contient des modifications suivies.")
+                raise NotEditable(tr("Ce document contient des modifications suivies."))
             if not depth:
                 return k
-        raise NotEditable("Ce document RTF est incomplet.")
+        raise NotEditable(tr("Ce document RTF est incomplet."))
 
     def words(self, first, last):
         """The text shown by a field."""

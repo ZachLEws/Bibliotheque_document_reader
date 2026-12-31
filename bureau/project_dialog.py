@@ -9,8 +9,9 @@ from ._qt import (QApplication, QDialog, QHBoxLayout, QLabel, QLineEdit, QMessag
                   QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget, Qt)
 from .paths import norm
 from .windows import bring_to_front
+from .i18n import tr
 
-TITLE = "TODO et FIXME"
+TITLE = tr("TODO et FIXME")
 SHOWN = 5000  # rows of the list
 
 
@@ -18,9 +19,9 @@ def open_at(window, key, path, line=None, parent=None):
     """Open a project file with the editor configured for its format."""
     parent = parent or window
     if key is not None and key not in window.number:
-        return QMessageBox.warning(parent, "Projet", "Ce projet n’est plus dans la liste.")
+        return QMessageBox.warning(parent, tr("Projet"), tr("Ce projet n’est plus dans la liste."))
     if not Path(path).is_file():
-        return QMessageBox.warning(parent, "Projet", f"Ce fichier n’existe plus :\n{path}")
+        return QMessageBox.warning(parent, tr("Projet"), tr("Ce fichier n’existe plus :\n{0}").format(path))
     actions.open_in_editor(window, key, path, line, parent)
 
 
@@ -45,11 +46,11 @@ class TodoList(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         row = QHBoxLayout()
-        self.search = QLineEdit(placeholderText="Filtrer : projet, fichier, mot…", clearButtonEnabled=True)
-        self.search.setAccessibleName("Filtrer les TODO")
+        self.search = QLineEdit(placeholderText=tr("Filtrer : projet, fichier, mot…"), clearButtonEnabled=True)
+        self.search.setAccessibleName(tr("Filtrer les TODO"))
         self.search.textChanged.connect(lambda _: self.fill())
         row.addWidget(self.search, 1)
-        self.again = QPushButton("Actualiser", autoDefault=False)
+        self.again = QPushButton(tr("Actualiser"), autoDefault=False)
         self.again.clicked.connect(lambda _: self.start())
         row.addWidget(self.again)
         self.skipped = QPushButton(autoDefault=False)
@@ -62,7 +63,7 @@ class TodoList(QWidget):
         reveal.attach(self.tree, lambda row: row.data(0, Qt.UserRole)["path"])
         self.tree.setAccessibleName(TITLE)
         self.tree.setRootIsDecorated(False)
-        self.tree.setHeaderLabels(["Projet", "Fichier", "Ligne", "Type", "Extrait"])
+        self.tree.setHeaderLabels([tr("Projet"), tr("Fichier"), tr("Ligne"), "Type", tr("Extrait")])
         for column, width in enumerate((140, 240, 60, 70)):
             self.tree.setColumnWidth(column, width)
         self.tree.itemActivated.connect(lambda item, _: self.open(item))
@@ -75,14 +76,14 @@ class TodoList(QWidget):
         self.scan = todos.Scan(self.projects, self.library.cache / "todos.json").start()
         self.again.setEnabled(False)
         self.skipped.setVisible(False)
-        self.status.setText("Lecture des fichiers de code…")
+        self.status.setText(tr("Lecture des fichiers de code…"))
         scan = self.scan
         self.destroyed.connect(lambda *_, s=scan: s.cancel())
         self.timer = poll(self, lambda: scan.running, self.finished)
 
     def finished(self):
         self.again.setEnabled(True)
-        self.skipped.setText(f"Non lus ({len(self.scan.problems)})…")
+        self.skipped.setText(tr("Non lus ({0})…").format(len(self.scan.problems)))
         self.skipped.setVisible(bool(self.scan.problems))
         self.fill()
 
@@ -99,14 +100,14 @@ class TodoList(QWidget):
             row.setToolTip(1, x["path"])
             row.setToolTip(4, x["text"])
         if not self.projects:
-            text = "Aucun projet détecté dans cet espace."
+            text = tr("Aucun projet détecté dans cet espace.")
         elif not self.scan.items:
-            text = "Aucun TODO ni FIXME dans les commentaires des fichiers lus."
+            text = tr("Aucun TODO ni FIXME dans les commentaires des fichiers lus.")
         else:
-            text = f"{len(items)} élément(s). Entrée ou double-clic ouvre le fichier à la ligne."
+            text = tr("{0} élément(s). Entrée ou double-clic ouvre le fichier à la ligne.").format(len(items))
             if len(items) > SHOWN:
-                text += f" Les {SHOWN} premiers sont affichés : précise le filtre."
-        self.status.setText(f"{text} ({self.scan.read} fichier(s) lu(s), {self.scan.kept} inchangé(s).)")
+                text += tr(" Les {0} premiers sont affichés : précise le filtre.").format(SHOWN)
+        self.status.setText(tr("{0} ({1} fichier(s) lu(s), {2} inchangé(s).)").format(text, self.scan.read, self.scan.kept))
 
     def open(self, row):
         x = row.data(0, Qt.UserRole)
@@ -114,7 +115,7 @@ class TodoList(QWidget):
 
     def show_skipped(self):
         lines = "\n".join(f"{path} : {why}" for path, why in self.scan.problems)
-        box = QMessageBox(QMessageBox.Information, TITLE, f"{len(self.scan.problems)} élément(s) non lus.", parent=self)
+        box = QMessageBox(QMessageBox.Information, TITLE, tr("{0} élément(s) non lus.").format(len(self.scan.problems)), parent=self)
         box.setDetailedText(lines)
         box.exec()
 
@@ -144,23 +145,22 @@ def show_todos(window):
 
 def git_text(git):
     if git is None:
-        return "Git : ce dossier n’est pas un dépôt."
-    lines = [f"Branche : {git['branch']}"]
+        return tr("Git : ce dossier n’est pas un dépôt.")
+    lines = [tr("Branche : {0}").format(git['branch'])]
     if git["parent"]:
-        lines.append(f"Le dépôt est le dossier parent : {git['parent']}")
+        lines.append(tr("Le dépôt est le dossier parent : {0}").format(git['parent']))
     status = git["status"]
     if status is None:
         lines.append(git["why"])
     elif not status["files"]:
-        lines.append("Aucun changement à valider.")
+        lines.append(tr("Aucun changement à valider."))
     else:
-        lines.append(f"Indexés : {status['staged']} · modifiés : {status['modified']} · non suivis : "
-                     f"{status['untracked']} · conflits : {status['conflicts']}")
+        lines.append(tr("Indexés : {0} · modifiés : {1} · non suivis : {2} · conflits : {3}").format(status['staged'], status['modified'], status['untracked'], status['conflicts']))
         lines += status["files"][:overview.SHOWN]
         if len(status["files"]) > overview.SHOWN:
-            lines.append(f"… et {len(status['files']) - overview.SHOWN} autre(s)")
+            lines.append(tr("… et {0} autre(s)").format(len(status['files']) - overview.SHOWN))
     if status and status["tracking"]:
-        lines.append(f"Dépôt distant : {status['tracking']}")
+        lines.append(tr("Dépôt distant : {0}").format(status['tracking']))
     return "\n".join(lines)
 
 
@@ -170,10 +170,10 @@ class Home(QDialog):
         d = window.docs[window.number[key]]
         self.library, self.key, self.name, self.folder = window, key, d["title"], Path(d["path"])
         self.data, self.stopped = None, threading.Event()
-        self.setWindowTitle(f"Projet : {self.name}")
+        self.setWindowTitle(tr("Projet : {0}").format(self.name))
         self.resize(1000, 700)
         layout = QVBoxLayout(self)
-        self.status = QLabel("Lecture du projet…", wordWrap=True, textFormat=Qt.PlainText)
+        self.status = QLabel(tr("Lecture du projet…"), wordWrap=True, textFormat=Qt.PlainText)
         layout.addWidget(self.status)
         self.tabs = QTabWidget()
         layout.addWidget(self.tabs)
@@ -186,42 +186,42 @@ class Home(QDialog):
         try:
             self.data = overview.collect(self.folder, self.stopped.is_set)
         except Exception as error:  # shown in the window
-            self.data = {"error": f"Lecture du projet impossible.\n{error}"}
+            self.data = {"error": tr("Lecture du projet impossible.\n{0}").format(error)}
 
     def fill(self):
         data = self.data
         if data["error"]:
             return self.status.setText(f"{self.folder}\n{data['error']}")
         self.status.setText(str(self.folder))
-        self.tabs.addTab(self.summary(data), "Vue d’ensemble")
+        self.tabs.addTab(self.summary(data), tr("Vue d’ensemble"))
         doc = self.library.docs[self.library.number[self.key]] if self.key in self.library.number else None
         edit = actions.editor_opener(self.library, doc, self) if doc else None
         readme = data["readme"]
         self.tabs.addTab(quickview.text_preview(readme, edit) if readme else
-                         quickview.message("Aucun README à la racine du projet."), "README")
+                         quickview.message(tr("Aucun README à la racine du projet.")), "README")
         for path in data["manifests"]:
             self.tabs.addTab(quickview.text_preview(path, edit), path.name.replace("&", "&&"))
         if not data["manifests"]:
-            self.tabs.addTab(quickview.message("Aucun manifeste reconnu à la racine du projet."), "Manifestes")
+            self.tabs.addTab(quickview.message(tr("Aucun manifeste reconnu à la racine du projet.")), tr("Manifestes"))
         self.todos = TodoList(self.library, [(self.key, self.name, self.folder)])
         self.tabs.addTab(self.todos, TITLE)
 
     def summary(self, data):
         page = QWidget()
         layout = QVBoxLayout(page)
-        languages = ", ".join(f"{name} ({count})" for name, count in data["languages"][:8]) or "aucun reconnu"
-        lines = [f"Langages : {languages}", f"Cadriciel : {data['framework'] or 'aucun reconnu'}", "",
+        languages = ", ".join(f"{name} ({count})" for name, count in data["languages"][:8]) or tr("aucun reconnu")
+        lines = [tr("Langages : {0}").format(languages), tr("Cadriciel : {0}").format(data['framework'] or tr('aucun reconnu')), "",
                  git_text(data["git"])]
         if data["problems"]:
-            lines += ["", f"{len(data['problems'])} élément(s) du projet n’ont pas pu être regardés."]
+            lines += ["", tr("{0} élément(s) du projet n’ont pas pu être regardés.").format(len(data['problems']))]
         text = QLabel("\n".join(lines), wordWrap=True, textFormat=Qt.PlainText)
         text.setTextInteractionFlags(Qt.TextSelectableByMouse | Qt.TextSelectableByKeyboard)
         layout.addWidget(text)
-        layout.addWidget(QLabel("Fichiers modifiés récemment (Entrée ou double-clic pour ouvrir) :"))
+        layout.addWidget(QLabel(tr("Fichiers modifiés récemment (Entrée ou double-clic pour ouvrir) :")))
         self.recent = QTreeWidget()
-        self.recent.setAccessibleName("Fichiers modifiés récemment")
+        self.recent.setAccessibleName(tr("Fichiers modifiés récemment"))
         self.recent.setRootIsDecorated(False)
-        self.recent.setHeaderLabels(["Fichier", "Modifié le"])
+        self.recent.setHeaderLabels([tr("Fichier"), tr("Modifié le")])
         self.recent.setColumnWidth(0, 640)
         for name, when in data["recent"]:
             try:
@@ -240,7 +240,7 @@ class Home(QDialog):
         if actions.can_edit(path):
             return open_at(self.library, self.key, path, None, self)
         if not path.is_file():
-            return QMessageBox.warning(self, "Projet", f"Ce fichier n’existe plus :\n{path}")
+            return QMessageBox.warning(self, tr("Projet"), tr("Ce fichier n’existe plus :\n{0}").format(path))
         QApplication.processEvents()
         self.library.open_with_system({"path": path, "kind": filetypes.kind_of(path.name)})
 

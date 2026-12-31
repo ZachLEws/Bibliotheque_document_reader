@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (QComboBox, QDateEdit, QDialog, QDialogButtonBox, 
                                QHBoxLayout, QPushButton, QSpinBox)
 
 from .constants import DAYS
+from .i18n import tr
 
 
 def time_order(label):
@@ -64,24 +65,24 @@ def copy_week(planner, agenda, source, target, shift=0, merge=True):
 def ask_copy(parent, monday):
     """(target monday, day shift, merge) or None."""
     dialog = QDialog(parent)
-    dialog.setWindowTitle("Copier la semaine")
+    dialog.setWindowTitle(tr("Copier la semaine"))
     form = QFormLayout(dialog)
     following = monday + timedelta(7)
     target = QDateEdit(QDate(following.year, following.month, following.day), calendarPopup=True)
     quick = QHBoxLayout()
-    for text, days in (("Semaine suivante", 7), ("Dans 52 semaines", 364)):
+    for text, days in ((tr("Semaine suivante"), 7), (tr("Dans 52 semaines"), 364)):
         button = QPushButton(text, autoDefault=False)
         day = monday + timedelta(days)
         button.clicked.connect(lambda _, d=day: target.setDate(QDate(d.year, d.month, d.day)))
         quick.addWidget(button)
     mode = QComboBox()
-    mode.addItem("Fusionner avec la semaine cible", True)
-    mode.addItem("Remplacer la semaine cible", False)
-    shift = QSpinBox(minimum=-4, maximum=4, suffix=" jour(s)")
-    form.addRow("Semaine du (date au choix)", target)
+    mode.addItem(tr("Fusionner avec la semaine cible"), True)
+    mode.addItem(tr("Remplacer la semaine cible"), False)
+    shift = QSpinBox(minimum=-4, maximum=4, suffix=tr(" jour(s)"))
+    form.addRow(tr("Semaine du (date au choix)"), target)
     form.addRow(quick)
-    form.addRow("Contenu existant", mode)
-    form.addRow("Décaler de", shift)
+    form.addRow(tr("Contenu existant"), mode)
+    form.addRow(tr("Décaler de"), shift)
     buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
     buttons.accepted.connect(dialog.accept)
     buttons.rejected.connect(dialog.reject)

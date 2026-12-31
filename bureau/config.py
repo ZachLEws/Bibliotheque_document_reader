@@ -6,6 +6,7 @@ import re
 from .constants import ACTIONS, BUILTIN, COLORS, LEVELS, MAC, SETTINGS, SUBJECT_COLORS, CMD
 
 from ._qt import QApplication, QColor, QFont, QFontDatabase, QKeySequence, Qt
+from .i18n import school_year, tr
 
 def scheme(name):
     return {**BUILTIN.get(name, BUILTIN["Clair"]), **CFG["schemes"].get(name, {})}
@@ -16,6 +17,9 @@ def scheme_names():
 def build_stylesheet(c):
     is_dark = QColor(c["window"]).lightness() < 128
     hairline = "#33373f" if is_dark else "#e1e4e8"
+    edge = "#767d89" if is_dark else "#80868f"  # the outline of a control: 3:1 against the window
+    # white or black, whichever reads on the accent
+    on_accent = max(("#ffffff", "#000000"), key=lambda ink: contrast(ink, c["accent"]))
     panel_bg = "#1e2025" if is_dark else "#fafafa"
     muted_text = "#9ba1ab" if is_dark else "#5f6672"
     return f"""
@@ -29,7 +33,7 @@ def build_stylesheet(c):
     QLineEdit, QComboBox, QSpinBox, QPlainTextEdit, QKeySequenceEdit {{
         background-color: {c["field"]};
         color: {c["text"]};
-        border: 1px solid {hairline};
+        border: 1px solid {edge};
         border-radius: 4px;
         padding: 4px 8px;
         selection-background-color: {c["selection"]};
@@ -40,7 +44,7 @@ def build_stylesheet(c):
     QPushButton {{
         background-color: {c["buttons"]};
         color: {c["text"]};
-        border: 1px solid {hairline};
+        border: 1px solid {edge};
         border-radius: 4px;
         padding: 5px 11px;
     }}
@@ -60,7 +64,7 @@ def build_stylesheet(c):
     }}
     QPushButton#primary {{
         background-color: {c["accent"]};
-        color: #ffffff;
+        color: {on_accent};
         border: 1px solid {c["accent"]};
         font-weight: 600;
     }}
@@ -74,6 +78,27 @@ def build_stylesheet(c):
         border: 1px solid {hairline};
         border-radius: 4px;
         outline: none;
+    }}
+    /* where the keyboard is: a thicker border, the padding giving back its width */
+    QPushButton:focus {{
+        border: 2px solid {c["accent"]};
+        padding: 4px 10px;
+    }}
+    QPushButton#pill:focus {{
+        padding: 2px 9px;
+    }}
+    QPushButton#primary:focus {{
+        border-color: {c["text"]};
+    }}
+    /* a background, not a border: a border would cut the end of the text */
+    QCheckBox:focus, QRadioButton:focus, QSlider:focus {{
+        background-color: {c["selection"]};
+    }}
+    QListView:focus, QListWidget:focus, QTreeView:focus, QTableView:focus, QTextEdit:focus {{
+        border: 2px solid {c["accent"]};
+    }}
+    QTabBar:focus::tab:selected {{
+        background-color: {c["selection"]};
     }}
     QListView#covers {{
         border: none;
@@ -185,14 +210,14 @@ def shortcut_problem(action, text):
     if re.fullmatch(r"F([1-9]|1[0-2])", key) and not mods - {"Ctrl", "Shift"}:
         pass
     elif "Ctrl" not in mods or mods & {"Alt", "Meta"}:
-        return f"Utilise {CMD} avec une autre touche (Ctrl+Alt sert à taper des caractères)."
+        return tr("Utilise {0} avec une autre touche (Ctrl+Alt sert à taper des caractères).").format(CMD)
     if "Ctrl" in mods and (key in ("A", "C", "V", "X", "Z", "Y") and "Shift" not in mods or key == "Z" or key in (
             "Q", "Left", "Right", "Up", "Down", "Home", "End", "PgUp", "PgDown", "Tab", "Backtab", "Space",
             "Return", "Enter", "Esc", "Backspace", "Del", "Ins")):
-        return "Cette combinaison est réservée à la saisie ou à la navigation."
+        return tr("Cette combinaison est réservée à la saisie ou à la navigation.")
     for other, (name, _) in ACTIONS.items():
         if other != action and keys(other).toString(QKeySequence.PortableText) == text:
-            return f"Déjà utilisé par « {name} »."
+            return tr("Déjà utilisé par « {0} ».").format(name)
 
 def subject_color(subject):
     return CFG["categories"].get("colors", {}).get(subject, SUBJECT_COLORS.get(subject, "#808080"))
@@ -283,7 +308,7 @@ def chain(level):
 
 def label(level):
     if FOLDERS["literal"] and not level.startswith("*"):
-        return "Autres" if level == "autres" else level
+        return tr("Autres") if level == "autres" else level
     custom = CFG["categories"].get("names", {}).get(level)
     if SEP in level and not level.startswith("*"):
         parent, _, leaf = level.rpartition(SEP)
@@ -300,14 +325,16 @@ def level_color(level):
 
 def default_label(level):
     if level == "*best":
-        return "Meilleurs résultats"
+        return tr("Meilleurs résultats")
     if level.startswith("*list:"):
-        return "Liste : " + level[6:]
+        return tr("Liste : ") + level[6:]
     if level in ("*fav", "*recent"):
-        return "★ Favoris" if level == "*fav" else "Ouverts récemment"
+        return tr("★ Favoris") if level == "*fav" else tr("Ouverts récemment")
+    if level == "autres":
+        return tr("Autres")
     kind, _, n = level.partition("_")
     if kind == "primaire" and n:
-        return f"Primaire, {n}{'re' if n == '1' else 'e'} année"
+        return tr("Primaire") + ", " + school_year(int(n))
     text = level.replace("_", " ")
     return text[:1].upper() + text[1:]
 

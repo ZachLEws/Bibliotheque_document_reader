@@ -4,6 +4,7 @@ import re
 
 from .richdoc import BREAK, PLAIN, Paragraph, Slot, Zipped, escape, label, parse_xml
 from .textfile import NotEditable
+from .i18n import tr
 
 W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 # invisible marks between runs: they stay where they are
@@ -38,17 +39,17 @@ class Docx(Zipped):
 
     def analyse(self, archive):
         if any(n.startswith("_xmlsignatures/") for n in self.names):
-            raise NotEditable("Ce document est signé : le modifier annulerait la signature.")
+            raise NotEditable(tr("Ce document est signé : le modifier annulerait la signature."))
         settings = self.read(archive, "word/settings.xml")
         if settings:
             for node in parse_xml(settings).all():
                 if node.name == "w:trackRevisions" and on(node):
-                    raise NotEditable("Le suivi des modifications est activé dans ce document.")
+                    raise NotEditable(tr("Le suivi des modifications est activé dans ce document."))
                 if node.name == "w:documentProtection" and node.get("w:enforcement") in ("1", "true", "on"):
-                    raise NotEditable("Ce document est protégé contre les modifications.")
+                    raise NotEditable(tr("Ce document est protégé contre les modifications."))
         root = parse_xml(self.source)
         if root.name != "w:document" or root.get("xmlns:w") != W:
-            raise NotEditable("Cette variante du format DOCX n’est pas prise en charge.")
+            raise NotEditable(tr("Cette variante du format DOCX n’est pas prise en charge."))
         self.read_styles(self.read(archive, "word/styles.xml"))
         self.depth, self.tables = 0, 0  # depth: of fields open across paragraphs
         self.blocks(root.child("w:body"), "")
@@ -86,11 +87,11 @@ class Docx(Zipped):
             elif child.name == "w:tbl":
                 self.tables += 1
                 table, row = self.tables, 0
-                for tr in (c for c in child.children if c.name == "w:tr"):
+                for line in (c for c in child.children if c.name == "w:tr"):
                     row, column = row + 1, 0
-                    for tc in (c for c in tr.children if c.name == "w:tc"):
+                    for tc in (c for c in line.children if c.name == "w:tc"):
                         column += 1
-                        self.blocks(tc, f"Tableau {table} · ligne {row}, colonne {column}")
+                        self.blocks(tc, tr("Tableau {0} · ligne {1}, colonne {2}").format(table, row, column))
             elif child.name in ("w:sdt", "w:customXml"):
                 if any(c.name == "w:dataBinding" for c in child.all()):
                     continue  # Word would overwrite it from its data: left alone, not shown
@@ -109,13 +110,13 @@ class Docx(Zipped):
 
     def kind(self, node):
         names = {c.name for c in node.all()}
-        for wanted, kind in ((("w:drawing", "w:pict", "w:object"), "image ou objet"),
-                             (("w:footnoteReference", "w:endnoteReference"), "note"), (("w:del",), "supprimé"),
-                             (("w:ins",), "ajouté"), (("w:sdt",), "contrôle"), (("m:oMath",), "équation")):
+        for wanted, kind in ((("w:drawing", "w:pict", "w:object"), tr("image ou objet")),
+                             (("w:footnoteReference", "w:endnoteReference"), "note"), (("w:del",), tr("supprimé")),
+                             (("w:ins",), tr("ajouté")), (("w:sdt",), tr("contrôle")), (("m:oMath",), tr("équation"))):
             if names & set(wanted) or node.name in wanted:
                 return kind
         breaks = [c for c in node.all() if c.name == "w:br" and c.get("w:type") in ("page", "column")]
-        return "saut de page" if breaks else "élément"
+        return tr("saut de page") if breaks else tr("élément")
 
     def paragraph(self, node, where):
         ppr = node.child("w:pPr")

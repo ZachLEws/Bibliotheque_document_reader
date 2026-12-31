@@ -5,11 +5,12 @@ associated with the app and no default action changes. Nothing is registered unl
 # Path from repository root: bureau/shell_integration.py
 import sys
 from pathlib import Path
+from .i18n import tr
 
 CLASSES = r"Software\Classes"
 # (key under CLASSES, menu text). installer/Bibliotheque.iss removes the same keys on uninstall.
-VERBS = ((r"*\shell\Bibliotheque.Preview", "Aperçu avec Bibliothèque"),
-         (r"Directory\shell\Bibliotheque.Search", "Rechercher avec Bibliothèque"))
+VERBS = ((r"*\shell\Bibliotheque.Preview", tr("Aperçu avec Bibliothèque")),
+         (r"Directory\shell\Bibliotheque.Search", tr("Rechercher avec Bibliothèque")))
 
 
 def supported():
@@ -30,7 +31,7 @@ def command():
     """What Explorer runs. It replaces %1 with the selected path, without a shell."""
     parts = program(windowless=True)
     if any('"' in part or "%" in part for part in parts):
-        raise OSError("Le chemin de l’application contient % ou \" : Windows ne peut pas l’enregistrer.")
+        raise OSError(tr("Le chemin de l’application contient % ou \" : Windows ne peut pas l’enregistrer."))
     return " ".join([*(f'"{part}"' for part in parts), "--shell", '"%1"'])
 
 
@@ -42,7 +43,7 @@ def icon():
 
 def _winreg():
     if not supported():
-        raise OSError("L’intégration à l’explorateur de fichiers n’existe que sous Windows.")
+        raise OSError(tr("L’intégration à l’explorateur de fichiers n’existe que sous Windows."))
     import winreg
     return winreg
 

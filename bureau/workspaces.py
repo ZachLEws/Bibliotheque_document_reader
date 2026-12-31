@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (QAbstractButton, QCheckBox, QComboBox, QDialog, Q
 from . import groups
 from .config import FOLDERS, SEP, chain, label
 from .constants import LEVELS, SUBJECT_COLORS
+from .i18n import language, tr
 
 TEACHER_LEVELS, TEACHER_SUBJECTS = list(LEVELS), dict(SUBJECT_COLORS)
 PALETTE = ["#d9534f", "#2f80ed", "#27ae60", "#9b51e0", "#f2994a", "#00a3a3"]
@@ -43,6 +44,13 @@ TERMS = [("Planificateur de la semaine", "Agenda / Programme"), ("Planificateur"
          ("Exercices", "Document principal"), ("Toutes les années", "Tous les groupes"), ("Niveaux", "Groupes"),
          ("niveau", "groupe"), ("Matières", "Étiquettes"), ("matières", "étiquettes"), ("Matière", "Étiquette"),
          ("matière", "étiquette")]
+
+
+ENGLISH_TERMS = [("Weekly planner", "Agenda / Programme"), ("Planner", "Agenda"), ("Number of students", "Number of copies"),
+                 ("Students", "Copies"), ("answer-key pages", "hidden pages"), ("Answer-key page", "Hidden page (appendix)"),
+                 ("Answer key", "Appendices / Hidden pages"), ("answer key", "appendices"), ("Exercises", "Main document"),
+                 ("All years", "All groups"), ("Levels", "Groups"), ("level", "group"), ("Subjects", "Tags"),
+                 ("subjects", "tags"), ("Subject", "Tag"), ("subject", "tag")]
 
 
 # Set in the process of a project window: {"folder", "data", "roots"}
@@ -126,11 +134,11 @@ def add_user(name):
     """Add a user and switch to them. Returns a problem, or None."""
     name = clean_user(name)
     if not name:
-        return "Écris un nom d’utilisateur."
+        return tr("Écris un nom d’utilisateur.")
     if name.casefold() in {u.casefold() for u in users()}:
-        return "Cet utilisateur existe déjà."
+        return tr("Cet utilisateur existe déjà.")
     if name.casefold() in PRESETS:  # its library folder would be a workspace's
-        return "Ce nom est réservé à un espace de travail."
+        return tr("Ce nom est réservé à un espace de travail.")
     store = registry()
     store.setValue("users", json.dumps([*users()[1:], name]))
     store.setValue("user", name)
@@ -153,7 +161,7 @@ def is_home():
 def apply_taxonomy():
     """Swap the groups and tag colours in place, so every module sees them."""
     preset = all_spaces().get(current(), {}).get("preset", "enseignant")
-    _, groups, tags = PRESETS.get(preset, ("", ["Documents"], []))
+    _, groups, tags = PRESETS.get(preset, ("", [tr("Documents")], []))
     if preset == "enseignant":
         levels, colors = TEACHER_LEVELS, TEACHER_SUBJECTS
     else:
@@ -170,7 +178,7 @@ def other_library_root(space):
     """Default folder of a workspace other than enseignant, created on first use."""
     documents = QStandardPaths.writableLocation(QStandardPaths.DocumentsLocation)
     if not documents:
-        raise OSError("Impossible de trouver le dossier Documents.")
+        raise OSError(tr("Impossible de trouver le dossier Documents."))
     name = [] if space == "enseignant" else [space]
     if current_user() != primary_user():
         name.append(current_user())
@@ -196,9 +204,9 @@ def used_elsewhere(folder):
 
 
 def fill_year_filter(year):
-    year.addItem("Tous les groupes", "")
+    year.addItem(tr("Tous les groupes"), "")
     for level in LEVELS:
-        year.addItem("Autres" if level == "autres" else level, level)
+        year.addItem(tr("Autres") if level == "autres" else level, level)
 
 
 def add_missing_groups(year):
@@ -225,10 +233,10 @@ def add_group(name, parent=""):
     """Add a group or sub-category to the current workspace. Returns a problem, or None."""
     wanted = paths(name, parent)
     if not wanted:
-        return "Écris un nom de groupe."
+        return tr("Écris un nom de groupe.")
     new = [x for x in wanted if x not in LEVELS]
     if not new:
-        return "Ce groupe existe déjà."
+        return tr("Ce groupe existe déjà.")
     for level in new:
         above = level.rpartition(SEP)[0]
         family = [n for n, x in enumerate(LEVELS) if above and above in chain(x)]
@@ -251,7 +259,7 @@ def make_folders(parent, library, levels):
         except (OSError, ValueError) as error:
             problems.append(str(error))
     if problems:
-        QMessageBox.warning(parent, "Groupes", "Dossier non créé :\n" + "\n".join(problems))
+        QMessageBox.warning(parent, tr("Groupes"), tr("Dossier non créé :\n") + "\n".join(problems))
 
 
 def installer_choice():
@@ -260,6 +268,11 @@ def installer_choice():
     except OSError:
         return []
     return [x.strip() for x in text.split(",") if x.strip() in PRESETS] if getattr(sys, "frozen", False) else []
+
+
+def shown_name(key, name):
+    """A preset workspace still under its own name is shown translated; a chosen name is not."""
+    return tr(name) if key in PRESETS and name == PRESETS[key][0] else name
 
 
 def save_spaces(chosen, spaces):
@@ -277,24 +290,24 @@ def manage(parent=None):
     """Add, remove or create workspaces. Returns True if OK was pressed."""
     spaces = all_spaces()
     dialog = QDialog(parent)
-    dialog.setWindowTitle("Espaces de travail")
+    dialog.setWindowTitle(tr("Espaces de travail"))
     layout = QVBoxLayout(dialog)
-    layout.addWidget(QLabel("Choisis un ou plusieurs espaces. Tu peux toujours en ajouter ou en retirer plus tard.\n"
-                            "Retirer un espace ne supprime aucun fichier.", wordWrap=True))
+    layout.addWidget(QLabel(tr("Choisis un ou plusieurs espaces. Tu peux toujours en ajouter ou en retirer plus tard.\n"
+                            "Retirer un espace ne supprime aucun fichier."), wordWrap=True))
     boxes = {}
     entries = {k: v[0] for k, v in PRESETS.items()} | {k: v["name"] for k, v in spaces.items()}
     for key, name in entries.items():
-        boxes[key] = box = QCheckBox(name)
+        boxes[key] = box = QCheckBox(shown_name(key, name))
         box.setChecked(spaces[key]["on"] if key in spaces else not spaces and key == "enseignant")
         layout.addWidget(box)
-    custom = QLineEdit(placeholderText="Nom d’un nouvel espace personnalisé (facultatif)")
+    custom = QLineEdit(placeholderText=tr("Nom d’un nouvel espace personnalisé (facultatif)"))
     layout.addWidget(custom)
     if spaces and not is_home():
-        groups = QPushButton("Modifier les groupes de l’espace actuel…", autoDefault=False)
+        groups = QPushButton(tr("Modifier les groupes de l’espace actuel…"), autoDefault=False)
 
         def edit():
             apply_taxonomy()
-            text, ok = QInputDialog.getMultiLineText(dialog, "Groupes", "Un groupe par ligne :",
+            text, ok = QInputDialog.getMultiLineText(dialog, tr("Groupes"), tr("Un groupe par ligne :"),
                                                      "\n".join(x for x in LEVELS if x != "autres"))
             if ok:
                 levels = list(dict.fromkeys(p for x in text.splitlines() if x.strip() != "autres" for p in paths(x)))
@@ -349,7 +362,7 @@ class Wording(QObject):
         if event.type() == QEvent.Show and isinstance(widget, QWidget) and not is_teacher() \
                 and not widget.property("verbatim"):
             def neutral(text):
-                for old, new in TERMS:
+                for old, new in ENGLISH_TERMS if language() == "en" else TERMS:
                     text = text.replace(old, new)
                 return text
             if widget.isWindow():

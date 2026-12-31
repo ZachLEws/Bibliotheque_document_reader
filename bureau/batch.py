@@ -6,6 +6,7 @@ from datetime import datetime
 
 from .groups import write
 from .paths import nfc
+from .i18n import tr
 
 HISTORY_FILE, KEPT = "modifications_annulation.json", 20
 FIELDS = ("niveaux", "matieres", "tags", "notes")
@@ -80,7 +81,7 @@ def read(path, kind):
         return kind()
     data = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(data, kind):
-        raise ValueError(f"{path.name} : format inattendu")
+        raise ValueError(tr("{0} : format inattendu").format(path.name))
     return data
 
 

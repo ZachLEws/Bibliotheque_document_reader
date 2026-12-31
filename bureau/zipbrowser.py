@@ -12,8 +12,10 @@ from ._qt import (QAbstractItemView, QApplication, QBuffer, QByteArray, QDialog,
 from .config import style_font
 from .indexing import TEXT_LIMIT, decode_text
 from .windows import bring_to_front
+from .i18n import tr
+from .i18n import decimal
 
-TITLE = "Archive ZIP"
+TITLE = tr("Archive ZIP")
 PICTURE_LIMIT, PDF_LIMIT = 20 * 1024 ** 2, 50 * 1024 ** 2  # bytes of an entry held in memory
 PIXELS = 40_000_000  # a larger picture is not decoded
 # SVG is shown as text: drawing it can make Qt open other files
@@ -23,10 +25,10 @@ PARTS = Qt.UserRole
 
 
 def size_text(size):
-    for unit, scale in (("Go", 1024 ** 3), ("Mo", 1024 ** 2), ("Ko", 1024)):
+    for unit, scale in ((tr("Go"), 1024 ** 3), (tr("Mo"), 1024 ** 2), (tr("Ko"), 1024)):
         if size >= scale:
-            return f"{size / scale:.1f} {unit}".replace(".", ",")
-    return f"{size} o"
+            return decimal(f"{size / scale:.1f} {unit}")
+    return f"{size} {tr('o')}"
 
 
 def preview_type(entry):
@@ -65,7 +67,7 @@ def pages(data, width, step):
     images = []
     with pymupdf.open(stream=data, filetype="pdf") as pdf:
         if pdf.needs_pass:
-            return quickview.message("Ce PDF est protégé par un mot de passe.")
+            return quickview.message(tr("Ce PDF est protégé par un mot de passe."))
         total = len(pdf)
         for n in range(min(quickview.PAGES, total)):
             step(0)
@@ -74,10 +76,10 @@ def pages(data, width, step):
             pix = pdf[n].get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), alpha=False)
             images.append(QImage(pix.samples, pix.width, pix.height, pix.stride, QImage.Format_RGB888).copy())
     if not images:
-        return quickview.message("Ce PDF n’a aucune page.")
+        return quickview.message(tr("Ce PDF n’a aucune page."))
     view = quickview.Pictures(images, width)
     return view if total <= quickview.PAGES else quickview.stack(
-        view, quickview.message(f"Les {quickview.PAGES} premières pages sur {total}."))
+        view, quickview.message(tr("Les {0} premières pages sur {1}.").format(quickview.PAGES, total)))
 
 
 def preview(listing, entry, width=420, step=lambda count: None):
@@ -87,10 +89,10 @@ def preview(listing, entry, width=420, step=lambda count: None):
         return None, entry.problem.capitalize() + "."
     how = preview_type(entry)
     if not how:
-        return None, "Pas d’aperçu intégré pour ce format."
+        return None, tr("Pas d’aperçu intégré pour ce format.")
     limit = {"picture": PICTURE_LIMIT, "pages": PDF_LIMIT, "text": None}[how]
     if limit and entry.size > limit:
-        return None, f"Trop volumineux pour l’aperçu (limite : {size_text(limit)})."
+        return None, tr("Trop volumineux pour l’aperçu (limite : {0}).").format(size_text(limit))
     try:
         data = ziparchive.read(listing, entry, TEXT_LIMIT if how == "text" else None, step)
         name = PurePosixPath(entry.parts[-1])
@@ -101,55 +103,54 @@ def preview(listing, entry, width=420, step=lambda count: None):
         else:
             text = decode_text(data, TEXT_LIMIT)
             if not text.strip():
-                return None, "Fichier vide ou binaire : aucun texte à afficher."
+                return None, tr("Fichier vide ou binaire : aucun texte à afficher.")
             truncated = entry.size > len(data)
             widget = quickview.shown_text(name, text, truncated)
             if truncated:
                 widget = quickview.stack(quickview.message(
-                    f"Aperçu partiel : seuls les premiers {TEXT_LIMIT // 1000} 000 octets sont lus."), widget)
+                    tr("Aperçu partiel : seuls les premiers {0} 000 octets sont lus.").format(TEXT_LIMIT // 1000)), widget)
     except ziparchive.Cancelled:
-        return None, "Aperçu annulé."
+        return None, tr("Aperçu annulé.")
     except ziparchive.ArchiveError as error:
         return None, str(error)
     except Exception as error:  # a damaged document must not stop the window
-        return None, f"Aperçu impossible : {error}"
-    return (widget, None) if widget else (None, "Le contenu ne correspond pas au format annoncé ou est endommagé.")
+        return None, tr("Aperçu impossible : {0}").format(error)
+    return (widget, None) if widget else (None, tr("Le contenu ne correspond pas au format annoncé ou est endommagé."))
 
 
 class PlanDialog(QDialog):
     """Every destination and what would happen to it, before anything is written."""
     def __init__(self, parent, plan):
         super().__init__(parent)
-        self.setWindowTitle("Extraire : vérification")
+        self.setWindowTitle(tr("Extraire : vérification"))
         self.resize(760, 460)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(14, 14, 14, 14)
         layout.setSpacing(10)
         new, existing, refused = (len(plan.of(x)) for x in (ziparchive.NEW, ziparchive.EXISTS, ziparchive.REFUSED))
-        text = (f"Vers : {plan.root}\n{new} à créer, {existing} existe(nt) déjà, {refused} refusé(s) · "
-                f"{size_text(plan.total)} au plus.")
+        text = (tr("Vers : {0}\n{1} à créer, {2} existe(nt) déjà, {3} refusé(s) · {4} au plus.").format(plan.root, new, existing, refused, size_text(plan.total)))
         runnable = sum(x.state != ziparchive.REFUSED and x.entry is not None
                        and PurePosixPath(x.parts[-1]).suffix.lower() in filetypes.RUNNABLE for x in plan.items)
         if runnable:
-            text += f"\n{runnable} programme(s) ou script(s) : ne les lance que si tu fais confiance à l’archive."
+            text += tr("\n{0} programme(s) ou script(s) : ne les lance que si tu fais confiance à l’archive.").format(runnable)
         layout.addWidget(quickview.message(text))
         listed = QTreeWidget(rootIsDecorated=False)
-        listed.setHeaderLabels(["Action", "Destination (dans ce dossier)"])
+        listed.setHeaderLabels(["Action", tr("Destination (dans ce dossier)")])
         order = {ziparchive.REFUSED: 0, ziparchive.EXISTS: 1, ziparchive.NEW: 2}
         for item in sorted(plan.items, key=lambda x: order[x.state])[:SHOWN]:
             state = f"{item.state} : {item.why}" if item.why else item.state
-            where = str(item.target.relative_to(plan.root)) if item.target else f"(dans l’archive) {item.entry.path}"
+            where = str(item.target.relative_to(plan.root)) if item.target else tr("(dans l’archive) {0}").format(item.entry.path)
             row = QTreeWidgetItem(listed, [state, where])
             row.setToolTip(0, state)
             row.setToolTip(1, str(item.target or where))
         listed.setColumnWidth(0, 240)
         layout.addWidget(listed)
         if len(plan.items) > SHOWN:
-            layout.addWidget(quickview.message(f"Les {SHOWN} premières lignes sur {len(plan.items)}."))
+            layout.addWidget(quickview.message(tr("Les {0} premières lignes sur {1}.").format(SHOWN, len(plan.items))))
         buttons = QDialogButtonBox()
-        go = buttons.addButton("Extraire", QDialogButtonBox.AcceptRole)
+        go = buttons.addButton(tr("Extraire"), QDialogButtonBox.AcceptRole)
         go.setEnabled(new + existing > 0)
-        buttons.addButton("Annuler", QDialogButtonBox.RejectRole)
+        buttons.addButton(tr("Annuler"), QDialogButtonBox.RejectRole)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
@@ -161,7 +162,7 @@ class ZipWindow(QDialog):
         super().__init__(parent)
         self.setAttribute(Qt.WA_DeleteOnClose)
         self.setWindowFlags(Qt.Window)
-        self.setWindowTitle(f"Archive : {title}")
+        self.setWindowTitle(tr("Archive : {0}").format(title))
         self.resize(1180, 680)
         self.listing, self.external, self.busy, self.closing = listing, external, False, False
         layout = QVBoxLayout(self)
@@ -171,24 +172,23 @@ class ZipWindow(QDialog):
         style_font(heading, "title")
         layout.addWidget(heading)
         files = sum(not x.folder for x in listing.entries)
-        summary = (f"{listing.path}\n{files} fichier(s) · {size_text(listing.total)} une fois décompressé · "
-                   "lecture seule")
+        summary = (tr("{0}\n{1} fichier(s) · {2} une fois décompressé · lecture seule").format(listing.path, files, size_text(listing.total)))
         if listing.refused:
-            summary += f"\n{len(listing.refused)} entrée(s) refusée(s) pour leur nom : voir en bas de la liste."
+            summary += tr("\n{0} entrée(s) refusée(s) pour leur nom : voir en bas de la liste.").format(len(listing.refused))
         layout.addWidget(quickview.message(summary))
 
         self.tree = QTreeWidget(selectionMode=QAbstractItemView.ExtendedSelection)
-        self.tree.setHeaderLabels(["Nom", "Taille", "Modifié", "Type", "Remarque", "Chemin"])
+        self.tree.setHeaderLabels([tr("Nom"), tr("Taille"), tr("Modifié"), "Type", tr("Remarque"), tr("Chemin")])
         for column, width in enumerate((200, 70, 120, 140, 130)):
             self.tree.setColumnWidth(column, width)
         self.fill(self.tree.invisibleRootItem(), ())
         if listing.refused:
-            group = QTreeWidgetItem(self.tree, ["Entrées refusées"])
+            group = QTreeWidgetItem(self.tree, [tr("Entrées refusées")])
             group.setFlags(Qt.ItemIsEnabled)
             for entry in listing.refused[:SHOWN]:
                 self.row(group, ziparchive.printable(entry.name), entry, None)
             if len(listing.refused) > SHOWN:
-                QTreeWidgetItem(group, [f"… et {len(listing.refused) - SHOWN} autre(s)"])
+                QTreeWidgetItem(group, [tr("… et {0} autre(s)").format(len(listing.refused) - SHOWN)])
         self.tree.itemExpanded.connect(self.expand)
         self.tree.currentItemChanged.connect(lambda item, _: self.show_entry(item))
 
@@ -203,19 +203,19 @@ class ZipWindow(QDialog):
         layout.addWidget(splitter, 1)
 
         row = QHBoxLayout()
-        for text, action in (("Extraire la sélection…", self.extract_selection),
-                             ("Tout extraire…", lambda: self.extract([()])),
-                             ("Ouvrir avec une application externe", self.external), ("Fermer", self.close)):
+        for text, action in ((tr("Extraire la sélection…"), self.extract_selection),
+                             (tr("Tout extraire…"), lambda: self.extract([()])),
+                             (tr("Ouvrir avec une application externe"), self.external), (tr("Fermer"), self.close)):
             button = QPushButton(text, autoDefault=False)
             button.clicked.connect(lambda _, a=action: a())
             row.addWidget(button)
-            if text == "Fermer":
+            if text == tr("Fermer"):
                 row.insertStretch(row.count() - 1)
         layout.addLayout(row)
-        self.put(quickview.message("Sélectionne un fichier pour l’aperçu."))
+        self.put(quickview.message(tr("Sélectionne un fichier pour l’aperçu.")))
 
     def row(self, parent, name, entry, parts):
-        columns = [name, "", "", "Dossier", "", "/".join(parts) if parts else ""]
+        columns = [name, "", "", tr("Dossier"), "", "/".join(parts) if parts else ""]
         if entry:
             columns[1:5] = ["" if entry.folder else size_text(entry.size),
                             f"{entry.modified:%Y-%m-%d %H:%M}" if entry.modified else "", entry.kind, entry.problem or ""]
@@ -257,14 +257,14 @@ class ZipWindow(QDialog):
 
     def explain(self, why):
         """No preview: say why, and what can be done instead."""
-        extract = QPushButton("Extraire…", autoDefault=False)
+        extract = QPushButton(tr("Extraire…"), autoDefault=False)
         extract.clicked.connect(lambda _: self.extract_selection())
-        outside = QPushButton("Ouvrir avec une application externe", autoDefault=False)
+        outside = QPushButton(tr("Ouvrir avec une application externe"), autoDefault=False)
         outside.clicked.connect(lambda _: self.external())
         box = QWidget()
         column = QVBoxLayout(box)
         column.setContentsMargins(0, 0, 0, 0)
-        column.addWidget(quickview.message(why + "\nExtrais-le, ou ouvre l’archive avec une autre application."))
+        column.addWidget(quickview.message(why + tr("\nExtrais-le, ou ouvre l’archive avec une autre application.")))
         column.addWidget(extract)
         column.addWidget(outside)
         column.addStretch()
@@ -273,7 +273,7 @@ class ZipWindow(QDialog):
     def with_progress(self, text, work):
         """work(step) behind a box that can cancel it. step(done, total) returns False once
         cancelled. Nothing else starts in this window meanwhile."""
-        box = QProgressDialog(text, "Annuler", 0, 1000, self)
+        box = QProgressDialog(text, tr("Annuler"), 0, 1000, self)
         box.setWindowModality(Qt.WindowModal)
         box.setMinimumDuration(400)  # nothing flashes for a quick read
         box.setValue(0)
@@ -297,8 +297,8 @@ class ZipWindow(QDialog):
         entry = self.entry_of(item)
         if entry is None or entry.folder or entry.parts is None:
             why = entry.problem if entry and entry.problem else None
-            return self.put(quickview.message(f"Entrée refusée : {why}." if why else
-                                              "Sélectionne un fichier pour l’aperçu."))
+            return self.put(quickview.message(tr("Entrée refusée : {0}.").format(why) if why else
+                                              tr("Sélectionne un fichier pour l’aperçu.")))
 
         def work(step):
             done = 0
@@ -309,7 +309,7 @@ class ZipWindow(QDialog):
                 if not step(done, entry.size):
                     raise ziparchive.Cancelled
             return preview(self.listing, entry, max(240, self.side.width() - 40), read)
-        widget, why = self.with_progress("Lecture de l’aperçu…", work)
+        widget, why = self.with_progress(tr("Lecture de l’aperçu…"), work)
         if self.closing:
             if widget:
                 widget.deleteLater()
@@ -327,11 +327,11 @@ class ZipWindow(QDialog):
     def extract_selection(self):
         chosen = self.selection()
         if not chosen:
-            return QMessageBox.information(self, TITLE, "Sélectionne des fichiers ou des dossiers à extraire.")
+            return QMessageBox.information(self, TITLE, tr("Sélectionne des fichiers ou des dossiers à extraire."))
         self.extract(chosen)
 
     def ask_destination(self):
-        return QFileDialog.getExistingDirectory(self, "Extraire vers", str(self.listing.path.parent))
+        return QFileDialog.getExistingDirectory(self, tr("Extraire vers"), str(self.listing.path.parent))
 
     def confirm(self, plan):
         """(go, overwrite) after the preview of destinations."""
@@ -342,8 +342,8 @@ class ZipWindow(QDialog):
         if not go or not existing:
             return go, False
         answer = QMessageBox.question(
-            self, TITLE, f"{existing} fichier(s) existe(nt) déjà. Les remplacer ?\n"
-            "Leur contenu actuel sera perdu. « Non » les garde et extrait le reste.",
+            self, TITLE, tr("{0} fichier(s) existe(nt) déjà. Les remplacer ?\nLeur contenu actuel sera perdu. « Non » "
+                    "les garde et extrait le reste.").format(existing),
             QMessageBox.Yes | QMessageBox.No | QMessageBox.Cancel, QMessageBox.No)
         return answer in (QMessageBox.Yes, QMessageBox.No), answer == QMessageBox.Yes
 
@@ -356,29 +356,29 @@ class ZipWindow(QDialog):
         try:
             plan = ziparchive.plan(self.listing, chosen, destination)
             if not plan.items:
-                return QMessageBox.information(self, TITLE, "Rien à extraire.")
+                return QMessageBox.information(self, TITLE, tr("Rien à extraire."))
             go, overwrite = self.confirm(plan)
             if not go:
                 return
-            result = self.with_progress("Extraction…", lambda step: ziparchive.extract(plan, overwrite, step))
+            result = self.with_progress(tr("Extraction…"), lambda step: ziparchive.extract(plan, overwrite, step))
         except ziparchive.ArchiveError as error:
             return QMessageBox.warning(self, TITLE, str(error))
         except OSError as error:
-            return QMessageBox.warning(self, TITLE, f"Extraction impossible : {error.strerror or error}")
+            return QMessageBox.warning(self, TITLE, tr("Extraction impossible : {0}").format(error.strerror or error))
         self.report(result)
         return result
 
     def report(self, result):
         from .app import tell  # app imports this module through actions
-        text = f"{len(result.written)} fichier(s) extrait(s)."
+        text = tr("{0} fichier(s) extrait(s).").format(len(result.written))
         if result.folders:
-            text += f" {result.folders} dossier(s) vide(s) créé(s)."
+            text += tr(" {0} dossier(s) vide(s) créé(s).").format(result.folders)
         if result.cancelled:
-            text = "Extraction annulée. " + text + " Les fichiers terminés restent en place."
+            text = tr("Extraction annulée. ") + text + tr(" Les fichiers terminés restent en place.")
         if result.skipped:
-            text += f"\n{len(result.skipped)} fichier(s) existant(s) conservé(s)."
+            text += tr("\n{0} fichier(s) existant(s) conservé(s).").format(len(result.skipped))
         problems = [f"{ziparchive.printable(name)} : {why}" for name, why in result.errors]
-        tell(self, TITLE, text + ("\nNon extraits :" if problems else ""), problems)
+        tell(self, TITLE, text + (tr("\nNon extraits :") if problems else ""), problems)
 
     def done(self, result):
         self.closing = True  # stops a read or an extraction still running
@@ -401,7 +401,7 @@ def show(library, doc, external, parent=None):
     try:
         listing = ziparchive.Listing(path)
     except ziparchive.ArchiveError as error:
-        answer = QMessageBox.question(parent, TITLE, f"{error}\n\nL’ouvrir avec une application externe ?",
+        answer = QMessageBox.question(parent, TITLE, tr("{0}\n\nL’ouvrir avec une application externe ?").format(error),
                                       QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
         if answer == QMessageBox.Yes:
             external()

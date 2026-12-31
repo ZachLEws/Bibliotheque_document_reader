@@ -4,6 +4,7 @@ import json
 import os
 
 import pymupdf
+from .i18n import tr
 
 FILE_NAME = "signets.json"
 
@@ -66,5 +67,5 @@ def excerpt_pdf(data, entries, target):
             if notes:
                 page.add_text_annot((20, 20), "\n".join(notes))
         if not len(out):
-            raise ValueError("aucune page à exporter")
+            raise ValueError(tr("aucune page à exporter"))
         out.save(target)

@@ -8,24 +8,25 @@ from ._qt import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QLabel, QPush
                   QWidget)
 from .config import read_saved
 from .constants import SETTINGS as APP_SETTINGS
+from .i18n import tr
 
 FEATURES = {
-    "teacher": "Enseignement : imprimer le corrigé, les exercices ou un livret, pages de corrigé, outils PDF",
-    "organize": "Organisation : listes, marqueurs, déplacements, suivi, archives et corbeille",
-    "search": "Recherche avancée : vues enregistrées, filtres d’état, similaires, synonymes, doublons",
-    "output": "Impression et export avancés : livret, en-têtes, export PDF, ZIP et sommaires",
-    "ocr": "Réglages de reconnaissance de texte (OCR)",
-    "planner": "Planificateur de la semaine",
-    "windows": "Aperçu détaché et comparaison de documents",
-    "projects": "Projets, code et outils PDF",
-    "routing": "Choix des applications par format (« Ouvrir avec »)",
-    "customize": "Personnalisation : couleurs, police, barre d’outils et raccourcis",
+    "teacher": tr("Enseignement : imprimer le corrigé, les exercices ou un livret, pages de corrigé, outils PDF"),
+    "organize": tr("Organisation : listes, marqueurs, déplacements, suivi, archives et corbeille"),
+    "search": tr("Recherche avancée : vues enregistrées, filtres d’état, similaires, synonymes, doublons"),
+    "output": tr("Impression et export avancés : livret, en-têtes, export PDF, ZIP et sommaires"),
+    "ocr": tr("Réglages de reconnaissance de texte (OCR)"),
+    "planner": tr("Planificateur de la semaine"),
+    "windows": tr("Aperçu détaché et comparaison de documents"),
+    "projects": tr("Projets, code et outils PDF"),
+    "routing": tr("Choix des applications par format (« Ouvrir avec »)"),
+    "customize": tr("Personnalisation : couleurs, police, barre d’outils et raccourcis"),
 }
 MODES = {
-    "simple": ("Simple", "Parcourir, chercher, apercevoir et imprimer."),
-    "teacher": ("Enseignant", "Corrigés, livrets, listes, planificateur, exports et outils PDF."),
-    "advanced": ("Avancé", "Toutes les fonctions."),
-    "custom": ("Personnalisé", "Les fonctions que tu coches."),
+    "simple": (tr("Simple"), tr("Parcourir, chercher, apercevoir et imprimer.")),
+    "teacher": (tr("Enseignant"), tr("Corrigés, livrets, listes, planificateur, exports et outils PDF.")),
+    "advanced": (tr("Avancé"), tr("Toutes les fonctions.")),
+    "custom": (tr("Personnalisé"), tr("Les fonctions que tu coches.")),
 }
 # The groups of the Enseignant mode
 TEACHER = ("teacher", "organize", "search", "output", "ocr", "planner", "windows")
@@ -153,38 +154,38 @@ def save_scope(value):
 def welcome(parent=None):
     """The one first-run dialog: what the application does, the interface mode and what is analysed."""
     dialog = QDialog(parent)
-    dialog.setWindowTitle("Bienvenue")
+    dialog.setWindowTitle(tr("Bienvenue"))
     dialog.setMinimumWidth(560)
     layout = QVBoxLayout(dialog)
 
     def text(content):
         layout.addWidget(label := QLabel(content, wordWrap=True))
         return label
-    text("Bibliothèque sert à <b>chercher dans tes fichiers</b>, les <b>apercevoir avant de les ouvrir</b> "
-         "(barre d’espace) et les <b>organiser sans risque</b> : l’indexation et l’aperçu ne les modifient jamais.")
-    text("Quelle interface veux-tu ? Le choix ne change que ce qui est affiché. "
-         "Tu peux en changer dans Paramètres › Interface.")
+    text(tr("Bibliothèque sert à <b>chercher dans tes fichiers</b>, les <b>apercevoir avant de les ouvrir</b> "
+         "(barre d’espace) et les <b>organiser sans risque</b> : l’indexation et l’aperçu ne les modifient jamais."))
+    text(tr("Quelle interface veux-tu ? Le choix ne change que ce qui est affiché. "
+         "Tu peux en changer dans Paramètres › Interface."))
     load()
     CURRENT["mode"] = "teacher" if workspaces.is_teacher() else "simple"  # suggested to newcomers
     dialog.choice = Choice()
     layout.addWidget(dialog.choice)
     dialog.scope = None
     if workspaces.is_home():
-        text("Cet espace montre tout ton dossier personnel. L’application demandera avant d’indexer son contenu.")
+        text(tr("Cet espace montre tout ton dossier personnel. L’application demandera avant d’indexer son contenu."))
     else:
-        question = text("Que faut-il analyser ?")
+        question = text(tr("Que faut-il analyser ?"))
         dialog.scope = scope_choice()
         question.setBuddy(dialog.scope)
-        dialog.scope.setAccessibleName("Dossiers à analyser")
+        dialog.scope.setAccessibleName(tr("Dossiers à analyser"))
         layout.addWidget(dialog.scope)
-        text("Les PDF trouvés sont indexés sur cet ordinateur. Pour choisir d’autres dossiers : "
-             "Paramètres › Bibliothèque.")
+        text(tr("Les PDF trouvés sont indexés sur cet ordinateur. Pour choisir d’autres dossiers : "
+             "Paramètres › Bibliothèque."))
     text(guide.summary())
-    more = QPushButton("Formats et outils facultatifs…", autoDefault=False)
+    more = QPushButton(tr("Formats et outils facultatifs…"), autoDefault=False)
     more.clicked.connect(lambda _: guide.show(dialog))
     layout.addWidget(more)
     buttons = QDialogButtonBox(QDialogButtonBox.Ok)
-    buttons.button(QDialogButtonBox.Ok).setText("Commencer")
+    buttons.button(QDialogButtonBox.Ok).setText(tr("Commencer"))
     buttons.accepted.connect(dialog.accept)
     layout.addWidget(buttons)
     return dialog

@@ -8,9 +8,10 @@ import sys
 from pathlib import Path
 
 from ._qt import QDesktopServices, QMenu, QMessageBox, QUrl, Qt
+from .i18n import tr
 
 SELECTED, FOLDER = "selected", "folder"
-TITLES = {"win32": "Afficher dans l’Explorateur", "darwin": "Afficher dans le Finder"}
+TITLES = {"win32": tr("Afficher dans l’Explorateur"), "darwin": tr("Afficher dans le Finder")}
 
 
 class Missing(OSError):
@@ -18,7 +19,7 @@ class Missing(OSError):
 
 
 def title():
-    return TITLES.get(sys.platform, "Afficher dans le gestionnaire de fichiers")
+    return TITLES.get(sys.platform, tr("Afficher dans le gestionnaire de fichiers"))
 
 
 def select_windows(path):
@@ -79,7 +80,7 @@ def reveal(path):
     if select(path):
         return SELECTED
     if not open_folder(os.path.dirname(path)):
-        raise OSError("Le dossier ne peut pas être ouvert.")
+        raise OSError(tr("Le dossier ne peut pas être ouvert."))
     return FOLDER
 
 
@@ -91,17 +92,16 @@ def show(path, parent=None):
     except Missing:
         folder = os.path.dirname(path)
         if not os.path.isdir(folder):
-            return QMessageBox.warning(parent, title(), f"Cet élément et son dossier n’existent plus, "
-                                                        f"ou ne sont pas accessibles :\n{path}")
-        question = f"Cet élément n’existe plus :\n{path}\n\nOuvrir le dossier qui le contenait ?"
+            return QMessageBox.warning(parent, title(), tr("Cet élément et son dossier n’existent plus, ou ne sont pas accessibles :\n{0}").format(path))
+        question = tr("Cet élément n’existe plus :\n{0}\n\nOuvrir le dossier qui le contenait ?").format(path)
         if QMessageBox.question(parent, title(), question) == QMessageBox.Yes and not open_folder(folder):
-            QMessageBox.warning(parent, title(), f"Impossible d’ouvrir :\n{folder}")
+            QMessageBox.warning(parent, title(), tr("Impossible d’ouvrir :\n{0}").format(folder))
         return
     except OSError as error:
         return QMessageBox.warning(parent, title(), f"{error}\n{path}")
     if outcome == FOLDER:
-        QMessageBox.information(parent, title(), "Cet ordinateur ne permet pas de sélectionner l’élément : "
-                                f"le dossier a été ouvert.\nCherche « {os.path.basename(path)} ».")
+        QMessageBox.information(parent, title(), tr("Cet ordinateur ne permet pas de sélectionner l’élément : le dossier a été ouvert.\nCherche "
+                "« {0} ».").format(os.path.basename(path)))
 
 
 def attach(view, path_of):

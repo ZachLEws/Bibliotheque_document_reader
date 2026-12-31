@@ -7,11 +7,12 @@ from .config import default_label, label, order
 from .constants import LEVELS
 from .filters import marks
 from .paths import nfc
+from .i18n import tr
 
-TITLE = "Modification groupée"
-NAMES = {"niveaux": "Groupes", "matieres": "Matières", "tags": "Étiquettes", "notes": "Notes"}
-UNREADABLE = "modifications.json est illisible : corrige-le ou renomme-le."
-STALE = "Les informations ont changé entre-temps. Rien n’a été enregistré : recommence."
+TITLE = tr("Modification groupée")
+NAMES = {"niveaux": tr("Groupes"), "matieres": tr("Matières"), "tags": tr("Étiquettes"), "notes": "Notes"}
+UNREADABLE = tr("modifications.json est illisible : corrige-le ou renomme-le.")
+STALE = tr("Les informations ont changé entre-temps. Rien n’a été enregistré : recommence.")
 
 
 def entries(window, keys):
@@ -28,24 +29,24 @@ def entries(window, keys):
 
 def shown(field, value):
     if value is None or value == [] or value == "":
-        return "(aucun)"
+        return tr("(aucun)")
     if field == "notes":
         return "« " + " ⏎ ".join(value.split("\n")) + " »"
     name = {"niveaux": label, "matieres": default_label}.get(field, str)
-    return ", ".join("(aucun)" if x == "autres" else name(x) for x in value)
+    return ", ".join(tr("(aucun)") if x == "autres" else name(x) for x in value)
 
 
 class Choices(QDialog):
     """What to add or remove. A box keeps the mixed state until it is clicked."""
     def __init__(self, window, keys, parent):
         super().__init__(parent)
-        self.setWindowTitle(f"{TITLE} : {len(keys)} éléments")
+        self.setWindowTitle(tr("{0} : {1} éléments").format(TITLE, len(keys)))
         self.resize(820, 620)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(14, 14, 14, 14)
         layout.setSpacing(10)
-        layout.addWidget(QLabel("Coché : ajouter à tous. Décoché : retirer de tous. Une case à moitié cochée "
-                                "reste comme elle est. Aucun fichier n’est modifié, renommé ni déplacé.",
+        layout.addWidget(QLabel(tr("Coché : ajouter à tous. Décoché : retirer de tous. Une case à moitié cochée "
+                                "reste comme elle est. Aucun fichier n’est modifié, renommé ni déplacé."),
                                 wordWrap=True))
         docs = [window.docs[window.number[k]] for k in keys]
         tags = {}
@@ -69,7 +70,7 @@ class Choices(QDialog):
                 count = sum(has(d, value) for d in docs)
                 state = Qt.Checked if count == len(docs) else Qt.PartiallyChecked if count else Qt.Unchecked
                 mixed = state == Qt.PartiallyChecked
-                item = QListWidgetItem(text(value) + (f"  ({count} sur {len(docs)})" if mixed else ""), box)
+                item = QListWidgetItem(text(value) + (tr("  ({0} sur {1})").format(count, len(docs)) if mixed else ""), box)
                 flags = item.flags() | Qt.ItemIsUserCheckable
                 item.setFlags(flags | Qt.ItemIsUserTristate if mixed else flags)
                 item.setData(Qt.UserRole, value)
@@ -80,26 +81,26 @@ class Choices(QDialog):
             row.addLayout(column)
             self.lists[field] = box
         layout.addLayout(row)
-        self.new_tags = QLineEdit(placeholderText="séparées par des virgules")
-        self.new_tags.setAccessibleName("Nouvelles étiquettes")
-        layout.addWidget(QLabel("Ajouter d’autres étiquettes :"))
+        self.new_tags = QLineEdit(placeholderText=tr("séparées par des virgules"))
+        self.new_tags.setAccessibleName(tr("Nouvelles étiquettes"))
+        layout.addWidget(QLabel(tr("Ajouter d’autres étiquettes :")))
         layout.addWidget(self.new_tags)
         self.mode = QComboBox()
-        for text, value in (("Notes : ne pas changer", ""), ("Ajouter à la fin de chaque note", batch.APPEND),
-                            ("Retirer ces lignes des notes", batch.REMOVE),
-                            ("Remplacer chaque note (vide : effacer)", batch.REPLACE)):
+        for text, value in ((tr("Notes : ne pas changer"), ""), (tr("Ajouter à la fin de chaque note"), batch.APPEND),
+                            (tr("Retirer ces lignes des notes"), batch.REMOVE),
+                            (tr("Remplacer chaque note (vide : effacer)"), batch.REPLACE)):
             self.mode.addItem(text, value)
-        self.mode.setAccessibleName("Action sur les notes")
+        self.mode.setAccessibleName(tr("Action sur les notes"))
         layout.addWidget(self.mode)
         self.note = QPlainTextEdit()
-        self.note.setAccessibleName("Texte de la note")
+        self.note.setAccessibleName(tr("Texte de la note"))
         self.note.setMaximumHeight(100)
         self.note.setEnabled(False)
         self.mode.currentIndexChanged.connect(lambda _: self.note.setEnabled(bool(self.mode.currentData())))
         layout.addWidget(self.note)
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        buttons.button(QDialogButtonBox.Ok).setText("Voir les changements…")
-        buttons.button(QDialogButtonBox.Cancel).setText("Annuler")
+        buttons.button(QDialogButtonBox.Ok).setText(tr("Voir les changements…"))
+        buttons.button(QDialogButtonBox.Cancel).setText(tr("Annuler"))
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
@@ -126,30 +127,30 @@ class Preview(QDialog):
     """Each value that will change, before and after."""
     def __init__(self, window, changes, remarks, action, parent):
         super().__init__(parent)
-        self.setWindowTitle("Changements à confirmer")
+        self.setWindowTitle(tr("Changements à confirmer"))
         self.resize(820, 560)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(14, 14, 14, 14)
         layout.setSpacing(10)
-        for text in (f"{len(changes)} élément(s) changeront.", *remarks):
+        for text in (tr("{0} élément(s) changeront.").format(len(changes)), *remarks):
             layout.addWidget(QLabel(text, wordWrap=True, textFormat=Qt.PlainText))
         self.tree = QTreeWidget()
         self.tree.setHeaderHidden(True)
-        self.tree.setAccessibleName("Changements")
+        self.tree.setAccessibleName(tr("Changements"))
         for key, fields in changes.items():
             d = window.docs[window.number[key]] if key in window.number else None
             head = QTreeWidgetItem(self.tree, [f"{d['title']}  ({d['path'].name})" if d else key])
             head.setToolTip(0, str(window.lib / key))
             for field, (before, after) in fields.items():
                 # restoring a field that was not saved: the original value comes back
-                new = "valeur d’origine" if after is None else shown(field, after)
+                new = tr("valeur d’origine") if after is None else shown(field, after)
                 text = f"{NAMES[field]} : {shown(field, before)}  →  {new}"
                 QTreeWidgetItem(head, [text]).setToolTip(0, text)
         self.tree.expandAll()
         layout.addWidget(self.tree)
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         buttons.button(QDialogButtonBox.Ok).setText(action)
-        buttons.button(QDialogButtonBox.Cancel).setText("Retour")
+        buttons.button(QDialogButtonBox.Cancel).setText(tr("Retour"))
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
@@ -174,13 +175,13 @@ def edit(window, chosen, parent=None):
             if edits is None:
                 return QMessageBox.warning(parent, TITLE, UNREADABLE)
             changes, kept = batch.plan(entries(window, keys), edits, dialog.operations())
-            remarks = [f"{len(kept)} élément(s) gardent le groupe de leur dossier : déplace-les pour le changer."] \
+            remarks = [tr("{0} élément(s) gardent le groupe de leur dossier : déplace-les pour le changer.").format(len(kept))] \
                 if kept else []
             if not changes:
-                QMessageBox.information(dialog, TITLE, "\n".join(["Aucune valeur ne changerait.", *remarks]))
+                QMessageBox.information(dialog, TITLE, "\n".join([tr("Aucune valeur ne changerait."), *remarks]))
                 continue
-            preview = Preview(window, changes, [*remarks, "Tu pourras annuler cette modification."],
-                              "Enregistrer", dialog)
+            preview = Preview(window, changes, [*remarks, tr("Tu pourras annuler cette modification.")],
+                              tr("Enregistrer"), dialog)
             accepted = preview.exec() == QDialog.Accepted
             preview.deleteLater()
             if not accepted:
@@ -190,7 +191,7 @@ def edit(window, chosen, parent=None):
             except batch.Changed:
                 QMessageBox.warning(parent, TITLE, STALE)
             except (OSError, ValueError) as error:
-                QMessageBox.warning(parent, TITLE, f"Non enregistré : {error}")
+                QMessageBox.warning(parent, TITLE, tr("Non enregistré : {0}").format(error))
             return reload(window)
     finally:
         dialog.deleteLater()
@@ -209,15 +210,15 @@ def undo(window, parent=None):
         past = batch.history(window.root)
         edits = batch.read(window.root / "modifications.json", dict)
         if not past:
-            return QMessageBox.information(parent, TITLE, "Aucune modification groupée à annuler.")
+            return QMessageBox.information(parent, TITLE, tr("Aucune modification groupée à annuler."))
         step = past[-1]
         changes, later = batch.reversal(edits, step)
-        remarks = [f"Modification du {step['when']}."]
+        remarks = [tr("Modification du {0}.").format(step['when'])]
         if later:
             names = ", ".join(f"{key} ({NAMES[field]})" for key, field in later[:6])
-            remarks.append(f"{len(later)} valeur(s) modifiée(s) depuis seront conservées : {names}"
+            remarks.append(tr("{0} valeur(s) modifiée(s) depuis seront conservées : {1}").format(len(later), names)
                            + ("…" if len(later) > 6 else ""))
-        preview = Preview(window, changes, remarks, "Annuler la modification", parent)
+        preview = Preview(window, changes, remarks, tr("Annuler la modification"), parent)
         accepted = preview.exec() == QDialog.Accepted
         preview.deleteLater()
         if not accepted:
@@ -226,5 +227,5 @@ def undo(window, parent=None):
     except batch.Changed:
         QMessageBox.warning(parent, TITLE, STALE)
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
-        QMessageBox.warning(parent, TITLE, f"Annulation impossible : {error}")
+        QMessageBox.warning(parent, TITLE, tr("Annulation impossible : {0}").format(error))
     reload(window)

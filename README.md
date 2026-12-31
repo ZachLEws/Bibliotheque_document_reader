@@ -1,4 +1,77 @@
-# Bibliotheque_document_reader
+# Bibliothèque
+
+A local, offline desktop app to find, read, edit, organize and print your files,
+for Windows and macOS (Linux from source). The interface is in French or English.
+No account, no network connection and no AI model: your files stay on your computer.
+
+It started as a small helper for a teacher to search and print their PDFs. It grew
+from there: more file formats, editors, a file explorer, workspaces for
+programmers and for your whole user folder, and much more. The teacher tools are
+still here, as one part of a general-purpose library. It is
+[open source](#open-source): do what you like with it.
+
+It is a beta: back up your library before installing a new version.
+
+[Download](https://github.com/ZachLEws/Bibliotheque_document_reader/releases) ·
+[user guide](docs/USER_GUIDE.md) (install, system requirements, backup, known
+limitations, problem reports) · [guide d’utilisation](docs/GUIDE_UTILISATEUR.md)
+
+## Features
+
+**Find**
+- Search inside PDFs, text, code, Word, PowerPoint, Excel, OpenDocument, RTF and
+  EPUB files (which formats are searched depends on the workspace).
+- OCR for scanned PDFs and for text inside images and screenshots (with Tesseract).
+- Phrases, exclusions, field filters, « OU », synonyms, highlighted matches and
+  similar documents.
+- Filter chips, coloured tags, subjects, saved views and Smart Views.
+- Windows-wide search shortcut (off by default).
+
+**Read and preview**
+- Cover grid with thumbnails, quick preview with Space, preview panel that can be
+  detached, side-by-side comparison of documents and of text or code files.
+- Built-in PDF viewer with outline, search matches, bookmarks and excerpt export.
+- Distraction-free reading view that can read aloud with a voice of your computer.
+- Code highlighting and code outline (classes, functions, headings).
+- ZIP browsing, preview and safe extraction.
+
+**Edit**
+- Text, code, Markdown, CSV, TSV and JSON.
+- DOCX, ODT and RTF text; XLSX and ODS cells; PPTX and ODP slide text, notes and
+  order. What the editor does not show is kept, with backups and crash recovery.
+- PDF tools: rotate, extract, split and remove blank pages (copies by default).
+
+**Organize**
+- Groups that are real folders, favorites, lists, tags and notes.
+- Edit many entries at once, or rename many files from a pattern, both with undo.
+- Weekly planner with notes, time slots and a printable schedule.
+- Optional follow-up of dates, reading, warranties, contracts and coursework.
+- Archive, trash history, duplicate review, library health check and Downloads
+  cleanup.
+
+**Manage files**
+- File explorer with tabs, two panes, history, pinned folders, copy, move and
+  drag-and-drop.
+- Drives, USB devices and network locations; extra scanned folders.
+- Show in Explorer or Finder, and optional Windows right-click entries.
+
+**Teach**
+- Print exercises or answer keys, booklets, leaflets, mini-zines, contact sheets,
+  headers and footers.
+- Merged PDF with cover and table of contents, list syllabus (CSV, Markdown,
+  HTML), ZIP sharing of lists.
+
+**Program**
+- Projects found automatically, project home (README, manifests, languages, Git
+  branch and status) and a `TODO` / `FIXME` list.
+- Open a project or a single file in your editor, at the matching line.
+
+**Make it yours**
+- Workspaces (teacher, programmer, whole user folder and more) and several users.
+- Simple, Teacher, Advanced or Custom interface modes.
+- Themes, colour schemes, fonts, shortcuts and an application per file format.
+- Keyboard navigation and screen reader support, first-run tutorial.
+- Problem report that you review and send yourself; the app sends nothing.
 
 ## Build the application
 
@@ -15,6 +88,13 @@ GitHub Actions builds and packages Windows, Apple Silicon macOS, and Intel
 macOS versions using `.github/workflows/build.yml`.
 The application icon is set from `assets\images\biblio.icns`; Windows uses its
 generated `.ico` counterpart.
+
+Build releases in a fresh virtual environment (`py -m venv`), otherwise unrelated
+packages installed on the computer can be collected. Check the result with
+`py tools/check_package.py dist\Bibliotheque`; `Bibliotheque.exe --self-test report.txt`
+checks a built copy without touching settings or libraries. The release workflow
+also runs `tools/test_install.ps1` and `tools/test_install_macos.sh`, which install
+for real and are meant for throwaway machines only.
 
 ## Run from source
 
@@ -413,6 +493,30 @@ reading. « Passer » or Escape ends it, and it does not come back by itself.
 the first step. Installations that already existed are not shown it. It is in
 French, like the rest of the interface.
 
+## Language
+
+The interface is in French or English. It follows the computer (English on an
+English system, French otherwise) unless one is chosen in Settings > Interface;
+the change applies at the next start. Only what is shown is translated: tags,
+group and folder names, colour scheme names and tracker values are stored as
+before, so both languages read the same files.
+
+To add or change a text, write it in French inside `tr("...")` and add its
+English to `bureau/i18n_en.py`. Put values in afterwards
+(`tr("{0} fichier(s)").format(n)`). `tests/test_access.py` fails if an English
+entry is missing.
+
+## Keyboard and screen readers
+
+- Tab and Shift+Tab move through a window in the order it is laid out. The
+  focused control has a thicker border, and the current cover or group a ring.
+- In the list: arrows move, Enter opens, Space previews a file or opens and
+  closes a group, the Menu key (or Shift+F10) opens the menu.
+- In the text and document editors Tab writes; Ctrl+Tab and Ctrl+Shift+Tab
+  leave the editor. In a spreadsheet grid, use Ctrl+Tab too.
+- A screen reader is told the number of search results and what the editor
+  reports after saving.
+
 ## Interface modes
 
 Installations that already existed are not asked and keep showing everything.
@@ -553,7 +657,8 @@ The shortcut works while Bibliothèque is running, also minimized; closing the
 app releases it until the next launch. If another program already holds the
 keys, the app says so and keeps what you had. Windows reports only that
 combination to the app (no keyboard hook), and nothing typed is logged or saved.
-Turning it off releases it at once; uninstalling removes the saved choice.
+Turning it off releases it at once. Uninstalling keeps the saved choice with the
+other settings.
 
 ## Appearance
 
@@ -688,3 +793,29 @@ For example, an index entry can look like this:
 
 For an existing installation, update that library's own `index.json` instead.
 The app does not replace an existing index with the bundled one.
+
+## Open source
+
+Bibliothèque began as a teacher’s PDF helper and became what you see here. Take it
+wherever you want next: use it, copy it, change it, rename it, share it, sell it,
+or build something completely different from it. You don’t need to ask, and you
+don’t need to credit anyone. The code and documentation written for this project
+are under [MIT No Attribution](LICENSE) (MIT-0), with no warranty.
+
+This covers this project’s own work only. What it is built on keeps its own
+license, which matters if you **distribute** the app or something made from it:
+
+| Component | License |
+| --- | --- |
+| [PyMuPDF](https://github.com/pymupdf/PyMuPDF) (PDF engine) | AGPL-3.0, or a commercial license from Artifex |
+| [PySide6 / Qt](https://doc.qt.io/qtforpython-6/) | LGPL-3.0, GPL or commercial |
+| [watchdog](https://github.com/gorakhargosh/watchdog) | Apache-2.0 |
+| [RapidFuzz](https://github.com/rapidfuzz/RapidFuzz) | MIT |
+| [Pygments](https://pygments.org/) | BSD-2-Clause |
+| [PyInstaller](https://pyinstaller.org/) (build only) | GPL with an exception for built applications |
+| Language logos in `assets/languages` | [MIT](assets/languages/LICENSE) (Devicon); logos remain trademarks of their owners |
+| File type icons in `assets/filetypes` | [MIT](assets/filetypes/LICENSE) (Material Icon Theme) |
+
+In particular, because of PyMuPDF, a distributed build that includes it must follow
+the AGPL (share the complete source with the people you give it to), unless you buy
+a commercial license or replace PyMuPDF.

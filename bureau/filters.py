@@ -8,6 +8,7 @@ from .config import CFG, default_label, subject_color
 from .models import FlowLayout
 from .paths import nfc, norm
 from ._qt import Qt
+from .i18n import tr
 
 FACETS = ("years", "cycles", "subjects", "marks", "status")
 
@@ -26,7 +27,7 @@ def marks():
 
 
 def marks_title():
-    return "Différenciation" if workspaces.is_teacher() else "Marqueurs"
+    return tr("Différenciation") if workspaces.is_teacher() else tr("Marqueurs")
 
 
 def doc_marks(doc):
@@ -40,8 +41,8 @@ def clean_mark(text):
 
 
 def statuses():
-    return {"nokey": "Sans corrigé" if workspaces.is_teacher() else "Sans annexe",
-            "unopened": "Jamais ouvert", "ocr": "OCR incomplet"}
+    return {"nokey": tr("Sans corrigé") if workspaces.is_teacher() else tr("Sans annexe"),
+            "unopened": tr("Jamais ouvert"), "ocr": tr("OCR incomplet")}
 
 
 def clean_view(data):
@@ -110,7 +111,7 @@ class Facet(QPushButton):
 
     def show_text(self):
         names = [text for text, value in self.items if value in self.selected]
-        shown = ", ".join(names) if len(names) <= 2 else f"{len(names)} choix"
+        shown = ", ".join(names) if len(names) <= 2 else tr("{0} choix").format(len(names))
         self.setText((f"{self.title} : {shown}" if names else self.title).replace("&", "&&"))
         self.setProperty("active", bool(names))
         self.style().unpolish(self)
@@ -134,18 +135,18 @@ class FilterBar:
     """The legend and chip rows of the library, and what is selected in them."""
     def __init__(self, library):
         self.library = library
-        self.year = Facet("Année" if workspaces.is_teacher() else "Groupe", library.refresh)
-        self.cycle = Facet("Cycle", library.refresh)
+        self.year = Facet(tr("Année") if workspaces.is_teacher() else tr("Groupe"), library.refresh)
+        self.cycle = Facet(tr("Cycle"), library.refresh)
         self.subjects, self.marks, self.status = set(), set(), set()
         self.smart = ""  # a Smart View of the Programmer workspace
         self.legend, self.chips = FlowLayout(), FlowLayout()
         self.subject_pills, self.mark_pills, self.status_pills = {}, {}, {}
-        self.views = QPushButton("Vues enregistrées", autoDefault=False)
+        self.views = QPushButton(tr("Vues enregistrées"), autoDefault=False)
         self.views.setObjectName("pill")
         menu = QMenu(self.views)
         menu.aboutToShow.connect(lambda: self.fill_views(menu))
         self.views.setMenu(menu)
-        self.print_button = QPushButton("Imprimer les résultats", autoDefault=False)
+        self.print_button = QPushButton(tr("Imprimer les résultats"), autoDefault=False)
         self.print_button.setObjectName("primary")
         self.print_button.clicked.connect(lambda _: library.print_results())
 
@@ -220,16 +221,16 @@ class FilterBar:
             if not organize and mark not in self.marks:
                 continue
             button = self.mark_pills[mark] = pill(mark, mark in self.marks)
-            button.setToolTip(f"{marks_title()} · clic droit : imprimer, renommer, retirer")
+            button.setToolTip(tr("{0} · clic droit : imprimer, renommer, retirer").format(marks_title()))
             button.clicked.connect(lambda _, m=mark: self.flip(self.marks, m))
             button.setContextMenuPolicy(Qt.CustomContextMenu if organize else Qt.NoContextMenu)
             button.customContextMenuRequested.connect(lambda p, m=mark, b=button: self.mark_menu(m, b.mapToGlobal(p)))
             self.add(self.chips, button)
         if not organize:
             return
-        add = QPushButton("+ Marqueur", autoDefault=False)
+        add = QPushButton(tr("+ Marqueur"), autoDefault=False)
         add.setObjectName("pill")
-        add.setToolTip(f"Nouveau marqueur ({marks_title().lower()})")
+        add.setToolTip(tr("Nouveau marqueur ({0})").format(marks_title().lower()))
         add.clicked.connect(lambda _: self.library.new_mark(self.library))
         self.add(self.chips, add)
 
@@ -240,9 +241,9 @@ class FilterBar:
 
     def mark_menu(self, mark, position):
         menu = QMenu(self.library)
-        menu.addAction("Imprimer ce sous-groupe", lambda: self.print_mark(mark))
-        menu.addAction("Renommer…", lambda: self.library.rename_mark(mark))
-        menu.addAction("Retirer de la barre", lambda: self.library.remove_mark(mark))
+        menu.addAction(tr("Imprimer ce sous-groupe"), lambda: self.print_mark(mark))
+        menu.addAction(tr("Renommer…"), lambda: self.library.rename_mark(mark))
+        menu.addAction(tr("Retirer de la barre"), lambda: self.library.remove_mark(mark))
         menu.exec(position)
         menu.deleteLater()
 
@@ -261,10 +262,10 @@ class FilterBar:
             menu.addAction(name.replace("&", "&&"), lambda n=name: self.apply_view(n))
         if views:
             menu.addSeparator()
-        menu.addAction("Enregistrer la vue actuelle…", self.save_view)
+        menu.addAction(tr("Enregistrer la vue actuelle…"), self.save_view)
         if views:
-            for title, action in (("Exporter le sommaire", self.export_view), ("Renommer", self.rename_view),
-                                  ("Supprimer", self.delete_view)):
+            for title, action in ((tr("Exporter le sommaire"), self.export_view), (tr("Renommer"), self.rename_view),
+                                  (tr("Supprimer"), self.delete_view)):
                 sub = menu.addMenu(title)
                 for name in sorted(views, key=norm):
                     sub.addAction(name.replace("&", "&&"), lambda n=name, a=action: a(n))
@@ -285,27 +286,27 @@ class FilterBar:
         library = self.library
         view = {"query": library.search.text().strip(), **self.state()}
         if not any(view.values()):
-            return QMessageBox.information(library, "Vues", "Fais d’abord une recherche ou choisis des filtres.")
-        name, ok = QInputDialog.getText(library, "Enregistrer la vue", "Nom de la vue :")
+            return QMessageBox.information(library, tr("Vues"), tr("Fais d’abord une recherche ou choisis des filtres."))
+        name, ok = QInputDialog.getText(library, tr("Enregistrer la vue"), tr("Nom de la vue :"))
         name = name.strip()
         if not ok or not name:
             return
-        if name in library.views and QMessageBox.question(library, "Vues", f"Remplacer « {name} » ?") != QMessageBox.Yes:
+        if name in library.views and QMessageBox.question(library, tr("Vues"), tr("Remplacer « {0} » ?").format(name)) != QMessageBox.Yes:
             return
         library.views[name] = view
         library.save_state()
 
     def rename_view(self, old):
         library = self.library
-        new, ok = QInputDialog.getText(library, "Renommer la vue", "Nouveau nom :", text=old)
+        new, ok = QInputDialog.getText(library, tr("Renommer la vue"), tr("Nouveau nom :"), text=old)
         new = new.strip()
         if ok and new and new != old:
             if new in library.views:
-                return QMessageBox.warning(library, "Vues", "Une vue porte déjà ce nom.")
+                return QMessageBox.warning(library, tr("Vues"), tr("Une vue porte déjà ce nom."))
             library.views[new] = library.views.pop(old)
             library.save_state()
 
     def delete_view(self, name):
-        if QMessageBox.question(self.library, "Vues", f"Supprimer la vue « {name} » ?") == QMessageBox.Yes:
+        if QMessageBox.question(self.library, tr("Vues"), tr("Supprimer la vue « {0} » ?").format(name)) == QMessageBox.Yes:
             self.library.views.pop(name)
             self.library.save_state()

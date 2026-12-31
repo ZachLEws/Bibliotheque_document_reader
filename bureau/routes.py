@@ -13,6 +13,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from . import filetypes
+from .i18n import tr
 
 PLACEHOLDERS = ("file", "project_root", "line")
 PROJECT_MODES = ("ask", "file", "project")
@@ -61,7 +62,7 @@ def expand(args, file, project_root, line=1):
 
         def value(match):
             if match[1] not in values:
-                raise LaunchError(f"Variable inconnue : {match[0]}. Variables possibles : "
+                raise LaunchError(tr("Variable inconnue : {0}. Variables possibles : ").format(match[0])
                                   + ", ".join(f"{{{name}}}" for name in PLACEHOLDERS) + ".")
             return quote(values[match[1]], safe="") if url else values[match[1]]
         result.append(re.sub(r"\{([A-Za-z_]+)\}", value, arg))
@@ -107,10 +108,10 @@ def resolve_program(program):
     found = program if os.path.isabs(program) else shutil.which(program)
     # a relative result would come from the current folder, which may hold anything
     if not found or not os.path.isabs(found) or not os.path.isfile(found):
-        raise LaunchError(f"Programme introuvable :\n{program}")
+        raise LaunchError(tr("Programme introuvable :\n{0}").format(program))
     if sys.platform == "win32" and Path(found).suffix.lower() in (".bat", ".cmd"):
-        raise LaunchError(f"Les scripts .bat et .cmd ne sont pas acceptés : un nom de fichier pourrait y être exécuté "
-                          f"comme une commande. Choisis le programme .exe.\n{found}")
+        raise LaunchError(tr("Les scripts .bat et .cmd ne sont pas acceptés : un nom de fichier pourrait y être exécuté "
+                "comme une commande. Choisis le programme .exe.\n{0}").format(found))
     return found
 
 
@@ -133,7 +134,7 @@ def launch(route, file, project_root, line=1, use_project=False):
     try:
         return subprocess.Popen(arguments, env=environment, shell=False)
     except (OSError, ValueError) as error:
-        raise LaunchError(f"Impossible de lancer :\n{program}\n{error}") from error
+        raise LaunchError(tr("Impossible de lancer :\n{0}\n{1}").format(program, error)) from error
 
 
 # ---------------------------------------------------------------- what is installed

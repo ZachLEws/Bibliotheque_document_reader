@@ -9,6 +9,7 @@ from ._qt import (QApplication, QCheckBox, QColor, QEvent, QFontMetricsF, QHBoxL
                   QLineEdit, QPainter, QPalette, QPlainTextEdit, QPushButton, QRect, QSize, QSplitter,
                   QSyntaxHighlighter, QTextCharFormat, QTextCursor, QTextDocument, QTextEdit, QTextFormat, QTimer,
                   QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget, Qt)
+from .i18n import tr
 
 TAB_SPACES = 4
 COLORED = 100_000  # characters coloured: more would delay the preview
@@ -241,7 +242,7 @@ class CodeEdit(QPlainTextEdit):
 class FindField(QLineEdit):
     """Keeps Enter and Escape to itself: the preview window would open the file or close."""
     def __init__(self, view):
-        super().__init__(placeholderText="Rechercher", clearButtonEnabled=True)
+        super().__init__(placeholderText=tr("Rechercher"), clearButtonEnabled=True)
         self.view = view
 
     def event(self, event):
@@ -272,10 +273,10 @@ class OutlinePanel(QWidget):
         self.note = QLabel(wordWrap=True, textFormat=Qt.PlainText)
         layout.addWidget(self.note)
         self.tree = QTreeWidget(headerHidden=True, uniformRowHeights=True)
-        self.tree.setAccessibleName("Plan du fichier")
+        self.tree.setAccessibleName(tr("Plan du fichier"))
         layout.addWidget(self.tree, 1)
-        self.open_button = QPushButton("Ouvrir à cette ligne", autoDefault=False)
-        self.open_button.setToolTip("Ouvrir le fichier dans l’éditeur, à la ligne de l’élément choisi")
+        self.open_button = QPushButton(tr("Ouvrir à cette ligne"), autoDefault=False)
+        self.open_button.setToolTip(tr("Ouvrir le fichier dans l’éditeur, à la ligne de l’élément choisi"))
         self.open_button.clicked.connect(lambda _: self.open_chosen())
         layout.addWidget(self.open_button)
         self.open_button.hide()
@@ -299,20 +300,20 @@ class OutlinePanel(QWidget):
         chosen = chosen and (chosen.text(0), chosen.data(0, Qt.UserRole))
         self.tree.clear()
         if found.symbols is None:
-            note = f"Pas de plan pour ce langage ({language}). « Rechercher » permet de parcourir le texte."
+            note = tr("Pas de plan pour ce langage ({0}). « Rechercher » permet de parcourir le texte.").format(language)
         else:
             note = found.note
             if self.truncated:
-                note = f"{note}\nAperçu tronqué : la fin du fichier manque au plan.".strip()
+                note = tr("{0}\nAperçu tronqué : la fin du fichier manque au plan.").format(note).strip()
             if not found.symbols:
-                note = f"{note}\nAucun élément trouvé.".strip()
+                note = tr("{0}\nAucun élément trouvé.").format(note).strip()
         self.note.setText(note)
         self.note.setVisible(bool(note))
         parents = []  # the last item of each depth
         for symbol in found.symbols or ():
-            label = symbol.name if symbol.kind == "titre" else f"{symbol.kind} {symbol.name}"
+            label = symbol.name if symbol.kind == "titre" else f"{tr(symbol.kind)} {symbol.name}"
             item = QTreeWidgetItem([f"{label}  ·  {symbol.line}"])
-            item.setToolTip(0, f"{label}, ligne {symbol.line}")
+            item.setToolTip(0, tr("{0}, ligne {1}").format(label, symbol.line))
             item.setData(0, Qt.UserRole, symbol.line)
             del parents[symbol.depth:]
             if parents:
@@ -338,9 +339,9 @@ class CodeView(QWidget):
             options.addWidget(QLabel(language))
         options.addStretch()
         self.outline_button = None
-        self.numbers = QCheckBox("Numéros de ligne")
+        self.numbers = QCheckBox(tr("Numéros de ligne"))
         options.addWidget(self.numbers)
-        find = QPushButton("Rechercher", autoDefault=False)
+        find = QPushButton(tr("Rechercher"), autoDefault=False)
         find.setToolTip(QKeySequence(QKeySequence.Find).toString(QKeySequence.NativeText))
         find.clicked.connect(lambda _: self.open_find())
         options.addWidget(find)
@@ -354,7 +355,7 @@ class CodeView(QWidget):
         if language != highlight.TEXT and self.editor.outlined:
             self.add_outline(options)
         if self.editor.partly:
-            options.insertWidget(1, QLabel("(couleurs au début seulement)"))
+            options.insertWidget(1, QLabel(tr("(couleurs au début seulement)")))
 
         self.bar = QWidget()
         row = QHBoxLayout(self.bar)
@@ -362,9 +363,9 @@ class CodeView(QWidget):
         self.field, self.result = FindField(self), QLabel()
         row.addWidget(self.field, 1)
         row.addWidget(self.result)
-        for label, tip, action in (("↑", "Précédent", lambda: self.find_next(True)),
-                                   ("↓", "Suivant", lambda: self.find_next(False)),
-                                   ("✕", "Fermer la recherche", self.close_find)):
+        for label, tip, action in (("↑", tr("Précédent"), lambda: self.find_next(True)),
+                                   ("↓", tr("Suivant"), lambda: self.find_next(False)),
+                                   ("✕", tr("Fermer la recherche"), self.close_find)):
             button = QPushButton(label, autoDefault=False, toolTip=tip)
             button.clicked.connect(lambda _, a=action: a())
             row.addWidget(button)
@@ -381,8 +382,8 @@ class CodeView(QWidget):
 
     def add_outline(self, options):
         """The « Plan » button. The text is only analysed while the outline is shown."""
-        self.outline_button = QPushButton("Plan", autoDefault=False, checkable=True)
-        self.outline_button.setToolTip("Classes, fonctions et titres du fichier")
+        self.outline_button = QPushButton(tr("Plan"), autoDefault=False, checkable=True)
+        self.outline_button.setToolTip(tr("Classes, fonctions et titres du fichier"))
         options.insertWidget(options.count(), self.outline_button)
         self.outline = OutlinePanel(self.editor.go_to_line)
         self.split.insertWidget(0, self.outline)
@@ -444,7 +445,7 @@ class CodeView(QWidget):
     def find_next(self, backward=False, restart=False):
         text = self.field.text()
         found = self.editor.search(text, backward, restart)
-        self.result.setText("Aucun résultat" if text and not found else "")
+        self.result.setText(tr("Aucun résultat") if text and not found else "")
 
     def close_find(self):
         self.bar.hide()

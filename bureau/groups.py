@@ -10,6 +10,7 @@ import time
 from .config import FOLDERS, SEP
 from .filetypes import ignored_folder
 from .paths import nfc
+from .i18n import tr
 
 
 BAD_CHARACTERS = r'[<>:"/\\|?*\x00-\x1f]'
@@ -33,7 +34,7 @@ def folder_for(level):
     for name in level.split(SEP):
         part = re.sub(BAD_CHARACTERS, "-", "_".join(name.split())).rstrip(". ")
         if not part or ignored_folder(part):
-            raise ValueError(f"« {name} » ne peut pas servir de nom de dossier.")
+            raise ValueError(tr("« {0} » ne peut pas servir de nom de dossier.").format(name))
         parts.append(part)
     return "/".join(parts)
 
@@ -100,7 +101,7 @@ def rekey(root, key, level=None):
             filled = [new for _, v, new in moved if v]
             twice = next((new for new in filled if filled.count(new) > 1), None)
             if twice:
-                raise ValueError(f"Des informations sont déjà enregistrées pour « {twice} » ({name}).")
+                raise ValueError(tr("Des informations sont déjà enregistrées pour « {0} » ({1}).").format(twice, name))
             # an empty entry must not replace the one that holds something
             kept = {k: v for k, v, new in moved if v or new not in filled}
         else:
@@ -150,7 +151,7 @@ def move(root, library, old, new, key=None, level=None):
     source, target = library / old, library / new
     # a change of capitals only is the same file on Windows and macOS
     if target.exists() and not (str(source).casefold() == str(target).casefold() and os.path.samefile(source, target)):
-        raise FileExistsError(f"{new} existe déjà.")
+        raise FileExistsError(tr("{0} existe déjà.").format(new))
     changes = rekey(root, key or (lambda k: nfc(new) if k == nfc(old) else k), level)
     target.parent.mkdir(parents=True, exist_ok=True)
     relocate(source, target)

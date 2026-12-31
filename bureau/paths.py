@@ -16,6 +16,7 @@ if "TESSDATA_PREFIX" not in os.environ:
             break
 
 from ._qt import QStandardPaths
+from .i18n import tr
 
 def resource_path(relative_path: str | Path) -> str:
     """Return the absolute path to a bundled resource or its source-tree copy."""
@@ -33,7 +34,7 @@ def create_default_library():
     """Create the first-run library in Documents, outside the bundled application."""
     documents = QStandardPaths.writableLocation(QStandardPaths.DocumentsLocation)
     if not documents:
-        raise OSError("Impossible de trouver le dossier Documents.")
+        raise OSError(tr("Impossible de trouver le dossier Documents."))
     root = Path(documents) / "Bibliotheque"
     root.mkdir(parents=True, exist_ok=True)
     (root / "bibliothèque").mkdir(exist_ok=True)
@@ -41,7 +42,7 @@ def create_default_library():
     if not index.exists():
         bundled_index = Path(resource_path("index.json"))
         if not bundled_index.is_file():
-            raise FileNotFoundError(f"Ressource intégrée introuvable : {bundled_index}")
+            raise FileNotFoundError(tr("Ressource intégrée introuvable : {0}").format(bundled_index))
         shutil.copy2(bundled_index, index)
     return root
 
@@ -49,7 +50,7 @@ def cache_path(library_root):
     """Return a writable, per-library cache outside the install/resource folder."""
     cache_location = QStandardPaths.writableLocation(QStandardPaths.CacheLocation)
     if not cache_location:
-        raise OSError("Impossible de trouver le dossier de cache de l’application.")
+        raise OSError(tr("Impossible de trouver le dossier de cache de l’application."))
     library_key = hashlib.sha256(os.path.normcase(str(library_root.resolve())).encode("utf-8")).hexdigest()[:16]
     return Path(cache_location) / "libraries" / library_key
 

@@ -6,10 +6,11 @@ would keep the window waiting."""
 import os
 import sys
 from collections import namedtuple
+from .i18n import tr
 
 LOCAL, REMOVABLE, NETWORK, OPTICAL = "local", "removable", "network", "optical"
-NAMES = {LOCAL: "Disque local", REMOVABLE: "Périphérique amovible", NETWORK: "Lecteur réseau",
-         OPTICAL: "Lecteur CD/DVD"}
+NAMES = {LOCAL: tr("Disque local"), REMOVABLE: tr("Périphérique amovible"), NETWORK: tr("Lecteur réseau"),
+         OPTICAL: tr("Lecteur CD/DVD")}
 Location = namedtuple("Location", "path name kind")
 
 _TYPES = {2: REMOVABLE, 3: LOCAL, 4: NETWORK, 5: OPTICAL, 6: LOCAL}  # GetDriveTypeW
@@ -80,7 +81,7 @@ def locations():
                 label = volume[0] if volume else ""
             found.append(Location(letter + "\\", f"{label or NAMES[kind]} ({letter})", kind))
         return found
-    found = [Location("/", "Système (/)", LOCAL)]
+    found = [Location("/", tr("Système (/)"), LOCAL)]
     if sys.platform == "darwin":
         try:
             names = sorted(os.listdir("/Volumes"))

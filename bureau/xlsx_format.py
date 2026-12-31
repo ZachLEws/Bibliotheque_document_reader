@@ -8,6 +8,7 @@ from . import formulas
 from .richdoc import escape, parse_xml, spliced
 from .sheets import Book, Sheet, number, parts_of, repacked
 from .textfile import NotEditable
+from .i18n import tr
 
 MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 ERRORS = ("#NULL!", "#DIV/0!", "#VALUE!", "#REF!", "#NAME?", "#NUM!", "#N/A")
@@ -63,16 +64,16 @@ class Xlsx(Book):
         super().__init__(data)
         self.parts = parts = parts_of(data)
         if any(n.startswith("_xmlsignatures/") for n in parts):
-            raise NotEditable("Ce classeur est signé : le modifier annulerait la signature.")
+            raise NotEditable(tr("Ce classeur est signé : le modifier annulerait la signature."))
         if "xl/workbook.xml" not in parts:
-            raise NotEditable("Ce fichier n’est pas un classeur XLSX.")
+            raise NotEditable(tr("Ce fichier n’est pas un classeur XLSX."))
         if any(n.endswith("vbaProject.bin") for n in parts):
-            raise NotEditable("Ce classeur contient des macros.")
+            raise NotEditable(tr("Ce classeur contient des macros."))
         self.workbook = parse_xml(parts["xl/workbook.xml"])
         if self.workbook.name != "workbook" or self.workbook.get("xmlns") != MAIN:
-            raise NotEditable("Cette variante du format XLSX n’est pas prise en charge.")
+            raise NotEditable(tr("Cette variante du format XLSX n’est pas prise en charge."))
         if self.workbook.child("workbookProtection") is not None:
-            self.warnings.append("La structure du classeur est protégée ; les cellules restent modifiables.")
+            self.warnings.append(tr("La structure du classeur est protégée ; les cellules restent modifiables."))
         settings = self.workbook.child("workbookPr")
         self.epoch = datetime(1904, 1, 1) if settings is not None and settings.get("date1904") in ("1", "true") \
             else datetime(1899, 12, 30)
@@ -86,41 +87,41 @@ class Xlsx(Book):
         self.read_styles()
         everywhere = ""
         if any(n.startswith(("xl/charts/", "xl/chartsheets/", "xl/pivotTables/", "xl/pivotCache/")) for n in parts):
-            everywhere = "des graphiques ou des tableaux croisés"
+            everywhere = tr("des graphiques ou des tableaux croisés")
         self.pages = []
         for node in self.workbook.child("sheets").children:
             part = targets[node.get("r:id")]
             source = parts[part]
             root = parse_xml(source)
             if root.name != "worksheet":
-                raise NotEditable("Ce classeur contient des feuilles que l’éditeur ne sait pas lire.")
+                raise NotEditable(tr("Ce classeur contient des feuilles que l’éditeur ne sait pas lire."))
             if root.get("xmlns") != MAIN:
-                raise NotEditable("Cette variante du format XLSX n’est pas prise en charge.")
+                raise NotEditable(tr("Cette variante du format XLSX n’est pas prise en charge."))
             sheet, page = Sheet(unescape(node.get("name"))), Page(part, source, root)
             self.sheets.append(sheet)
             self.pages.append(page)
             self.read_page(sheet, page)
             present = {c.name for c in root.children}
             blocking = [label for names, label in (
-                (("tableParts",), "des tableaux structurés"), (("drawing", "legacyDrawing", "picture"), "des images, formes ou commentaires"),
-                (("extLst",), "des extensions d’Excel"), (("rowBreaks", "colBreaks"), "des sauts de page"),
-                (("oleObjects", "controls"), "des objets"), (("customSheetViews", "scenarios", "dataConsolidate"), "des vues ou scénarios"))
+                (("tableParts",), tr("des tableaux structurés")), (("drawing", "legacyDrawing", "picture"), tr("des images, formes ou commentaires")),
+                (("extLst",), tr("des extensions d’Excel")), (("rowBreaks", "colBreaks"), tr("des sauts de page")),
+                (("oleObjects", "controls"), tr("des objets")), (("customSheetViews", "scenarios", "dataConsolidate"), tr("des vues ou scénarios")))
                 if present & set(names)]
             if page.arrays:
-                blocking.append("des formules matricielles")
+                blocking.append(tr("des formules matricielles"))
             if everywhere:
                 blocking.append(everywhere)
             if blocking:
-                sheet.fixed = ("Lignes et colonnes fixes : cette feuille contient " + ", ".join(blocking)
-                               + ", qui ne suivraient pas. Ajoute-les dans ton tableur.")
+                sheet.fixed = (tr("Lignes et colonnes fixes : cette feuille contient ") + ", ".join(blocking)
+                               + tr(", qui ne suivraient pas. Ajoute-les dans ton tableur."))
             if "sheetProtection" in present:
-                sheet.readonly = "Cette feuille est protégée."
+                sheet.readonly = tr("Cette feuille est protégée.")
         names = self.workbook.child("definedNames")
         texts = [inner(parts["xl/workbook.xml"], n) for n in (names.children if names else [])]
         texts += [t for s in self.sheets for t in s.cells.values() if t.startswith("=")]
         if any(re.search(r"(?:'[^']*:[^']*'|[\w.]+:[\w.]+)!", t) for t in texts):
             for sheet in self.sheets:
-                sheet.fixed = sheet.fixed or "Lignes et colonnes fixes : des formules couvrent plusieurs feuilles."
+                sheet.fixed = sheet.fixed or tr("Lignes et colonnes fixes : des formules couvrent plusieurs feuilles.")
         self.check_size()
 
     # ------------------------------------------------------------ reading
@@ -164,12 +165,12 @@ class Xlsx(Book):
     def read_page(self, sheet, page):
         for row in page.data.children:
             if row.name != "row" or not row.get("r"):
-                raise NotEditable("Cette feuille n’a pas la structure attendue.")
+                raise NotEditable(tr("Cette feuille n’a pas la structure attendue."))
             r = int(row.get("r")) - 1
             page.rows[r] = row
             for cell in row.children:
                 if cell.name != "c" or not cell.get("r"):
-                    raise NotEditable("Cette feuille n’a pas la structure attendue.")
+                    raise NotEditable(tr("Cette feuille n’a pas la structure attendue."))
                 at = formulas.position(cell.get("r"))
                 page.nodes[at] = cell
                 f = cell.child("f")
@@ -209,7 +210,7 @@ class Xlsx(Book):
             (r1, c1), (r2, c2) = formulas.position(first), formulas.position(last or first)
             for r in range(r1, min(r2, r1 + 2000) + 1):
                 for c in range(c1, min(c2, c1 + 200) + 1):
-                    sheet.locked[r, c] = "Cette cellule fait partie d’une formule matricielle."
+                    sheet.locked[r, c] = tr("Cette cellule fait partie d’une formule matricielle.")
         merges = page.root.child("mergeCells")
         for merge in merges.children if merges else []:
             first, _, last = merge.get("ref").partition(":")
@@ -217,7 +218,7 @@ class Xlsx(Book):
             for r in range(r1, min(r2, r1 + 500) + 1):
                 for c in range(c1, min(c2, c1 + 100) + 1):
                     if (r, c) != (r1, c1):
-                        sheet.locked[r, c] = f"Cellule fusionnée avec {first}."
+                        sheet.locked[r, c] = tr("Cellule fusionnée avec {0}.").format(first)
 
     # ------------------------------------------------------------ writing
 

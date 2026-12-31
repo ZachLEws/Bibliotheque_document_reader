@@ -5,6 +5,7 @@ silently lands somewhere else."""
 # Path from repository root: bureau/navigation.py
 import os
 from pathlib import Path
+from .i18n import tr
 
 LIMIT = 100  # places remembered each way
 
@@ -80,7 +81,7 @@ def validate(text):
     beyond checking that the folder can be opened."""
     text = text.strip().strip('"').strip()
     if not text:
-        return None, None, "Entre un chemin."
+        return None, None, tr("Entre un chemin.")
     path = os.path.expanduser(text)
     try:
         if not os.path.exists(path):  # a name holding % or $ is taken as typed first
@@ -88,15 +89,15 @@ def validate(text):
         if len(path) == 2 and path[1] == ":":  # "D:" alone means its current folder
             path += os.sep
         if not os.path.isabs(path):
-            return None, None, "Entre un chemin complet, à partir d’un disque ou d’un partage."
+            return None, None, tr("Entre un chemin complet, à partir d’un disque ou d’un partage.")
         path = os.path.normpath(path)
         if not os.path.exists(path):
-            return None, None, f"Ce chemin n’existe pas ou n’est pas accessible :\n{path}"
+            return None, None, tr("Ce chemin n’existe pas ou n’est pas accessible :\n{0}").format(path)
         select = None
         if not os.path.isdir(path):
             path, select = os.path.split(path)
         with os.scandir(path):
             pass
     except (OSError, ValueError) as error:
-        return None, None, f"Impossible d’ouvrir ce dossier :\n{getattr(error, 'strerror', None) or error}"
+        return None, None, tr("Impossible d’ouvrir ce dossier :\n{0}").format(getattr(error, 'strerror', None) or error)
     return path, select, None

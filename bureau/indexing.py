@@ -14,11 +14,12 @@ from .paths import ligatures, norm
 from .constants import SIZE
 from .filetypes import KINDS, key_files
 import pymupdf
+from .i18n import tr
 
 pymupdf.TOOLS.mupdf_display_errors(False)
 getattr(pymupdf.TOOLS, "mupdf_display_warnings", lambda *_: None)(False)
 
-OCR_READY = "Tesseract trouvé."
+OCR_READY = tr("Tesseract trouvé.")
 OCR_LANGUAGE = "fra+eng"
 # Images whose visible text is recognised, and the largest ones that are read
 IMAGES = frozenset((".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp", ".tif", ".tiff"))
@@ -31,9 +32,9 @@ def tesseract_status():
     except Exception:
         data = None
     if not data or not os.path.isdir(data):
-        return "Tesseract introuvable."
+        return tr("Tesseract introuvable.")
     missing = [l for l in ("fra", "eng") if not (Path(data) / f"{l}.traineddata").exists()]
-    return f"Tesseract trouvé, mais langue absente : {', '.join(missing)}" if missing else OCR_READY
+    return tr("Tesseract trouvé, mais langue absente : {0}").format(', '.join(missing)) if missing else OCR_READY
 
 def font_trouble():
     """True if MuPDF reported a font problem since the last call."""

@@ -16,10 +16,11 @@ from .fileops import COPY, MOVE
 from .paths import nfc
 from .printing import progress
 from .sources import inside
+from .i18n import tr
 
 JOURNAL = "transfert_en_cours.jsonl"
-CHOICES = {fileops.REPLACE: "Remplacer", fileops.MERGE: "Fusionner les dossiers",
-           fileops.RENAME: "Garder les deux", fileops.SKIP: "Ignorer"}
+CHOICES = {fileops.REPLACE: tr("Remplacer"), fileops.MERGE: tr("Fusionner les dossiers"),
+           fileops.RENAME: tr("Garder les deux"), fileops.SKIP: tr("Ignorer")}
 # how each system says that the files of the clipboard were cut, not copied
 WINDOWS_EFFECT = 'application/x-qt-windows-mime;value="Preferred DropEffect"'
 GNOME, KDE = "x-special/gnome-copied-files", "application/x-kde-cutselection"
@@ -86,7 +87,7 @@ def cancel_cut():
 
 def drag_preview(drag, paths):
     """The name, or the number of files, follows the pointer."""
-    label = QLabel(Path(paths[0]).name if len(paths) == 1 else f"{len(paths)} éléments")
+    label = QLabel(Path(paths[0]).name if len(paths) == 1 else tr("{0} éléments").format(len(paths)))
     label.setTextFormat(Qt.PlainText)
     label.setProperty("verbatim", True)
     label.setStyleSheet("padding: 4px 10px; border: 1px solid palette(highlight); border-radius: 4px;")
@@ -98,10 +99,10 @@ def drag_preview(drag, paths):
 def ask_mode(position, parent=None):
     """After a drop: COPY, MOVE or None. Never guessed."""
     menu = QMenu(parent)
-    copy = menu.addAction("Copier ici")
-    move = menu.addAction("Déplacer ici")
+    copy = menu.addAction(tr("Copier ici"))
+    move = menu.addAction(tr("Déplacer ici"))
     menu.addSeparator()
-    menu.addAction("Annuler")
+    menu.addAction(tr("Annuler"))
     chosen = menu.exec(position)
     menu.deleteLater()
     return COPY if chosen == copy else MOVE if chosen == move else None
@@ -150,24 +151,24 @@ def source_problem(library, source, mode):
         return None
     path = real(source)
     if app_data(library, path) or os.path.normcase(path) == os.path.normcase(str(library.lib)):
-        return "l’application en a besoin à cet endroit"
+        return tr("l’application en a besoin à cet endroit")
     for root in workspaces.other_roots():
         root = os.path.realpath(root)
         if inside(path, root) and not inside(os.path.realpath(library.root), root):
-            return ("il appartient à la bibliothèque d’un autre espace ou utilisateur : "
-                    "copie-le, ou déplace-le depuis cet espace")
+            return (tr("il appartient à la bibliothèque d’un autre espace ou utilisateur : "
+                    "copie-le, ou déplace-le depuis cet espace"))
     if os.path.isdir(path) and (why := library.protected(path)):
         return why
     if any(inside(str(window.path), path) for window in library.editors):
-        return "il est ouvert dans l’éditeur : ferme-le d’abord"
+        return tr("il est ouvert dans l’éditeur : ferme-le d’abord")
     return None
 
 
 def destination_problem(library, folder):
     if not os.path.isdir(folder):
-        return "Le dossier de destination n’existe pas ou n’est pas accessible."
+        return tr("Le dossier de destination n’existe pas ou n’est pas accessible.")
     if app_data(library, folder):
-        return "Ce dossier contient les données de l’application : rien n’y est ajouté."
+        return tr("Ce dossier contient les données de l’application : rien n’y est ajouté.")
     return None
 
 
@@ -182,17 +183,16 @@ class Conflicts:
         if kept:
             return kept
         box = QMessageBox(self.parent)
-        box.setWindowTitle("Ce nom est déjà pris")
+        box.setWindowTitle(tr("Ce nom est déjà pris"))
         box.setTextFormat(Qt.PlainText)
-        box.setText(f"« {target.name} » existe déjà dans :\n{target.parent}\n\n"
-                    f"À ajouter : {source}\n{self.describe(source)}\n\nDéjà là : {self.describe(target)}")
+        box.setText(tr("« {0} » existe déjà dans :\n{1}\n\nÀ ajouter : {2}\n{3}\n\nDéjà là : {4}").format(target.name, target.parent, source, self.describe(source), self.describe(target)))
         if fileops.REPLACE in allowed:
-            box.setInformativeText("Remplacer envoie l’ancien fichier à la corbeille.")
+            box.setInformativeText(tr("Remplacer envoie l’ancien fichier à la corbeille."))
         buttons = {box.addButton(CHOICES[choice], QMessageBox.ActionRole): choice for choice in allowed}
-        cancel = box.addButton("Annuler", QMessageBox.RejectRole)
+        cancel = box.addButton(tr("Annuler"), QMessageBox.RejectRole)
         box.setEscapeButton(cancel)
         box.setDefaultButton(next(b for b, c in buttons.items() if c == fileops.RENAME))
-        every = QCheckBox("Faire de même pour les conflits suivants")
+        every = QCheckBox(tr("Faire de même pour les conflits suivants"))
         box.setCheckBox(every)
         box.exec()
         choice = buttons.get(box.clickedButton())
@@ -209,13 +209,13 @@ class Conflicts:
             return "illisible"
         when = time.strftime("%Y-%m-%d %H:%M", time.localtime(info.st_mtime))
         if os.path.isdir(path):
-            return f"dossier, modifié le {when}"
-        return f"{info.st_size:,} octets, modifié le {when}".replace(",", " ")
+            return tr("dossier, modifié le {0}").format(when)
+        return tr("{0:,} octets, modifié le {1}").format(info.st_size, when).replace(",", " ")
 
 
 def listed(items, limit=10):
     lines = [str(x) for x in items[:limit]]
-    return "\n".join(lines) + (f"\n… et {len(items) - limit} autre(s)" if len(items) > limit else "")
+    return "\n".join(lines) + (tr("\n… et {0} autre(s)").format(len(items) - limit) if len(items) > limit else "")
 
 
 def confirm(parent, plan):
@@ -223,10 +223,10 @@ def confirm(parent, plan):
     replaced = [op.target for op in plan.ops if op.replace]
     if plan.mode != MOVE and not replaced:
         return True
-    verb = "Déplacer" if plan.mode == MOVE else "Copier"
-    text = f"{verb} {len(plan.ops)} élément(s) ?\n\n" + listed([f"{op.source}  →  {op.target}" for op in plan.ops])
+    verb = tr("Déplacer") if plan.mode == MOVE else tr("Copier")
+    text = tr("{0} {1} élément(s) ?\n\n").format(verb, len(plan.ops)) + listed([f"{op.source}  →  {op.target}" for op in plan.ops])
     if replaced:
-        text += f"\n\n{len(replaced)} fichier(s) seront remplacés ; les anciens iront à la corbeille."
+        text += tr("\n\n{0} fichier(s) seront remplacés ; les anciens iront à la corbeille.").format(len(replaced))
     box = QMessageBox(QMessageBox.Question, verb, text, QMessageBox.Yes | QMessageBox.No, parent)
     box.setTextFormat(Qt.PlainText)
     box.setDefaultButton(QMessageBox.No)
@@ -240,17 +240,17 @@ def report(parent, result, mode):
     if not (result.failed or result.skipped or result.cancelled):
         return
     done = len(result.moved if mode == MOVE else result.copied)
-    text = "Opération annulée.\n" if result.cancelled else ""
-    text += f"{done} élément(s) {'déplacé(s)' if mode == MOVE else 'copié(s)'}."
+    text = tr("Opération annulée.\n") if result.cancelled else ""
+    text += tr("{0} élément(s) {1}.").format(done, tr('déplacé(s)') if mode == MOVE else tr('copié(s)'))
     if result.cancelled and done:
-        text += " Ce qui est fait reste fait ; le reste n’a pas bougé."
+        text += tr(" Ce qui est fait reste fait ; le reste n’a pas bougé.")
     if result.skipped:
-        text += "\n\nLaissés de côté :\n" + listed([f"{p} : {why}" for p, why in result.skipped])
+        text += tr("\n\nLaissés de côté :\n") + listed([f"{p} : {why}" for p, why in result.skipped])
     if result.failed:
-        text += "\n\nÉchecs (les originaux concernés sont conservés) :\n" + \
+        text += tr("\n\nÉchecs (les originaux concernés sont conservés) :\n") + \
             listed([f"{p} : {why}" for p, why in result.failed])
     box = QMessageBox(QMessageBox.Warning if result.failed else QMessageBox.Information,
-                      "Déplacement" if mode == MOVE else "Copie", text, QMessageBox.Ok, parent)
+                      tr("Déplacement") if mode == MOVE else tr("Copie"), text, QMessageBox.Ok, parent)
     box.setTextFormat(Qt.PlainText)
     box.exec()
     box.deleteLater()
@@ -352,7 +352,7 @@ def trash(library, path):
     """Put aside a file that is being replaced. Raises OSError: it is then left alone."""
     file = QFile(str(path))
     if not file.moveToTrash():
-        raise OSError("la corbeille n’est pas disponible ici : le fichier existant est conservé")
+        raise OSError(tr("la corbeille n’est pas disponible ici : le fichier existant est conservé"))
     lifecycle.record_trash(library, path.name, file.fileName())
 
 
@@ -364,7 +364,7 @@ def run(library, parent, plan):
         touched = [str(op.source) for op in moving] + [str(op.target) for op in moving if op.replace]
         library.close_viewers([d["key"] for d in library.docs
                                if any(inside(real(d["path"]), real(x)) for x in touched)])
-    box = progress(parent, "Déplacement…" if plan.mode == MOVE else "Copie…", 1000)
+    box = progress(parent, tr("Déplacement…") if plan.mode == MOVE else tr("Copie…"), 1000)
     box.setWindowModality(Qt.ApplicationModal)  # no other change to the files meanwhile
     box.setMinimumDuration(400)
     seen = [0.0]
@@ -373,7 +373,7 @@ def run(library, parent, plan):
         now = time.monotonic()
         if now - seen[0] > 0.05:
             seen[0] = now
-            box.setLabelText(f"{'Déplacement' if plan.mode == MOVE else 'Copie'} : {name}")
+            box.setLabelText(f"{tr('Déplacement') if plan.mode == MOVE else tr('Copie')} : {name}")
             box.setValue(min(999, done * 1000 // total) if total else 0)
             QApplication.processEvents()
         return box.wasCanceled()
@@ -399,9 +399,9 @@ def run(library, parent, plan):
                 if journal:
                     journal.clear()
         except (OSError, ValueError, KeyError, TypeError, AttributeError, sqlite3.Error) as error:
-            QMessageBox.warning(parent, "Informations des fichiers",
-                                "Les fichiers ont été déplacés, mais leurs informations n’ont pas toutes suivi.\n"
-                                f"Ce sera repris au prochain démarrage.\n\n{error}")
+            QMessageBox.warning(parent, tr("Informations des fichiers"),
+                                tr("Les fichiers ont été déplacés, mais leurs informations n’ont pas toutes suivi.\nCe sera "
+                                        "repris au prochain démarrage.\n\n{0}").format(error))
         finally:
             library.transferring = False
             for timer in timers:
@@ -417,7 +417,7 @@ def transfer(library, sources, folder, mode, parent=None, decide=None):
     if library.transferring:  # one at a time
         return None
     folder = Path(folder)
-    title = "Déplacer" if mode == MOVE else "Copier"
+    title = tr("Déplacer") if mode == MOVE else tr("Copier")
     if problem := destination_problem(library, folder):
         QMessageBox.warning(parent, title, problem)
         return None
@@ -427,7 +427,7 @@ def transfer(library, sources, folder, mode, parent=None, decide=None):
         if why := source_problem(library, source, mode):
             return why
         if into_library and os.path.isfile(source) and not filetypes.kind_of(source.name):
-            return "type non pris en charge par la bibliothèque"
+            return tr("type non pris en charge par la bibliothèque")
     if (library.root / JOURNAL).exists():
         recover(library)
         if (library.root / JOURNAL).exists():
@@ -447,8 +447,7 @@ def transfer(library, sources, folder, mode, parent=None, decide=None):
         try:  # read first: no file moves if its information could not follow
             groups.rekey(library.root, lambda k: k)
         except (OSError, ValueError) as error:
-            QMessageBox.warning(parent, title, "Les informations de la bibliothèque sont illisibles : "
-                                f"rien n’a été déplacé.\n{error}")
+            QMessageBox.warning(parent, title, tr("Les informations de la bibliothèque sont illisibles : rien n’a été déplacé.\n{0}").format(error))
             return None
     if not confirm(parent, plan):
         return None
@@ -461,7 +460,7 @@ def paste(library, folder, parent=None):
     """Paste the files of the clipboard into a folder."""
     paths, cut = from_clipboard()
     if not paths:
-        QMessageBox.information(parent or library, "Coller", "Le presse-papiers ne contient aucun fichier.")
+        QMessageBox.information(parent or library, tr("Coller"), tr("Le presse-papiers ne contient aucun fichier."))
         return None
     if library.transferring:
         return None
@@ -483,11 +482,11 @@ def recover(library):
         follow(library, done)
         journal.clear()
     except (OSError, ValueError, KeyError, TypeError, AttributeError, sqlite3.Error) as error:
-        QMessageBox.warning(library, "Déplacement interrompu",
-                            f"Impossible de terminer la mise à jour des informations :\n{error}")
+        QMessageBox.warning(library, tr("Déplacement interrompu"),
+                            tr("Impossible de terminer la mise à jour des informations :\n{0}").format(error))
         return
     library.files_changed()
     if done:
-        QMessageBox.information(library, "Déplacement interrompu",
-                                f"Un déplacement avait été interrompu. Les informations des {len(done)} élément(s) "
-                                "déjà déplacés ont été mises à jour.")
+        QMessageBox.information(library, tr("Déplacement interrompu"),
+                                tr("Un déplacement avait été interrompu. Les informations des {0} élément(s) déjà déplacés "
+                                        "ont été mises à jour.").format(len(done)))

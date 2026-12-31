@@ -7,14 +7,15 @@ from pathlib import Path
 
 from . import duplicates, filetypes
 from .paths import nfc, norm
+from .i18n import tr
 
 OLD_DAYS = 30
 INSTALLERS = frozenset(".exe .msi .msix .msixbundle .appx .appxbundle .msu .dmg .pkg .deb .rpm .apk .appimage .iso".split())
 PARTIAL = frozenset(".crdownload .part .partial .download .tmp".split())  # still being downloaded
-AGES = ((365, "1 an ou plus"), (90, "3 mois à 1 an"), (OLD_DAYS, "1 à 3 mois"), (0, "moins de 30 jours"))
-SIZES = ((100_000_000, "100 Mo ou plus"), (10_000_000, "10 à 100 Mo"), (0, "moins de 10 Mo"))
-IN_LIBRARY, IN_FOLDER, UNIQUE = "Copie déjà dans la bibliothèque", "Copie dans le dossier examiné", "Aucune copie identique"
-GROUPINGS = {"age": "Âge", "type": "Type", "size": "Taille", "duplicate": "Doublons"}
+AGES = ((365, tr("1 an ou plus")), (90, tr("3 mois à 1 an")), (OLD_DAYS, tr("1 à 3 mois")), (0, tr("moins de 30 jours")))
+SIZES = ((100_000_000, tr("100 Mo ou plus")), (10_000_000, tr("10 à 100 Mo")), (0, tr("moins de 10 Mo")))
+IN_LIBRARY, IN_FOLDER, UNIQUE = tr("Copie déjà dans la bibliothèque"), tr("Copie dans le dossier examiné"), tr("Aucune copie identique")
+GROUPINGS = {"age": "Âge", "type": "Type", "size": tr("Taille"), "duplicate": tr("Doublons")}
 TRASH, MOVE = "trash", "move"
 
 
@@ -29,9 +30,9 @@ def age_days(stamp, today):
 
 def type_of(path):
     if path.suffix.lower() in INSTALLERS:
-        return "Installateur ou programme"
+        return tr("Installateur ou programme")
     kind = filetypes.kind_of(path.name)
-    return filetypes.KINDS[kind][0] if kind else "Autre fichier"
+    return filetypes.KINDS[kind][0] if kind else tr("Autre fichier")
 
 
 def collect(folder, *, deep=False, skip=(), today=None, step=None):
@@ -61,24 +62,24 @@ def collect(folder, *, deep=False, skip=(), today=None, step=None):
                 info = entry.stat(follow_symlinks=False)
                 attributes = getattr(info, "st_file_attributes", 0)
                 if entry.is_symlink() or os.path.normcase(os.path.realpath(entry.path)) != os.path.normcase(entry.path):
-                    excluded.append((str(path), "lien ou raccourci de dossier"))
+                    excluded.append((str(path), tr("lien ou raccourci de dossier")))
                 elif name.startswith((".", "~$")) or name.lower() in filetypes.IGNORED_FILES or filetypes.is_hidden(info):
-                    excluded.append((str(path), "fichier caché ou système"))
+                    excluded.append((str(path), tr("fichier caché ou système")))
                 elif entry.is_dir():
                     if os.path.normcase(entry.path) in skip:
-                        excluded.append((str(path), "bibliothèque ou données de l’application"))
+                        excluded.append((str(path), tr("bibliothèque ou données de l’application")))
                     elif not deep:
-                        excluded.append((str(path), "sous-dossier non examiné"))
+                        excluded.append((str(path), tr("sous-dossier non examiné")))
                     elif filetypes.ignored_folder(name) or name.casefold() in filetypes.BROAD_IGNORED_FOLDERS:
-                        excluded.append((str(path), "dossier technique"))
+                        excluded.append((str(path), tr("dossier technique")))
                     elif filetypes.has_project_marker(os.listdir(entry.path)):
-                        excluded.append((str(path), "projet, laissé entier"))
+                        excluded.append((str(path), tr("projet, laissé entier")))
                     else:
                         waiting.append(entry.path)
                 elif path.suffix.lower() in PARTIAL:
-                    excluded.append((str(path), "téléchargement incomplet"))
+                    excluded.append((str(path), tr("téléchargement incomplet")))
                 elif attributes & filetypes.ONLINE_ONLY:
-                    excluded.append((str(path), "en ligne seulement"))
+                    excluded.append((str(path), tr("en ligne seulement")))
                 elif entry.is_file():
                     # the later of the two: a download can keep the server's older modification date
                     arrived = max(info.st_mtime, getattr(info, "st_birthtime", info.st_ctime))
@@ -137,24 +138,24 @@ def review(files, groups, library, destinations):
         status = IN_LIBRARY if outside else IN_FOLDER if others else UNIQUE
         reasons, suggestion = [], None
         if days >= OLD_DAYS:
-            reasons.append(f"Arrivé ou modifié il y a {days} jours (seuil : {OLD_DAYS})")
+            reasons.append(tr("Arrivé ou modifié il y a {0} jours (seuil : {1})").format(days, OLD_DAYS))
         if installer:
-            reasons.append(f"Installateur ou programme ({path.suffix.lower()})")
+            reasons.append(tr("Installateur ou programme ({0})").format(path.suffix.lower()))
         if others:
-            reasons.append(f"Contenu identique à : {', '.join(outside or others)}")
-            advice = "Comparer avec « Examiner les doublons » avant de retirer une copie"
+            reasons.append(tr("Contenu identique à : {0}").format(', '.join(outside or others)))
+            advice = tr("Comparer avec « Examiner les doublons » avant de retirer une copie")
         elif installer:
-            advice = "Corbeille, si le programme est déjà installé ou peut être téléchargé de nouveau"
+            advice = tr("Corbeille, si le programme est déjà installé ou peut être téléchargé de nouveau")
             suggestion = {"action": TRASH} if days >= OLD_DAYS else None
         else:
             scored = [(max(matches(path.stem, name) for name in x["match"]), x) for x in destinations]
             score, best = max(scored, key=lambda x: x[0], default=(0, None))
             if score:
-                what = "du projet" if best["kind"] == "project" else "du groupe"
-                advice = f"Ranger : le nom du fichier contient le nom {what} « {best['name']} »"
+                what = tr("du projet") if best["kind"] == "project" else tr("du groupe")
+                advice = tr("Ranger : le nom du fichier contient le nom {0} « {1} »").format(what, best['name'])
                 suggestion = {"action": MOVE, "destination": best}
             else:
-                advice = "Aucune destination reconnue : à décider"
+                advice = tr("Aucune destination reconnue : à décider")
         result.append({**file, "key": key, "age": band(days, AGES), "type": type_of(path),
                        "size_band": band(file["size"], SIZES), "duplicate": status, "copies": others,
                        "reasons": reasons, "advice": advice, "suggestion": suggestion})
@@ -187,14 +188,14 @@ def plan(items, actions):
             target = target_of(item, action)
             place = os.path.normcase(str(target))
             if place == os.path.normcase(str(item["path"])):
-                problem = "Déjà à cet endroit."
+                problem = tr("Déjà à cet endroit.")
             elif os.path.lexists(target):
-                problem = "Un fichier de ce nom existe déjà à destination."
+                problem = tr("Un fichier de ce nom existe déjà à destination.")
             elif place in taken:
-                problem = "Un autre fichier de cette liste prend déjà ce nom."
+                problem = tr("Un autre fichier de cette liste prend déjà ce nom.")
             taken.add(place)
         elif item["copies"]:
-            problem = "Ce fichier a des copies : passe par « Examiner les doublons »."
+            problem = tr("Ce fichier a des copies : passe par « Examiner les doublons ».")
         result.append((item, action, target, problem))
     return result
 
@@ -204,6 +205,6 @@ def changed(item):
     try:
         info = os.stat(item["path"], follow_symlinks=False)
     except OSError:
-        return "n’est plus là."
+        return tr("n’est plus là.")
     if (info.st_size, info.st_mtime_ns) != (item["size"], item["mtime_ns"]):
-        return "a changé depuis l’analyse."
+        return tr("a changé depuis l’analyse.")

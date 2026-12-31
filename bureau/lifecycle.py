@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFormLayout, QLine
                                QPushButton, QVBoxLayout)
 
 from .filetypes import is_pdf
+from .i18n import tr
 
 
 def load(path):
@@ -22,7 +23,7 @@ def load(path):
         return []
     data = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(data, list):
-        raise ValueError(f"{path.name} : format inattendu")
+        raise ValueError(tr("{0} : format inattendu").format(path.name))
     return data
 
 
@@ -46,7 +47,7 @@ def set_archived(library, keys, on):
         new = old | set(keys) if on else old - set(keys)
         save(path, sorted(new))
     except (OSError, ValueError, TypeError) as error:
-        return QMessageBox.warning(library, "Archives", str(error))
+        return QMessageBox.warning(library, tr("Archives"), str(error))
     library.archived = new
     library.redraw()
 
@@ -57,7 +58,7 @@ def record_trash(library, name, place):
         entry = {"name": name, "when": datetime.now().isoformat(" ", "minutes"), "place": place}
         save(path, (load(path) + [entry])[-200:])
     except (OSError, ValueError) as error:
-        QMessageBox.warning(library, "Historique", f"Non enregistré.\n{error}")
+        QMessageBox.warning(library, tr("Historique"), tr("Non enregistré.\n{0}").format(error))
 
 
 def open_trash():
@@ -75,14 +76,14 @@ def history(library):
         lines = [f"{e['when']} · {e['name']}" + (f"  ({e['place']})" if e.get("place") else "")
                  for e in reversed(entries)]
     except (OSError, ValueError, KeyError, TypeError) as error:
-        return QMessageBox.warning(library, "Historique", str(error))
+        return QMessageBox.warning(library, tr("Historique"), str(error))
     dialog = QDialog(library)
-    dialog.setWindowTitle("Corbeille / Historique")
+    dialog.setWindowTitle(tr("Corbeille / Historique"))
     dialog.resize(700, 450)
     layout, found = QVBoxLayout(dialog), QListWidget()
-    found.addItems(lines or ["Aucun document envoyé à la corbeille depuis cette application."])
+    found.addItems(lines or [tr("Aucun document envoyé à la corbeille depuis cette application.")])
     layout.addWidget(found)
-    button = QPushButton("Ouvrir la corbeille (puis « Restaurer » ou « Remettre »)", autoDefault=False)
+    button = QPushButton(tr("Ouvrir la corbeille (puis « Restaurer » ou « Remettre »)"), autoDefault=False)
     button.clicked.connect(lambda _: open_trash())
     layout.addWidget(button)
     dialog.exec()
@@ -96,7 +97,7 @@ def pages_in(text, total):
         first, _, last = part.partition("-")
         first, last = int(first), int(last or first)
         if not 1 <= first <= last <= total:
-            raise ValueError(f"pages hors limites : {part.strip()} (le PDF en a {total})")
+            raise ValueError(tr("pages hors limites : {0} (le PDF en a {1})").format(part.strip(), total))
         out += range(first - 1, last)
     return list(dict.fromkeys(out))
 
@@ -146,26 +147,26 @@ def tools(library, i, parent=None):
     parent = parent or library
     path = Path(library.docs[i]["path"])
     if not is_pdf(path):
-        return QMessageBox.information(parent, "Outils PDF", "Ces outils ne s’appliquent qu’aux PDF.")
+        return QMessageBox.information(parent, tr("Outils PDF"), tr("Ces outils ne s’appliquent qu’aux PDF."))
     try:
         with pymupdf.open(path) as pdf:
             if pdf.needs_pass:
-                raise ValueError("PDF protégé par mot de passe")
+                raise ValueError(tr("PDF protégé par mot de passe"))
             total, toc = len(pdf), pdf.get_toc()
     except Exception as error:
-        return QMessageBox.warning(parent, "Outils PDF", str(error))
+        return QMessageBox.warning(parent, tr("Outils PDF"), str(error))
     dialog = QDialog(parent)
-    dialog.setWindowTitle(f"Outils PDF : {path.name} ({total} pages)")
+    dialog.setWindowTitle(tr("Outils PDF : {0} ({1} pages)").format(path.name, total))
     dialog.resize(560, 220)
     form = QFormLayout(dialog)
     action, pages, angle = QComboBox(), QLineEdit(f"1-{total}"), QComboBox()
-    for text, value in (("Pivoter des pages", "rotate"), ("Retirer les pages blanches (copie)", "blank"),
-                        ("Extraire des pages (nouveau PDF)", "extract"), ("Séparer en plusieurs PDF", "split")):
+    for text, value in ((tr("Pivoter des pages"), "rotate"), (tr("Retirer les pages blanches (copie)"), "blank"),
+                        (tr("Extraire des pages (nouveau PDF)"), "extract"), (tr("Séparer en plusieurs PDF"), "split")):
         action.addItem(text, value)
     for degrees in (90, 180, 270):
-        angle.addItem(f"{degrees}° (sens horaire)", degrees)
-    replace = QCheckBox("Modifier l’original (une sauvegarde est faite avant)")
-    run = QPushButton("Exécuter", autoDefault=False)
+        angle.addItem(tr("{0}° (sens horaire)").format(degrees), degrees)
+    replace = QCheckBox(tr("Modifier l’original (une sauvegarde est faite avant)"))
+    run = QPushButton(tr("Exécuter"), autoDefault=False)
     for label, widget in (("Action", action), ("Pages", pages), ("Rotation", angle), ("", replace), ("", run)):
         form.addRow(label, widget)
 
@@ -175,18 +176,18 @@ def tools(library, i, parent=None):
         replace.setEnabled(what == "rotate")
         replace.setChecked(False)
         pages.setText(f"1-{total}")
-        pages.setToolTip("Exemple : 1, 3-5")
+        pages.setToolTip(tr("Exemple : 1, 3-5"))
         try:
             with pymupdf.open(path) as pdf:
                 if what == "blank":
                     pages.setText(", ".join(str(n + 1) for n, p in enumerate(pdf) if is_blank(p)))
-                    pages.setPlaceholderText("Aucune page blanche détectée")
+                    pages.setPlaceholderText(tr("Aucune page blanche détectée"))
                 elif what == "split":  # one file per part, parts separated by ";"
                     starts = sorted({1, *(p for level, _, p in toc if level == 1 and 1 <= p <= total)})
                     pages.setText("; ".join(f"{a}-{b - 1}" for a, b in zip(starts, starts[1:] + [total + 1])))
-                    pages.setToolTip("Un fichier par partie, séparées par « ; ». Exemple : 1-3; 4-8")
+                    pages.setToolTip(tr("Un fichier par partie, séparées par « ; ». Exemple : 1-3; 4-8"))
         except Exception as error:
-            QMessageBox.warning(dialog, "Outils PDF", str(error))
+            QMessageBox.warning(dialog, tr("Outils PDF"), str(error))
 
     def apply():
         what, made = action.currentData(), []
@@ -194,7 +195,7 @@ def tools(library, i, parent=None):
             if what == "split":
                 groups = [pages_in(part, total) for part in pages.text().split(";") if part.strip()]
                 if len(groups) < 2:
-                    raise ValueError("indique au moins deux parties séparées par « ; »")
+                    raise ValueError(tr("indique au moins deux parties séparées par « ; »"))
             else:
                 numbers = pages_in(pages.text(), total)
             if what == "rotate":
@@ -205,7 +206,7 @@ def tools(library, i, parent=None):
                     if what == "blank":
                         groups = [[n for n in range(total) if n not in numbers]]
                         if not groups[0]:
-                            raise ValueError("toutes les pages seraient retirées")
+                            raise ValueError(tr("toutes les pages seraient retirées"))
                     elif what == "extract":
                         groups = [numbers]
                     for group in groups:
@@ -213,10 +214,10 @@ def tools(library, i, parent=None):
                         write_pages(source, group, target)
                         made.append(target)
         except Exception as error:
-            done = "\nDéjà créés : " + ", ".join(p.name for p in made) if made else ""
-            QMessageBox.warning(dialog, "Outils PDF", f"{error}{done}")
+            done = tr("\nDéjà créés : ") + ", ".join(p.name for p in made) if made else ""
+            QMessageBox.warning(dialog, tr("Outils PDF"), f"{error}{done}")
         else:
-            QMessageBox.information(dialog, "Outils PDF", "Enregistré :\n" + "\n".join(p.name for p in made))
+            QMessageBox.information(dialog, tr("Outils PDF"), tr("Enregistré :\n") + "\n".join(p.name for p in made))
             dialog.accept()
         if made:
             library.files_changed()

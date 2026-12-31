@@ -10,11 +10,12 @@ from .duplicates import check
 from .filetypes import ONLINE_ONLY, PROJECT
 from .indexing import damaged, file_digest, project_text, text_digest
 from .paths import nfc
+from .i18n import tr
 
 IDENTICAL, SAME_NAME = "identical", "name"
-HISTORY = "historique d’ouverture"
+HISTORY = tr("historique d’ouverture")
 # the library's files that keep information under a file's key
-KEYED = {"modifications.json": "titre, étiquettes ou notes", "suivi.json": "suivi", "signets.json": "signets"}
+KEYED = {"modifications.json": tr("titre, étiquettes ou notes"), "suivi.json": "suivi", "signets.json": "signets"}
 
 
 def references(root, saved):
@@ -33,7 +34,7 @@ def references(root, saved):
         add(key, HISTORY)
     for name, keys in saved["lists"].items():
         for key in keys:
-            add(key, f"liste « {name} »")
+            add(key, tr("liste « {0} »").format(name))
     for week in saved["planner"].values():
         for keys in week.values():
             for key in keys:
@@ -49,7 +50,7 @@ def references(root, saved):
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
             if not isinstance(data, list if name == "archives.json" else dict):
-                raise ValueError("format inattendu")
+                raise ValueError(tr("format inattendu"))
             for key in data:
                 if name == "archives.json" or data[key]:
                     add(str(key), where)
@@ -177,4 +178,4 @@ def conflicts_or_reason(root, old, new):
     try:
         return conflicts(root, old, new)
     except (OSError, ValueError, AttributeError):
-        return ["un fichier d’informations illisible"]
+        return [tr("un fichier d’informations illisible")]

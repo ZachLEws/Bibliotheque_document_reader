@@ -7,6 +7,7 @@ import threading
 from pathlib import Path
 
 from . import drives, filetypes
+from .i18n import tr
 
 
 def canonical(path):
@@ -62,8 +63,8 @@ OK, MISSING, UNAVAILABLE, UNREADABLE = "ok", "missing", "unavailable", "unreadab
 
 # {scanned folder: serial number of the disk it was on}, for folders not on the system disk
 VOLUMES = {}
-OTHER_DISK = ("Un autre disque est à cet emplacement. Rebranche le bon, ou retire le dossier de la liste "
-              "puis ajoute-le de nouveau.")
+OTHER_DISK = (tr("Un autre disque est à cet emplacement. Rebranche le bon, ou retire le dossier de la liste "
+              "puis ajoute-le de nouveau."))
 
 
 def other_disk(path):
@@ -102,7 +103,7 @@ def state(path, bases=()):
         if base:
             listing(base)
     except OSError:
-        return UNAVAILABLE, f"Dossier inaccessible (disque débranché ?) : {base}"
+        return UNAVAILABLE, tr("Dossier inaccessible (disque débranché ?) : {0}").format(base)
     child, parent = path, os.path.dirname(path)
     while True:
         try:
@@ -110,15 +111,15 @@ def state(path, bases=()):
             break
         except FileNotFoundError:
             if parent == os.path.dirname(parent):
-                return UNAVAILABLE, "Disque ou partage absent."
+                return UNAVAILABLE, tr("Disque ou partage absent.")
             child, parent = parent, os.path.dirname(parent)
         except OSError as error:
             return UNREADABLE, error.strerror or str(error)
     if os.path.normcase(os.path.basename(child)) in names:  # there, but leads nowhere
-        return UNAVAILABLE, "Lien dont la cible est inaccessible."
+        return UNAVAILABLE, tr("Lien dont la cible est inaccessible.")
     # outside the scanned folders, a whole folder that is gone may be an unplugged drive
     if not base and child != path:
-        return UNAVAILABLE, f"Dossier introuvable : {child}"
+        return UNAVAILABLE, tr("Dossier introuvable : {0}").format(child)
     return MISSING, ""
 
 

@@ -10,8 +10,9 @@ import pymupdf
 
 from .filetypes import is_pdf
 from .pdfout import replacing
+from .i18n import tr
 
-FORMATS = {".csv": "CSV (*.csv)", ".md": "Tableau Markdown (*.md)", ".html": "Page HTML (*.html)"}
+FORMATS = {".csv": tr("CSV (*.csv)"), ".md": tr("Tableau Markdown (*.md)"), ".html": tr("Page HTML (*.html)")}
 
 
 def page_count(path):
@@ -20,7 +21,7 @@ def page_count(path):
         return "n/d"  # only a PDF has pages the app can count
     try:
         with pymupdf.open(path) as pdf:
-            return "protégé" if pdf.needs_pass else len(pdf)
+            return tr("protégé") if pdf.needs_pass else len(pdf)
     except Exception:
         return "illisible"
 
@@ -99,6 +100,6 @@ def write(target, heading, columns, rows):
     elif suffix in (".html", ".htm"):
         text, encoding = html_text(heading, columns, rows), "utf-8"
     else:
-        raise ValueError("Termine le nom par .csv, .md ou .html.")
+        raise ValueError(tr("Termine le nom par .csv, .md ou .html."))
     with replacing(target) as temp:
         Path(temp).write_bytes(text.encode(encoding))

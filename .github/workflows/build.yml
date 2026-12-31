@@ -25,7 +25,7 @@ jobs:
         run: |
           missing=0
           for file in src/main.py index.json assets/images/biblio.png assets/images/biblio.${{ matrix.icon }} \
-                      installer/Bibliotheque.iss bureau/{__init__,__main__,_qt,actions,agenda,app,appearance,batch,batch_dialog,bookmarks,cards,categories,codeview,compare,config,constants,dialogs,docx_format,drives,duplicates,editor,exports,filetypes,filters,formulas,globalsearch,groups,guide,health,health_dialog,highlight,hotkey,indexing,lifecycle,models,modes,odp_format,ods_format,odt_format,overview,paths,pdfout,planner,pptx_format,printing,programmer,project_dialog,quickview,reader,reading,rename,rename_dialog,reveal,richdoc,richeditor,route_dialogs,routes,rtf_format,search,sheeteditor,sheets,shell,shell_integration,similar,slideeditor,slides,sources,support,syllabus,textfile,todos,trackers,tutorial,view,viewer,watching,windows,workspaces,xlsx_format,ziparchive,zipbrowser}.py; do
+                      installer/Bibliotheque.iss bureau/{__init__,__main__,_qt,access,actions,agenda,app,appearance,batch,batch_dialog,bookmarks,cards,categories,codeview,compare,config,constants,dialogs,docx_format,drives,duplicates,editor,exports,feedback,filetypes,filters,formulas,globalsearch,groups,guide,health,health_dialog,highlight,hotkey,i18n,i18n_en,indexing,lifecycle,models,modes,odp_format,ods_format,odt_format,overview,paths,pdfout,planner,pptx_format,printing,programmer,project_dialog,quickview,reader,reading,rename,rename_dialog,reveal,richdoc,richeditor,route_dialogs,routes,rtf_format,search,selftest,sheeteditor,sheets,shell,shell_integration,similar,slideeditor,slides,sources,support,syllabus,textfile,todos,trackers,tutorial,version,view,viewer,watching,windows,workspaces,xlsx_format,ziparchive,zipbrowser}.py; do
             [[ -f "$file" ]] || { echo "::error::Missing file: $file"; missing=1; }
           done
           exit $missing
@@ -43,6 +43,15 @@ jobs:
           fi
           python -m pip install --only-binary=PyMuPDF PySide6 PyMuPDF rapidfuzz watchdog pyinstaller
 
+      - name: Set the version from the tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: echo "VERSION = \"${GITHUB_REF_NAME#v}\"" > bureau/version.py
+
+      - name: Release tests
+        shell: bash
+        run: python -m unittest discover -s tests -p "test_release.py"
+
       - name: Build application
         shell: bash
         run: |
@@ -53,6 +62,12 @@ jobs:
             --add-data "index.json${{ matrix.sep }}." \
             --add-data "assets${{ matrix.sep }}assets" \
             src/main.py
+
+      - name: Check the package
+        shell: bash
+        run: |
+          if [[ "${{ matrix.target }}" == windows ]]; then package=dist/Bibliotheque; else package=dist/Bibliotheque.app; fi
+          python tools/check_package.py "$package"
 
       - name: Create Windows installer
         if: matrix.target == 'windows'
@@ -80,6 +95,34 @@ jobs:
           ln -s /Applications dmg-staging/Applications
           hdiutil create -volname Bibliotheque -srcfolder dmg-staging -ov -format UDZO \
             "release-assets/Bibliotheque-${{ matrix.target }}.dmg"
+
+      # The latest published release is the version users upgrade from. With none, or for the
+      # first one, the scripts install the new build twice.
+      - name: Fetch the previous installer
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "${{ matrix.target }}" == windows ]]; then pattern='Bibliotheque-Setup-*.exe'
+          else pattern='Bibliotheque-${{ matrix.target }}.dmg'; fi
+          gh release download --pattern "$pattern" --dir previous || echo "::warning::No previous installer"
+
+      - name: Test install, upgrade and uninstall (Windows)
+        if: matrix.target == 'windows'
+        shell: pwsh
+        run: |
+          $setup = (Get-ChildItem release-assets\*.exe)[0].FullName
+          $previous = (Get-ChildItem previous\*.exe -ErrorAction SilentlyContinue | Select-Object -First 1).FullName
+          .\tools\test_install.ps1 -Setup $setup -Previous $previous
+
+      - name: Test install, upgrade and uninstall (macOS)
+        if: matrix.target != 'windows'
+        shell: bash
+        run: |
+          name="Bibliotheque-${{ matrix.target }}.dmg"
+          previous="previous/$name"
+          [[ -f "$previous" ]] || previous=""
+          bash tools/test_install_macos.sh "release-assets/$name" $previous
 
       - uses: actions/upload-artifact@v4
         with:

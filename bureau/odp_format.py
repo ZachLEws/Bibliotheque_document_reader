@@ -8,9 +8,10 @@ from .richdoc import PLAIN, parse_xml, spliced
 from .sheets import parts_of, repacked
 from .slides import Box, Deck, Paragraph, Run, Slide
 from .textfile import NotEditable
+from .i18n import tr
 
-CLASSES = {"title": "Titre", "subtitle": "Sous-titre", "outline": "Plan", "notes": "Notes du présentateur",
-           "footer": "Pied de page", "date-time": "Date", "page-number": "Numéro"}
+CLASSES = {"title": tr("Titre"), "subtitle": "Sous-titre", "outline": tr("Plan"), "notes": tr("Notes du présentateur"),
+           "footer": tr("Pied de page"), "date-time": "Date", "page-number": tr("Numéro")}
 
 
 class Odp(Deck):
@@ -21,18 +22,18 @@ class Odp(Deck):
         super().__init__(data)
         parts = parts_of(data)
         if parts.get("mimetype", b"").strip() != b"application/vnd.oasis.opendocument.presentation":
-            raise NotEditable("Ce fichier n’est pas une présentation OpenDocument.")
+            raise NotEditable(tr("Ce fichier n’est pas une présentation OpenDocument."))
         if "META-INF/documentsignatures.xml" in parts:
-            raise NotEditable("Cette présentation est signée : la modifier annulerait la signature.")
+            raise NotEditable(tr("Cette présentation est signée : la modifier annulerait la signature."))
         if b"encryption-data" in parts.get("META-INF/manifest.xml", b""):
-            raise NotEditable("Cette présentation est protégée par un mot de passe.")
+            raise NotEditable(tr("Cette présentation est protégée par un mot de passe."))
         if any(n.startswith("Basic/") and b"script:module " in parts[n] for n in parts if n.endswith(".xml")):
-            raise NotEditable("Cette présentation contient des macros.")
+            raise NotEditable(tr("Cette présentation contient des macros."))
         self.source = self.sources["content.xml"] = parts["content.xml"]
         root = parse_xml(self.source)
         if any(root.get("xmlns:" + name) != f"urn:oasis:names:tc:opendocument:xmlns:{uri}:1.0" for name, uri in
                (("office", "office"), ("text", "text"), ("draw", "drawing"), ("presentation", "presentation"))):
-            raise NotEditable("Cette variante du format ODP n’est pas prise en charge.")
+            raise NotEditable(tr("Cette variante du format ODP n’est pas prise en charge."))
         body = root.child("office:body").child("office:presentation")
         self.pages = [n for n in body.children if n.name == "draw:page"]
         for page in self.pages:
@@ -41,10 +42,10 @@ class Odp(Deck):
                 if node.name == "presentation:notes":
                     self.walk(node, notes, [])
                 elif node.name.startswith("anim:"):
-                    kept.append("transitions ou animations")
+                    kept.append(tr("transitions ou animations"))
                 else:
                     self.shape(node, boxes, kept)
-            boxes += [b for b in notes if b.label == "Notes du présentateur"]
+            boxes += [b for b in notes if b.label == tr("Notes du présentateur")]
             self.slides.append(Slide("content.xml", boxes, list(dict.fromkeys(kept))))
 
     def walk(self, node, boxes, kept):
@@ -56,7 +57,7 @@ class Odp(Deck):
             return self.walk(node, boxes, kept)
         if not node.name.startswith("draw:"):
             return
-        label = CLASSES.get(node.get("presentation:class"), node.get("draw:name") or "Forme")
+        label = CLASSES.get(node.get("presentation:class"), node.get("draw:name") or tr("Forme"))
         if node.name != "draw:frame":
             return self.text_box(node, label, boxes)
         for child in node.children:
@@ -65,16 +66,16 @@ class Odp(Deck):
             elif child.name == "table:table":
                 for r, row in enumerate((n for n in child.all() if n.name == "table:table-row"), 1):
                     for c, cell in enumerate((n for n in row.children if n.name == "table:table-cell"), 1):
-                        self.text_box(cell, f"Tableau · ligne {r}, colonne {c}", boxes)
+                        self.text_box(cell, tr("Tableau · ligne {0}, colonne {1}").format(r, c), boxes)
                 return  # the picture beside a table is its copy for other programs
             elif child.name.startswith("draw:object"):
-                kept.append("un graphique ou un objet")
+                kept.append(tr("un graphique ou un objet"))
                 return
             elif child.name == "draw:image":
-                kept.append("des images")
+                kept.append(tr("des images"))
                 return
             elif child.name == "draw:plugin":
-                kept.append("un son ou une vidéo")
+                kept.append(tr("un son ou une vidéo"))
                 return
 
     def text_box(self, node, label, boxes):

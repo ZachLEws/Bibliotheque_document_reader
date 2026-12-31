@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 
 from . import filetypes
+from .i18n import tr
 
 SIZE_LIMIT = 1024 ** 2  # bytes: larger code files are generated or data
 FILE_LIMIT = 20_000  # files listed in one project
@@ -101,9 +102,9 @@ def project_files(folder, problems, cancelled=None):
                            closed=SKIPPED_FOLDERS, offline=offline, progress=tick,
                            cancelled=lambda: count[0] >= FILE_LIMIT or bool(cancelled and cancelled()))
     if count[0] >= FILE_LIMIT:
-        problems.append((str(folder), f"très grand projet : seuls {FILE_LIMIT} fichiers sont regardés"))
+        problems.append((str(folder), tr("très grand projet : seuls {0} fichiers sont regardés").format(FILE_LIMIT)))
     for name in offline:
-        problems.append((str(Path(folder) / name), "en ligne seulement"))
+        problems.append((str(Path(folder) / name), tr("en ligne seulement")))
     return {name: values for name, values in found.items() if name not in offline}
 
 
@@ -143,9 +144,9 @@ class Scan:
             try:
                 self.project(cache, key, name, Path(folder))
             except OSError:
-                self.problems.append((str(folder), "dossier introuvable ou inaccessible"))
+                self.problems.append((str(folder), tr("dossier introuvable ou inaccessible")))
             except Exception as error:  # one broken project must not hide the others
-                self.problems.append((str(folder), f"analyse impossible : {error}"))
+                self.problems.append((str(folder), tr("analyse impossible : {0}").format(error)))
         temp = self.cache_file.with_name(f"{self.cache_file.name}.{time.time_ns()}.tmp")
         try:
             temp.write_text(json.dumps({"version": VERSION, "files": cache}), encoding="utf-8")
@@ -165,7 +166,7 @@ class Scan:
             where = str(path)
             present.add(where)
             if size > SIZE_LIMIT:
-                self.problems.append((where, f"plus de {SIZE_LIMIT // 1024 ** 2} Mo"))
+                self.problems.append((where, tr("plus de {0} Mo").format(SIZE_LIMIT // 1024 ** 2)))
                 continue
             saved = cache.get(where)
             if saved and saved[:2] == [mtime, size]:
@@ -176,14 +177,14 @@ class Scan:
                     with open(path, "rb") as file:
                         text = decode(file.read(SIZE_LIMIT + 1))
                 except FileNotFoundError:
-                    self.problems.append((where, "disparu pendant l’analyse"))
+                    self.problems.append((where, tr("disparu pendant l’analyse")))
                     continue
                 except OSError:
                     self.problems.append((where, "illisible"))
                     continue
                 self.read += 1
                 if text is None:
-                    self.problems.append((where, "fichier binaire"))
+                    self.problems.append((where, tr("fichier binaire")))
                 found = comments(text, path.suffix.lower()) if text is not None else []
                 cache[where] = [mtime, size, found]
             self.items += [{"key": key, "project": name, "path": where, "file": relative, "line": line,

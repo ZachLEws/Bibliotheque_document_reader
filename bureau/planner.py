@@ -3,7 +3,7 @@
 import json
 from datetime import date, timedelta
 
-from .constants import DAYS, DOCUMENTS, MONTHS
+from .constants import DAYS, DOCUMENTS
 from .config import keys, scheme, title_lines
 from .agenda import ask_copy, copy_week, print_schedule, schedule_html, time_order
 from . import actions, exports, modes
@@ -12,6 +12,7 @@ from .transfer import drag_preview
 from .windows import restore_geometry, save_geometry
 
 from ._qt import QCheckBox, QInputDialog, QPlainTextEdit, QAbstractItemView, QApplication, QByteArray, QDialog, QDrag, QHBoxLayout, QKeySequence, QLabel, QListWidget, QListWidgetItem, QMenu, QMessageBox, QMimeData, QPalette, QPoint, QPushButton, QRect, QScrollArea, QShortcut, QSize, QSplitter, QStyle, QStyledItemDelegate, QTimer, QUrl, QVBoxLayout, QWidget, Qt
+from .i18n import month_day, tr
 
 def drag_documents(source, keys, paths=()):
     """keys for the planner; paths for other folders and applications, which only copy."""
@@ -98,8 +99,8 @@ class DayList(QListWidget):
             chosen = [library.number[k] for k in keys if k in library.number]
             library.document_menu(menu, i, chosen, selected, self.planner)
             menu.addSeparator()
-        menu.addAction("Heure ou période…", lambda key=item.data(Qt.UserRole): self.planner.set_time(self.day, key))
-        menu.addAction("Retirer de ce jour", self.remove)
+        menu.addAction(tr("Heure ou période…"), lambda key=item.data(Qt.UserRole): self.planner.set_time(self.day, key))
+        menu.addAction(tr("Retirer de ce jour"), self.remove)
         menu.exec(self.viewport().mapToGlobal(point + QPoint(4, 4)))
         menu.deleteLater()
 
@@ -155,7 +156,7 @@ class Planner(QDialog):
     def __init__(self, library):
         super().__init__(None)  # not owned by the library, so it can go behind it or on another screen
         self.library = library
-        self.setWindowTitle("Planificateur de la semaine")
+        self.setWindowTitle(tr("Planificateur de la semaine"))
         self.setWindowFlags(Qt.Window)
         screen = QApplication.primaryScreen().availableGeometry()
         self.resize(min(1400, screen.width() - 40), min(620, screen.height() - 60))
@@ -182,17 +183,17 @@ class Planner(QDialog):
         top.addWidget(button("◀", lambda: self.go(-7)))
         top.addWidget(self.week_label)
         top.addWidget(button("▶", lambda: self.go(7)))
-        top.addWidget(button("Aujourd’hui", self.today))
+        top.addWidget(button(tr("Aujourd’hui"), self.today))
         top.addStretch()
-        whole = button("Imprimer la semaine", lambda: self.print_days(range(len(DAYS))))
+        whole = button(tr("Imprimer la semaine"), lambda: self.print_days(range(len(DAYS))))
         whole.setObjectName("primary")
         top.addWidget(whole)
         second = QHBoxLayout()
-        second.addWidget(button("Copier la semaine…", self.copy))
-        second.addWidget(button("Imprimer l’horaire", self.print_schedule))
-        self.export_button = button("Exporter le sommaire…", self.export_week)
+        second.addWidget(button(tr("Copier la semaine…"), self.copy))
+        second.addWidget(button(tr("Imprimer l’horaire"), self.print_schedule))
+        self.export_button = button(tr("Exporter le sommaire…"), self.export_week)
         second.addWidget(self.export_button)
-        self.hide_times = QCheckBox("Masquer les heures")
+        self.hide_times = QCheckBox(tr("Masquer les heures"))
         self.hide_times.setChecked(library.settings.value("hide_times", "0") == "1")
         self.hide_times.toggled.connect(self.toggle_times)
         second.addWidget(self.hide_times)
@@ -201,17 +202,17 @@ class Planner(QDialog):
         layout.addLayout(second)
         self.notes = []
         self.save_delay = QTimer(self, singleShot=True, interval=600, timeout=library.save_state)
-        layout.addWidget(QLabel("Glisse des documents de la bibliothèque sur un jour. Suppr pour retirer.", wordWrap=True))
+        layout.addWidget(QLabel(tr("Glisse des documents de la bibliothèque sur un jour. Suppr pour retirer."), wordWrap=True))
         columns, self.titles, self.lists = QHBoxLayout(), [], []
         for day in range(len(DAYS)):
             column, title, items = QVBoxLayout(), QLabel(alignment=Qt.AlignCenter), DayList(self, day)
             column.addWidget(title)
-            note = QPlainTextEdit(placeholderText="Note du jour…", tabChangesFocus=True)
+            note = QPlainTextEdit(placeholderText=tr("Note du jour…"), tabChangesFocus=True)
             note.textChanged.connect(lambda d=day: self.note_changed(d))
             column.addWidget(note)
             self.notes.append(note)
             column.addWidget(items, 1)
-            column.addWidget(button("Imprimer le jour", lambda d=day: self.print_days([d])))
+            column.addWidget(button(tr("Imprimer le jour"), lambda d=day: self.print_days([d])))
             columns.addLayout(column, 1)
             self.titles.append(title)
             self.lists.append(items)
@@ -270,7 +271,7 @@ class Planner(QDialog):
         state = (key, doc["png"], doc["title"]) if doc else None
         if self.panel.widget() and state == self.previewed:
             return
-        content, ok = self.library.preview_widget(doc, "Clique sur un document. Double-clic pour l’ouvrir.")
+        content, ok = self.library.preview_widget(doc, tr("Clique sur un document. Double-clic pour l’ouvrir."))
         self.previewed = state if ok else None
         self.panel.setWidget(content)
 
@@ -279,12 +280,12 @@ class Planner(QDialog):
 
     def fill(self):
         def day_text(d):
-            return f"{d.day}{'er' if d.day == 1 else ''} {MONTHS[d.month - 1]}"
-        self.week_label.setText(f"Semaine du {day_text(self.monday)} {self.monday.year}")
+            return month_day(d)
+        self.week_label.setText(tr("Semaine du {0} {1}").format(day_text(self.monday), self.monday.year))
         week = self.week()
         for day, (title, items) in enumerate(zip(self.titles, self.lists)):
             current = self.monday + timedelta(day) == date.today()
-            title.setText(("● " if current else "") + f"{DAYS[day]} {day_text(self.monday + timedelta(day))}")
+            title.setText(("● " if current else "") + f"{tr(DAYS[day])} {day_text(self.monday + timedelta(day))}")
             items.clear()
             note = self.extra().get("notes", {}).get(str(day), "")
             if self.notes[day].toPlainText() != note:
@@ -294,7 +295,7 @@ class Planner(QDialog):
             times = self.extra().get("times", {}).get(str(day), {})
             for key in week.get(str(day), []):
                 i = self.library.number.get(key)
-                text = self.library.docs[i]["title"] if i is not None else f"⚠ introuvable : {key}"
+                text = self.library.docs[i]["title"] if i is not None else tr("⚠ introuvable : {0}").format(key)
                 if times.get(key) and not self.hide_times.isChecked():
                     text = f"{times[key]} · {text}"
                 if key in self.library.favs:
@@ -330,7 +331,7 @@ class Planner(QDialog):
 
     def set_time(self, day, key):
         times = dict(self.extra().get("times", {}).get(str(day), {}))
-        label, ok = QInputDialog.getText(self, "Heure ou période", "Ex. : 08:30, 10h15 (45 min), Période 2 :",
+        label, ok = QInputDialog.getText(self, tr("Heure ou période"), tr("Ex. : 08:30, 10h15 (45 min), Période 2 :"),
                                          text=times.get(key, ""))
         if not ok:
             return
@@ -351,12 +352,12 @@ class Planner(QDialog):
         target, shift, merge = chosen
         source, goal = self.monday.isoformat(), target.isoformat()
         if source == goal:
-            return QMessageBox.warning(self, "Copier", "Choisis une autre semaine.")
+            return QMessageBox.warning(self, tr("Copier"), tr("Choisis une autre semaine."))
         planner, agenda, dropped = copy_week(self.library.planner, self.library.agenda, source, goal, shift, merge)
-        warning = f"\n{dropped} jour(s) tombent hors de la semaine et ne seront pas copiés." if dropped else ""
+        warning = tr("\n{0} jour(s) tombent hors de la semaine et ne seront pas copiés.").format(dropped) if dropped else ""
         taken = self.library.planner.get(goal) or any(self.library.agenda.get(goal, {}).get("notes", {}).values())
         if (warning or (taken and not merge)) and QMessageBox.question(
-                self, "Copier", ("La semaine cible sera remplacée." if taken and not merge else "Continuer ?") + warning) != QMessageBox.Yes:
+                self, tr("Copier"), (tr("La semaine cible sera remplacée.") if taken and not merge else tr("Continuer ?")) + warning) != QMessageBox.Yes:
             return
         self.library.planner, self.library.agenda = planner, agenda
         self.library.save_state()
@@ -371,8 +372,8 @@ class Planner(QDialog):
             entries = []
             for key in week.get(str(day), []):
                 i = self.library.number.get(key)
-                entries.append((times.get(key, ""), self.library.docs[i]["title"] if i is not None else f"⚠ introuvable : {key}"))
-            days.append((f"{name} {when.day} {MONTHS[when.month - 1]}", extra.get("notes", {}).get(str(day), ""), entries))
+                entries.append((times.get(key, ""), self.library.docs[i]["title"] if i is not None else tr("⚠ introuvable : {0}").format(key)))
+            days.append((f"{tr(name)} {month_day(when)}", extra.get("notes", {}).get(str(day), ""), entries))
         print_schedule(self, schedule_html(self.week_label.text(), days))
 
     def week_entries(self):
@@ -383,7 +384,7 @@ class Planner(QDialog):
             times = {} if self.hide_times.isChecked() else extra.get("times", {}).get(str(day), {})
             note = extra.get("notes", {}).get(str(day), "")
             found = week.get(str(day), []) or ([None] if note else [])
-            entries += [{"key": key, "day": f"{name} {when.day} {MONTHS[when.month - 1]}", "time": times.get(key, ""),
+            entries += [{"key": key, "day": f"{tr(name)} {month_day(when)}", "time": times.get(key, ""),
                          "day_note": note if n == 0 else ""} for n, key in enumerate(found)]
         return entries
 
@@ -438,7 +439,7 @@ class Planner(QDialog):
         planned = [k for day in days for k in week.get(str(day), [])]
         docs = [library.docs[library.number[k]] for k in planned if k in library.number]
         if len(docs) < len(planned):
-            QMessageBox.warning(self, "Planificateur", f"{len(planned) - len(docs)} document(s) introuvable(s) seront ignorés.")
+            QMessageBox.warning(self, tr("Planificateur"), tr("{0} document(s) introuvable(s) seront ignorés.").format(len(planned) - len(docs)))
         if not docs:
-            return QMessageBox.information(self, "Planificateur", "Rien à imprimer.")
+            return QMessageBox.information(self, tr("Planificateur"), tr("Rien à imprimer."))
         print_files(self, [d["path"] for d in docs], {str(d["path"]): d["corrige_pages"] for d in docs}, library.office)

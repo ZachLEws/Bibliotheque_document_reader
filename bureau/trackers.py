@@ -16,6 +16,7 @@ from .filetypes import is_pdf
 from .paths import norm
 from .pdfout import replacing, target_problem
 from ._qt import Qt
+from .i18n import tr
 
 SOON = 30  # days
 DATE = "AAAA-MM-JJ"
@@ -51,7 +52,7 @@ class Store:
             return {}
         data = json.loads(self.path.read_text(encoding="utf-8"))
         if not isinstance(data, dict) or not all(isinstance(v, dict) for v in data.values()):
-            raise ValueError("format inattendu")
+            raise ValueError(tr("format inattendu"))
         return data
 
     def put(self, key, values):
@@ -124,13 +125,13 @@ def deadlines(values):
 
     out = []
     if day("expiry"):
-        out.append((day("expiry"), "échéance"))
+        out.append((day("expiry"), tr("échéance")))
     if day("done") and number("every"):
         out.append((day("done") + timedelta(number("every")), "entretien"))
     if day("due") and values.get("reading") != "Terminé":
         out.append((day("due"), "remise"))
     if day("end"):
-        out.append((day("end") - timedelta(number("notice")), "avis de contrat"))
+        out.append((day("end") - timedelta(number("notice")), tr("avis de contrat")))
     return out
 
 
@@ -142,7 +143,7 @@ def read_store(parent, library):
     try:
         return library.tracked.read()
     except (OSError, ValueError) as error:
-        QMessageBox.warning(parent, "Suivi", f"suivi.json est illisible.\n{error}")
+        QMessageBox.warning(parent, tr("Suivi"), tr("suivi.json est illisible.\n{0}").format(error))
 
 
 def badge(library, button):
@@ -152,9 +153,9 @@ def badge(library, button):
     try:
         data = library.tracked.read()
     except (OSError, ValueError):
-        return button.setText("Suivi (illisible)")
+        return button.setText(tr("Suivi (illisible)"))
     soon = sum(is_soon(v) for k, v in data.items() if k in library.number and k not in library.archived)
-    button.setText(f"Suivi · {soon} à échéance" if soon else "Suivi")
+    button.setText(tr("Suivi · {0} à échéance").format(soon) if soon else tr("Suivi"))
     button.setVisible(bool(data) or preset() in FIRST_TAB)
 
 
@@ -166,7 +167,7 @@ def edit(library, i, parent=None):
     doc = library.docs[i]
     key, values = doc["key"], dict(data.get(doc["key"], {}))
     dialog = QDialog(parent)
-    dialog.setWindowTitle(f"Suivi : {doc['title']}")
+    dialog.setWindowTitle(tr("Suivi : {0}").format(doc['title']))
     dialog.resize(560, 420)
     layout, tabs, fields = QVBoxLayout(dialog), QTabWidget(), {}
     for title, rows in TABS.items():
@@ -175,12 +176,13 @@ def edit(library, i, parent=None):
         for name, text, kind in rows:
             if isinstance(kind, list):
                 field = fields[name] = QComboBox()
-                field.addItems(kind)
-                field.setCurrentText(values.get(name, ""))
+                for value in kind:
+                    field.addItem(tr(value) if value else "", value)
+                field.setCurrentIndex(max(0, field.findData(values.get(name, ""))))
             else:
-                field = fields[name] = QLineEdit(values.get(name, ""), placeholderText=kind)
-            form.addRow(text, field)
-        tabs.addTab(page, title)
+                field = fields[name] = QLineEdit(values.get(name, ""), placeholderText=tr(kind) if kind else "")
+            form.addRow(tr(text), field)
+        tabs.addTab(page, tr(title))
         if title == FIRST_TAB.get(preset()):
             tabs.setCurrentWidget(page)
     layout.addWidget(tabs)
@@ -190,48 +192,51 @@ def edit(library, i, parent=None):
 
     words = len(body().split())
     if words:
-        fields["minutes"].setPlaceholderText(f"estimation : {max(1, round(words / 220))}")
+        fields["minutes"].setPlaceholderText(tr("estimation : {0}").format(max(1, round(words / 220))))
 
     def analyse():
         found = detect(body())
         filled = 0
         for name, value in found.items():
             field = fields[name]
-            current = field.currentText() if isinstance(field, QComboBox) else field.text()
-            if not current:
-                (field.setCurrentText if isinstance(field, QComboBox) else field.setText)(value)
+            if isinstance(field, QComboBox):
+                if not field.currentData():
+                    field.setCurrentIndex(max(0, field.findData(value)))
+                    filled += 1
+            elif not field.text():
+                field.setText(value)
                 filled += 1
-        QMessageBox.information(dialog, "Analyser", f"{filled} champ(s) proposé(s). Vérifie-les avant d’enregistrer."
-                                if found else "Rien détecté : texte absent, trop court ou pas encore indexé.")
+        QMessageBox.information(dialog, tr("Analyser"), tr("{0} champ(s) proposé(s). Vérifie-les avant d’enregistrer.").format(filled)
+                                if found else tr("Rien détecté : texte absent, trop court ou pas encore indexé."))
 
     def quote():
-        page, ok = QInputDialog.getInt(dialog, "Citation", "Page du PDF :", 1, 1, 99999)
+        page, ok = QInputDialog.getInt(dialog, tr("Citation"), tr("Page du PDF :"), 1, 1, 99999)
         if not ok:
             return
-        text, ok = QInputDialog.getMultiLineText(dialog, "Citation", "Extrait :")
+        text, ok = QInputDialog.getMultiLineText(dialog, tr("Citation"), tr("Extrait :"))
         if ok and text.strip():
             try:  # citations are ordinary bookmarks, so they appear in their export too
                 library.bookmarks.put(key, library.bookmarks.get(key) + [{"page": page - 1, "text": text.strip(), "note": ""}])
             except (OSError, ValueError, KeyError, TypeError) as error:
-                QMessageBox.warning(dialog, "Citation", str(error))
+                QMessageBox.warning(dialog, tr("Citation"), str(error))
 
     def save():
-        new = {n: (f.currentText() if isinstance(f, QComboBox) else f.text().strip()) for n, f in fields.items()}
+        new = {n: (f.currentData() if isinstance(f, QComboBox) else f.text().strip()) for n, f in fields.items()}
         for rows in TABS.values():
             for name, text, kind in rows:
                 if kind == DATE and new[name]:
                     try:
                         date.fromisoformat(new[name])
                     except ValueError:
-                        return QMessageBox.warning(dialog, "Suivi", f"{text} : écris la date ainsi, {DATE}.")
+                        return QMessageBox.warning(dialog, tr("Suivi"), tr("{0} : écris la date ainsi, {1}.").format(tr(text), tr(DATE)))
         try:
             library.tracked.put(key, new)
         except (OSError, ValueError) as error:
-            return QMessageBox.warning(dialog, "Suivi", str(error))
+            return QMessageBox.warning(dialog, tr("Suivi"), str(error))
         dialog.accept()
 
     bar = QHBoxLayout()
-    actions = [("Analyser", analyse), ("Ajouter une citation…", quote), ("Enregistrer", save)]
+    actions = [(tr("Analyser"), analyse), (tr("Ajouter une citation…"), quote), (tr("Enregistrer"), save)]
     if not is_pdf(doc["path"]):  # both read the pages of a PDF
         actions = actions[2:]
     for text, action in actions:
@@ -248,23 +253,23 @@ def overview(library):
     if data is None:
         return
     rows = [(k, v) for k, v in sorted(data.items(), key=lambda x: x[1].get("date", "")) if k in library.number]
-    groups = {"Tous": lambda v: True, "Échéances proches": is_soon}
+    groups = {tr("Tous"): lambda v: True, tr("Échéances proches"): is_soon}
     for _, v in rows:
         if v.get("kind") and v.get("date"):
             kind, year = v["kind"], v["date"][:4]
-            groups[f"{kind} {year}"] = lambda x, k=kind, y=year: x.get("kind") == k and x.get("date", "")[:4] == y
-            groups[f"Année {year}"] = lambda x, y=year: x.get("date", "")[:4] == y
+            groups[f"{tr(kind)} {year}"] = lambda x, k=kind, y=year: x.get("kind") == k and x.get("date", "")[:4] == y
+            groups[tr("Année {0}").format(year)] = lambda x, y=year: x.get("date", "")[:4] == y
         for name in ("reading", "module", "signature", "redaction", "meter"):
             if v.get(name):
-                groups[v[name]] = lambda x, n=name, w=v[name]: x.get(n) == w
+                groups[tr(v[name])] = lambda x, n=name, w=v[name]: x.get(n) == w
     dialog = QDialog(library)
-    dialog.setWindowTitle("Suivi des documents")
+    dialog.setWindowTitle(tr("Suivi des documents"))
     dialog.resize(800, 500)
     layout, choice, found = QVBoxLayout(dialog), QComboBox(), QListWidget()
     reveal.attach(found, lambda item: library.docs[library.number[item.data(Qt.UserRole)]]["path"]
                   if item.data(Qt.UserRole) in library.number else None)
     choice.addItems(groups)
-    for widget in (choice, found, QLabel("Double-clic : modifier. Pour ajouter : menu d’un document › Suivi.")):
+    for widget in (choice, found, QLabel(tr("Double-clic : modifier. Pour ajouter : menu d’un document › Suivi."))):
         layout.addWidget(widget)
 
     def fill():
@@ -272,7 +277,7 @@ def overview(library):
         for k, v in rows:
             if groups[choice.currentText()](v):
                 details = [v.get(n, "") for n in ("date", "vendor", "amount", "model", "module", "party", "ref")]
-                details += [f"{what} {d.isoformat()}" for d, what in deadlines(v)]
+                details += [f"{tr(what)} {d.isoformat()}" for d, what in deadlines(v)]
                 item = QListWidgetItem(" · ".join(filter(None, [library.docs[library.number[k]]["title"], *details])), found)
                 item.setData(Qt.UserRole, k)
 
@@ -285,13 +290,13 @@ def overview(library):
         keys = [found.item(n).data(Qt.UserRole) for n in range(found.count())]
         if not keys:
             return
-        target, _ = QFileDialog.getSaveFileName(dialog, "Exporter le dossier", f"{choice.currentText()}.pdf", "PDF (*.pdf)")
+        target, _ = QFileDialog.getSaveFileName(dialog, tr("Exporter le dossier"), f"{choice.currentText()}.pdf", "PDF (*.pdf)")
         if not target:
             return
         sources = [library.docs[library.number[k]] for k in keys]
         problem = target_problem(target, [d["path"] for d in library.docs], library.lib, library.home)
         if problem:
-            return QMessageBox.warning(dialog, "Export", problem)
+            return QMessageBox.warning(dialog, tr("Export"), problem)
         failed, toc = [], []
         with pymupdf.open() as out:
             for d in sources:
@@ -306,19 +311,19 @@ def overview(library):
                 except Exception:
                     failed.append(d["title"])
             if not toc:
-                return QMessageBox.warning(dialog, "Export", "Aucun PDF à réunir dans cette liste.")
+                return QMessageBox.warning(dialog, tr("Export"), tr("Aucun PDF à réunir dans cette liste."))
             try:
                 out.set_toc(toc)
                 with replacing(target) as temp:
                     out.save(temp)
             except Exception as error:
-                return QMessageBox.warning(dialog, "Export", str(error))
-        QMessageBox.information(dialog, "Export", f"{len(toc)} document(s) réunis."
-                                + (f"\nIgnorés : {', '.join(failed)}" if failed else ""))
+                return QMessageBox.warning(dialog, tr("Export"), str(error))
+        QMessageBox.information(dialog, tr("Export"), tr("{0} document(s) réunis.").format(len(toc))
+                                + (tr("\nIgnorés : {0}").format(', '.join(failed)) if failed else ""))
 
     choice.currentTextChanged.connect(lambda _: fill())
     found.itemDoubleClicked.connect(open_item)
-    button = QPushButton("Exporter la liste affichée en un PDF…", autoDefault=False)
+    button = QPushButton(tr("Exporter la liste affichée en un PDF…"), autoDefault=False)
     button.clicked.connect(lambda _: export())
     layout.addWidget(button)
     fill()

@@ -12,6 +12,7 @@ from collections import namedtuple
 from html.parser import HTMLParser
 
 from . import todos
+from .i18n import tr
 
 LIMIT = 500_000  # characters: more would freeze the window
 SYMBOLS = 2000
@@ -40,7 +41,7 @@ def outline(text, language):
     notes = []
     if len(text) > LIMIT:
         text = text[:text.rfind("\n", 0, LIMIT) + 1]
-        notes.append("fichier trop long, seul le début est analysé")
+        notes.append(tr("fichier trop long, seul le début est analysé"))
     text = text.removeprefix("\ufeff")
     try:
         if language in BRACES:
@@ -49,11 +50,11 @@ def outline(text, language):
             symbols = {"python": _python, "markdown": _markdown, "html": _html, "tex": _tex}[language](text, notes)
     except Exception:  # a parser must never stop the preview
         symbols = []
-        notes.append("l’analyse a échoué")
+        notes.append(tr("l’analyse a échoué"))
     if len(symbols) > SYMBOLS:
         symbols = symbols[:SYMBOLS]
-        notes.append(f"seuls les {SYMBOLS} premiers éléments sont listés")
-    return Outline(symbols, "Plan incomplet : " + " ; ".join(notes) + "." if notes else "")
+        notes.append(tr("seuls les {0} premiers éléments sont listés").format(SYMBOLS))
+    return Outline(symbols, tr("Plan incomplet : ") + " ; ".join(notes) + "." if notes else "")
 
 
 def _headings(found):
@@ -76,7 +77,7 @@ def _python(text, notes):
             tree = ast.parse(text)
     except (SyntaxError, ValueError, RecursionError, MemoryError) as error:
         line = getattr(error, "lineno", None)
-        notes.append("erreur de syntaxe" + (f" à la ligne {line}" if line else "") + ", lecture approximative")
+        notes.append(tr("erreur de syntaxe") + (tr(" à la ligne {0}").format(line) if line else "") + tr(", lecture approximative"))
         return _python_lines(text)
     symbols = []
     stack = [(node, 0, False) for node in reversed(tree.body)]  # node, depth, directly in a class
@@ -170,7 +171,7 @@ class _Headings(HTMLParser):
     def finish(self):
         if self.open:
             level, texts, line = self.open
-            self.found.append((level, " ".join("".join(texts).split())[:200] or "(sans texte)", line))
+            self.found.append((level, " ".join("".join(texts).split())[:200] or tr("(sans texte)"), line))
             self.open = None
 
 
@@ -179,7 +180,7 @@ def _html(text, notes):
     parser.feed(text)
     parser.close()
     if parser.open:
-        notes.append(f"titre non fermé à la ligne {parser.open[2]}")
+        notes.append(tr("titre non fermé à la ligne {0}").format(parser.open[2]))
         parser.finish()
     return _headings(parser.found)
 
@@ -246,7 +247,7 @@ def _named(header, language, in_class):
         if language == "shell":
             return None
     if found := CLASS.search(header):
-        kind = {"interface": "interface", "protocol": "interface", "trait": "trait", "namespace": "espace de noms",
+        kind = {"interface": "interface", "protocol": "interface", "trait": "trait", "namespace": tr("espace de noms"),
                 "module": "module", "extension": "extension"}.get(found[1], "classe")
         return kind, found[2], found.start(2)
     if language == "go" and (found := GO_TYPE.search(header)):
@@ -319,5 +320,5 @@ def _braces(text, language, notes):
             if header.count("(") <= header.count(")"):  # not the ; of for (;;)
                 start = position + 1
     if blocks or extra:
-        notes.append("accolades non équilibrées, l’imbrication peut être fausse")
+        notes.append(tr("accolades non équilibrées, l’imbrication peut être fausse"))
     return symbols

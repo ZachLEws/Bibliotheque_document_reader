@@ -9,6 +9,7 @@ from . import (compare, editor, filetypes, indexing, modes, programmer, quickvie
 from ._qt import QApplication, QDesktopServices, QFileDialog, QHBoxLayout, QMenu, QMessageBox, QPushButton, QUrl, QWidget
 from .paths import nfc
 from .windows import bring_to_front
+from .i18n import tr
 
 
 def search_needles(library):
@@ -108,8 +109,8 @@ def edit_file(library, key, path, parent=None):
     try:
         window = make_editor(path, saved)
     except textfile.NotEditable as reason:
-        QMessageBox.information(parent or library, "Modifier",
-                                f"{reason}\n\nUtilise « Ouvrir » pour l’ouvrir avec une application externe.")
+        QMessageBox.information(parent or library, tr("Modifier"),
+                                tr("{0}\n\nUtilise « Ouvrir » pour l’ouvrir avec une application externe.").format(reason))
         return
     library.record_open(library.docs[i]["key"])
     library.editors.append(window)
@@ -161,12 +162,12 @@ def choose_file(library, key, parent=None):
     if i is None:
         return
     patterns = " ".join("*" + suffix for suffix in sorted(indexing.PLAIN))
-    name, _ = QFileDialog.getOpenFileName(parent or library, "Modifier un fichier du projet", str(library.docs[i]["path"]),
-                                          f"Code et texte ({patterns});;Tous les fichiers (*)")
+    name, _ = QFileDialog.getOpenFileName(parent or library, tr("Modifier un fichier du projet"), str(library.docs[i]["path"]),
+                                          tr("Code et texte ({0});;Tous les fichiers (*)").format(patterns))
     if not name:
         return
     if not can_edit(name):
-        return QMessageBox.information(parent or library, "Modifier", "Ce format n’est pas un fichier de code ou de texte.")
+        return QMessageBox.information(parent or library, tr("Modifier"), tr("Ce format n’est pas un fichier de code ou de texte."))
     return edit_file(library, key, name, parent)
 
 
@@ -176,7 +177,7 @@ def file_menu(menu, run, choose, files):
         menu.addAction(path.name.replace("&", "&&"), lambda *_, p=path: run(p))
     if files:
         menu.addSeparator()
-    menu.addAction("Autre fichier du projet…", lambda *_: choose())
+    menu.addAction(tr("Autre fichier du projet…"), lambda *_: choose())
 
 
 def can_open_with(doc):
@@ -218,7 +219,7 @@ def open_project_of(library, i, parent=None):
     doc = library.docs[i]
     path, root = Path(doc["path"]).resolve(), project_of(library, doc)
     if not root:
-        return QMessageBox.warning(parent or library, "Projet", "Ce fichier n’est plus dans un projet.")
+        return QMessageBox.warning(parent or library, tr("Projet"), tr("Ce fichier n’est plus dans un projet."))
     open_root(library, doc, path, root, parent)
 
 
@@ -231,7 +232,7 @@ def open_root(library, doc, path, root, parent=None):
     if route:
         return route_dialogs.launch_route(library, doc, path, route, search_needles(library), True)
     if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(root))):
-        QMessageBox.warning(parent or library, "Projet", f"Impossible d’ouvrir :\n{root}")
+        QMessageBox.warning(parent or library, tr("Projet"), tr("Impossible d’ouvrir :\n{0}").format(root))
 
 
 def open_file_only(library, i):
@@ -276,7 +277,7 @@ def compare_entry(library, i, chosen=(), parent=None):
     try:
         window = compare.TextCompare(library, doc, others[0]["path"] if others else None)
     except compare.Unreadable as reason:
-        return QMessageBox.information(parent or library, "Comparer", str(reason))
+        return QMessageBox.information(parent or library, tr("Comparer"), str(reason))
     library.comparisons.append(window)
     window.finished.connect(lambda _: window in library.comparisons and library.comparisons.remove(window))
     bring_to_front(window)
@@ -290,53 +291,53 @@ def add_actions(menu, library, i, chosen, parent):
 
     def act(run):
         return lambda *_: key in library.number and run(library.number[key])
-    menu.addAction("Ouvrir", act(lambda n: open_entry(library, n)))
-    menu.addAction("Aperçu rapide\tEspace", act(lambda n: quick_preview(library, key, parent)))
+    menu.addAction(tr("Ouvrir"), act(lambda n: open_entry(library, n)))
+    menu.addAction(tr("Aperçu rapide\tEspace"), act(lambda n: quick_preview(library, key, parent)))
     if doc["kind"] != filetypes.PROJECT:
         if reading.supported(doc["path"], doc["kind"]):
-            menu.addAction("Lire sans distraction", act(lambda n: read_entry(library, n)))
+            menu.addAction(tr("Lire sans distraction"), act(lambda n: read_entry(library, n)))
         else:
-            menu.addAction("Lire sans distraction (format non pris en charge)").setEnabled(False)
+            menu.addAction(tr("Lire sans distraction (format non pris en charge)")).setEnabled(False)
     if doc["kind"] != filetypes.PROJECT and Path(doc["path"]).suffix.lower() == ".zip":
-        menu.addAction("Parcourir l’archive…", act(lambda n: (
+        menu.addAction(tr("Parcourir l’archive…"), act(lambda n: (
             library.record_open(key), browse_archive(library, library.docs[n], parent))))
     files = editable_files(doc)
     if doc["kind"] == filetypes.PROJECT:
-        file_menu(menu.addMenu("Modifier un fichier"), lambda path: edit_file(library, key, path, parent),
+        file_menu(menu.addMenu(tr("Modifier un fichier")), lambda path: edit_file(library, key, path, parent),
                   lambda: choose_file(library, key, parent), files)
     elif files:
-        menu.addAction("Modifier le texte", act(lambda n: edit_file(library, key, files[0], parent)))
+        menu.addAction(tr("Modifier le texte"), act(lambda n: edit_file(library, key, files[0], parent)))
     else:
         legacy = Path(doc["path"]).suffix.lower() in (*richdoc.LEGACY, *sheets.LEGACY, *slides.LEGACY)
-        menu.addAction(f"Modifier le texte ({'lecture seule' if legacy else 'aperçu seulement'})").setEnabled(False)
+        menu.addAction(tr("Modifier le texte ({0})").format(tr('lecture seule') if legacy else tr('aperçu seulement'))).setEnabled(False)
     if modes.visible("routing") and can_open_with(doc):
-        menu.addAction("Ouvrir avec…", act(lambda n: open_with(library, n, parent)))
+        menu.addAction(tr("Ouvrir avec…"), act(lambda n: open_with(library, n, parent)))
     if modes.visible("windows") and doc["kind"] != filetypes.PROJECT:
         if doc["kind"] == filetypes.PDF or compare.comparable(doc["path"]):
             indexes = lambda: [library.number[k] for k in keys_chosen if k in library.number]
-            menu.addAction("Comparer avec…", act(lambda n: compare_entry(library, n, indexes(), parent)))
+            menu.addAction(tr("Comparer avec…"), act(lambda n: compare_entry(library, n, indexes(), parent)))
         else:
-            menu.addAction("Comparer (format non pris en charge)").setEnabled(False)
+            menu.addAction(tr("Comparer (format non pris en charge)")).setEnabled(False)
     projects = modes.visible("projects")
     if doc["kind"] == filetypes.PROJECT and programmer.active():
         from . import project_dialog  # it uses this module
-        menu.addAction("Accueil du projet…", act(lambda n: project_dialog.show_home(library, key)))
+        menu.addAction(tr("Accueil du projet…"), act(lambda n: project_dialog.show_home(library, key)))
     if projects and doc["kind"] == filetypes.PROJECT and programmer.active():
         files = filetypes.key_files(doc["path"])
         if files:
-            menu.addAction("Ouvrir la racine du projet dans l’éditeur",
+            menu.addAction(tr("Ouvrir la racine du projet dans l’éditeur"),
                            act(lambda n: open_project_root(library, n, parent)))
-            single = menu.addMenu("Ouvrir un fichier seulement")
+            single = menu.addMenu(tr("Ouvrir un fichier seulement"))
             for path in files:
                 single.addAction(path.name.replace("&", "&&"),
                                  act(lambda n, p=path: open_file(library, as_file(library.docs[n], p))))
     root = project_of(library, doc) if projects else None
     if root:
         name = root.name.replace("&", "&&")
-        menu.addAction(f"Ouvrir le projet « {name} »", act(lambda n: open_project_of(library, n, parent)))
-        menu.addAction("Ouvrir seulement le fichier", act(lambda n: open_file_only(library, n)))
+        menu.addAction(tr("Ouvrir le projet « {0} »").format(name), act(lambda n: open_project_of(library, n, parent)))
+        menu.addAction(tr("Ouvrir seulement le fichier"), act(lambda n: open_file_only(library, n)))
     menu.addAction(reveal.title(), lambda *_: reveal.show(doc["path"], parent))
-    menu.addAction("Copier les chemins" if len(chosen) > 1 else "Copier le chemin",
+    menu.addAction(tr("Copier les chemins") if len(chosen) > 1 else tr("Copier le chemin"),
                    lambda *_: copy_paths(library, [library.number[k] for k in keys_chosen if k in library.number]))
 
 
@@ -346,8 +347,8 @@ def buttons(library, doc):
     row = QHBoxLayout(row_widget)
     row.setContentsMargins(0, 0, 0, 0)
     key = doc["key"]
-    for text, run in (("Ouvrir", lambda i: open_entry(library, i)),
-                      ("Aperçu rapide", lambda i: quick_preview(library, key, row_widget.window()))):
+    for text, run in ((tr("Ouvrir"), lambda i: open_entry(library, i)),
+                      (tr("Aperçu rapide"), lambda i: quick_preview(library, key, row_widget.window()))):
         button = QPushButton(text, autoDefault=False)
         button.clicked.connect(lambda _, r=run: key in library.number and r(library.number[key]))
         row.addWidget(button)
@@ -372,7 +373,7 @@ def edit_button(library, doc, holder, before=None):
     formats that are only previewed. before() runs first, to close the window holding it."""
     key, files = doc["key"], editable_files(doc)
     project = doc["kind"] == filetypes.PROJECT
-    button = QPushButton("Modifier le texte", autoDefault=False)
+    button = QPushButton(tr("Modifier le texte"), autoDefault=False)
     button.setEnabled(project or bool(files))
     if not (project or files):
         button.setToolTip(richdoc.read_only_reason(doc["path"]))

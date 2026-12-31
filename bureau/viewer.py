@@ -19,6 +19,7 @@ from ._qt import (QApplication, QBuffer, QByteArray, QComboBox, QDesktopServices
                   QIODevice, QKeySequence, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox,
                   QPdfDocument, QPdfView, QPlainTextEdit, QPointF, QPushButton, QShortcut, QSpinBox, QSplitter,
                   QTabWidget, QTimer, QTreeWidget, QTreeWidgetItem, QUrl, QVBoxLayout, QWidget, Qt)
+from .i18n import tr
 
 
 class Pane(QWidget):
@@ -33,7 +34,7 @@ class Pane(QWidget):
         self.view.setZoomMode(QPdfView.ZoomMode.FitToWidth)
         self.page = QSpinBox(minimum=1, maximum=1, keyboardTracking=False)
         self.top = QHBoxLayout()
-        self.top.addWidget(QLabel("Page"))
+        self.top.addWidget(QLabel(tr("Page")))
         self.top.addWidget(self.page)
         self.top.addStretch()
         layout = QVBoxLayout(self)
@@ -101,26 +102,26 @@ class Viewer(QDialog):
             widget.clicked.connect(lambda _: action())
             bar.addWidget(widget)
             return widget
-        printing = button(f"Imprimer ({keys('print').toString(QKeySequence.NativeText)})", self.print)
+        printing = button(tr("Imprimer ({0})").format(keys('print').toString(QKeySequence.NativeText)), self.print)
         printing.setObjectName("primary")
-        self.side_button = button("Sommaire et signets", self.toggle_sidebar, True)
-        self.compare_button = button("Comparer", self.toggle_compare, True)
-        self.mark_button = button("Ajouter un signet…", self.add_bookmark)
-        export = self.extract_button = button("Exporter des extraits", lambda: None)
+        self.side_button = button(tr("Sommaire et signets"), self.toggle_sidebar, True)
+        self.compare_button = button(tr("Comparer"), self.toggle_compare, True)
+        self.mark_button = button(tr("Ajouter un signet…"), self.add_bookmark)
+        export = self.extract_button = button(tr("Exporter des extraits"), lambda: None)
         menu = QMenu(export)
-        menu.addAction("Signets et extraits…", lambda: self.export(self.bookmarks()))
-        self.export_matches = menu.addAction("Passages surlignés par la recherche…",
+        menu.addAction(tr("Signets et extraits…"), lambda: self.export(self.bookmarks()))
+        self.export_matches = menu.addAction(tr("Passages surlignés par la recherche…"),
                                              lambda: self.export(self.occurrences))
         export.setMenu(menu)
-        button("Ouvrir avec mon lecteur PDF", self.open_external)
-        button("Copier le chemin", lambda: QApplication.clipboard().setText(str(self.path)))
-        button("★ Favori", self.favourite)
+        button(tr("Ouvrir avec mon lecteur PDF"), self.open_external)
+        button(tr("Copier le chemin"), lambda: QApplication.clipboard().setText(str(self.path)))
+        button(tr("★ Favori"), self.favourite)
 
         self.matches = QWidget()
         row = QHBoxLayout(self.matches)
         row.setContentsMargins(0, 0, 0, 0)
-        self.previous = QPushButton("◀", autoDefault=False, toolTip="Occurrence précédente (Maj+F3)")
-        self.next = QPushButton("▶", autoDefault=False, toolTip="Occurrence suivante (F3)")
+        self.previous = QPushButton("◀", autoDefault=False, toolTip=tr("Occurrence précédente (Maj+F3)"))
+        self.next = QPushButton("▶", autoDefault=False, toolTip=tr("Occurrence suivante (F3)"))
         self.count = QLabel(wordWrap=True, textFormat=Qt.PlainText)
         self.previous.clicked.connect(lambda _: self.step(-1))
         self.next.clicked.connect(lambda _: self.step(1))
@@ -137,11 +138,11 @@ class Viewer(QDialog):
         marks_layout = QVBoxLayout(marks_page)
         marks_layout.setContentsMargins(0, 0, 0, 0)
         marks_layout.addWidget(self.marks)
-        delete = self.delete_mark_button = QPushButton("Supprimer le signet", autoDefault=False)
+        delete = self.delete_mark_button = QPushButton(tr("Supprimer le signet"), autoDefault=False)
         delete.clicked.connect(lambda _: self.delete_bookmark())
         marks_layout.addWidget(delete)
-        self.sidebar.addTab(self.outline, "Sommaire")
-        self.sidebar.addTab(marks_page, "Signets")
+        self.sidebar.addTab(self.outline, tr("Sommaire"))
+        self.sidebar.addTab(marks_page, tr("Signets"))
 
         self.split = QSplitter()
         for widget in (self.sidebar, self.left, self.right):
@@ -196,7 +197,7 @@ class Viewer(QDialog):
         for level, title, page in toc:
             while parents and parents[-1][0] >= level:
                 parents.pop()
-            item = QTreeWidgetItem(parents[-1][1] if parents else self.outline, [title.strip() or f"Page {page}"])
+            item = QTreeWidgetItem(parents[-1][1] if parents else self.outline, [title.strip() or tr("Page {0}").format(page)])
             item.setData(0, Qt.UserRole, page - 1)
             parents.append((level, item))
         self.outline.expandToDepth(0)
@@ -208,7 +209,7 @@ class Viewer(QDialog):
         try:
             return self.library.bookmarks.get(self.key)
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
-            QMessageBox.warning(self, "Signets", f"signets.json est illisible : corrige-le ou renomme-le.\n{error}")
+            QMessageBox.warning(self, tr("Signets"), tr("signets.json est illisible : corrige-le ou renomme-le.\n{0}").format(error))
             return []
 
     def fill_bookmarks(self):
@@ -222,7 +223,7 @@ class Viewer(QDialog):
         try:
             self.library.bookmarks.put(self.key, marks)
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
-            return QMessageBox.warning(self, "Signets", f"Non enregistré : {error}")
+            return QMessageBox.warning(self, tr("Signets"), tr("Non enregistré : {0}").format(error))
         self.fill_bookmarks()
 
     def page_text(self, number):
@@ -240,17 +241,17 @@ class Viewer(QDialog):
     def add_bookmark(self):
         number = self.left.current()
         dialog = QDialog(self)
-        dialog.setWindowTitle(f"Signet, page {number + 1}")
+        dialog.setWindowTitle(tr("Signet, page {0}").format(number + 1))
         dialog.resize(560, 500)
         layout = QVBoxLayout(dialog)
-        layout.addWidget(QLabel("Sélectionne un extrait à conserver (facultatif).", wordWrap=True))
+        layout.addWidget(QLabel(tr("Sélectionne un extrait à conserver (facultatif)."), wordWrap=True))
         text = QPlainTextEdit(self.page_text(number), readOnly=True)
         text.setTextInteractionFlags(Qt.TextSelectableByMouse | Qt.TextSelectableByKeyboard)
         if 0 <= self.at < len(self.occurrences) and self.occurrences[self.at]["page"] == number:
             first = self.occurrences[self.at]["text"].split()[0]
             text.find(first)
         layout.addWidget(text)
-        note = QLineEdit(placeholderText="Note (facultative)")
+        note = QLineEdit(placeholderText=tr("Note (facultative)"))
         layout.addWidget(note)
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         buttons.accepted.connect(dialog.accept)
@@ -273,24 +274,24 @@ class Viewer(QDialog):
 
     def export(self, entries):
         if not entries:
-            return QMessageBox.information(self, "Exporter", "Rien à exporter. Ajoute d’abord un signet ou fais une recherche.")
-        name = f"{self.doc['title']} - extraits.md".replace("/", "-").replace("\\", "-")
+            return QMessageBox.information(self, tr("Exporter"), tr("Rien à exporter. Ajoute d’abord un signet ou fais une recherche."))
+        name = tr("{0} - extraits.md").format(self.doc['title']).replace("/", "-").replace("\\", "-")
         target, chosen = QFileDialog.getSaveFileName(
-            self, "Exporter des extraits", name, "Texte Markdown (*.md);;PDF des pages concernées (*.pdf)")
+            self, tr("Exporter des extraits"), name, tr("Texte Markdown (*.md);;PDF des pages concernées (*.pdf)"))
         if not target:
             return
         if Path(target).resolve().parent == self.library.lib.resolve():
-            return QMessageBox.warning(self, "Exporter", "Choisis un dossier hors de la bibliothèque.")
+            return QMessageBox.warning(self, tr("Exporter"), tr("Choisis un dossier hors de la bibliothèque."))
         try:
             if "pdf" in chosen.lower() or target.lower().endswith(".pdf"):
                 target = str(Path(target).with_suffix(".pdf"))
                 if Path(target).resolve() == self.path.resolve():
-                    raise ValueError("choisis un autre nom que celui du document")
+                    raise ValueError(tr("choisis un autre nom que celui du document"))
                 excerpt_pdf(self.original, entries, target)
             else:
                 Path(target).write_text(markdown(self.doc["title"], entries), encoding="utf-8")
         except Exception as error:
-            QMessageBox.warning(self, "Exporter", f"Échec de l’exportation.\n{error}")
+            QMessageBox.warning(self, tr("Exporter"), tr("Échec de l’exportation.\n{0}").format(error))
 
     # --- search matches --------------------------------------------------
     def set_search(self, needles, hit=None):
@@ -308,7 +309,7 @@ class Viewer(QDialog):
             return
         self.previous.setEnabled(False)
         self.next.setEnabled(False)
-        self.count.setText("Recherche des occurrences…")
+        self.count.setText(tr("Recherche des occurrences…"))
         indexed = self.library.db.execute("SELECT page, body FROM pages WHERE name = ?", (self.key,))
         scanned = {page for page, body in indexed if needle_spans(norm(body).split(), self.needles)}
         self.job = self.library.paint_submit(find_occurrences, str(self.path), self.needles, scanned, CFG["ocr"])
@@ -321,7 +322,7 @@ class Viewer(QDialog):
         job, self.job = self.job, None
         data, self.occurrences = (None, []) if job.cancelled() or job.exception() else job.result()
         if not self.occurrences:
-            return self.count.setText("Aucune occurrence repérée dans le texte (le titre ou une étiquette correspond).")
+            return self.count.setText(tr("Aucune occurrence repérée dans le texte (le titre ou une étiquette correspond)."))
         self.left.load(data)
         self.export_matches.setEnabled(True)
         self.previous.setEnabled(True)
@@ -334,8 +335,7 @@ class Viewer(QDialog):
         self.at = n % len(self.occurrences)
         match = self.occurrences[self.at]
         pages = len({m["page"] for m in self.occurrences})
-        self.count.setText(f"{self.at + 1} / {len(self.occurrences)} · page {match['page'] + 1} "
-                           f"({pages} page(s) avec résultat) : {match['text'][:140]}")
+        self.count.setText(tr("{0} / {1} · page {2} ({3} page(s) avec résultat) : {4}").format(self.at + 1, len(self.occurrences), match['page'] + 1, pages, match['text'][:140]))
         self.left.go(match["page"], 0, max(0, match["y"] - 40))
 
     def step(self, by):
@@ -348,7 +348,7 @@ class Viewer(QDialog):
         if not show:
             return
         if not self.other.count():
-            self.other.addItem(f"Ce document : {self.doc['title']}", self.key)
+            self.other.addItem(tr("Ce document : {0}").format(self.doc['title']), self.key)
             for d in sorted(self.library.docs, key=lambda d: norm(d["title"])):
                 if d["key"] != self.key and d["kind"] == PDF:
                     self.other.addItem(d["title"], d["key"])
@@ -373,7 +373,7 @@ class Viewer(QDialog):
         try:
             self.right.load(self.original if key == self.key else doc["path"].read_bytes())
         except OSError as error:
-            return QMessageBox.warning(self, "Comparer", str(error))
+            return QMessageBox.warning(self, tr("Comparer"), str(error))
         answers = sorted(doc["corrige_pages"])
         start = answers[0] - 1 if answers else (1 if key == self.key else 0)
         start = max(0, min(start, self.right.pdf.pageCount() - 1))
@@ -395,7 +395,7 @@ class Viewer(QDialog):
 
     def open_external(self):
         if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.path.resolve()))):
-            QMessageBox.warning(self, "Ouverture", "Impossible d’ouvrir le fichier.")
+            QMessageBox.warning(self, tr("Ouverture"), tr("Impossible d’ouvrir le fichier."))
 
     def done(self, result):
         if self.library.viewers.get(self.key) is self:

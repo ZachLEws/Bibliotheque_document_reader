@@ -3,6 +3,7 @@ syntax of OpenDocument. No Qt."""
 # Path from repository root: bureau/formulas.py
 import re
 from collections import namedtuple
+from .i18n import tr
 
 MAX = (1_048_576, 16_384)  # rows, columns
 # axis 0: rows, 1: columns. count > 0 inserts before at, count < 0 removes from at. From 0.
@@ -136,18 +137,18 @@ def problem(formula):
     """Why a typed formula (without « = ») would damage the workbook, or None."""
     bare = re.sub(r'"(?:[^"]|"")*"|\'(?:[^\']|\'\')*\'', "0", formula).strip()
     if '"' in bare or "'" in bare:
-        return "Un guillemet n’est pas fermé."
+        return tr("Un guillemet n’est pas fermé.")
     if ";" in bare and "{" not in bare:
-        return "Sépare les arguments par des virgules et utilise les noms anglais (SUM, IF, AVERAGE…)."
+        return tr("Sépare les arguments par des virgules et utilise les noms anglais (SUM, IF, AVERAGE…).")
     depth = 0
     for c in bare:
         depth += (c == "(") - (c == ")")
         if depth < 0:
             break
     if depth:
-        return "Les parenthèses ne correspondent pas."
+        return tr("Les parenthèses ne correspondent pas.")
     if not bare or bare[-1] in "+-*/^&=<>,(:" or bare[0] in "*/^&=<>,):" or re.search(r"[*/^&]\s*[*/^&=)]|,\s*[*/^&]", bare):
-        return "Cette formule est incomplète."
+        return tr("Cette formule est incomplète.")
 
 
 # ---------------------------------------------------------------- OpenDocument

@@ -33,13 +33,21 @@ Source: "..\dist\Bibliotheque\*"; DestDir: "{app}"; Flags: ignoreversion recurse
 Name: "{autoprograms}\Bibliotheque"; Filename: "{app}\Bibliotheque.exe"
 Name: "{autodesktop}\Bibliotheque"; Filename: "{app}\Bibliotheque.exe"; Tasks: desktopicon
 
+[InstallDelete]
+; program files only: an upgrade must not keep the libraries of the previous version
+Type: filesandordirs; Name: "{app}\_internal"
+
+[UninstallDelete]
+; written by this installer (the workspaces chosen), not by the user
+Type: files; Name: "{app}\workspaces.txt"
+
 [Registry]
 ; The app adds these only when asked (Paramètres › Ouverture). Uninstalling removes them.
 Root: HKCU; Subkey: "Software\Classes\*\shell\Bibliotheque.Preview"; ValueType: none; Flags: dontcreatekey uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\Directory\shell\Bibliotheque.Search"; ValueType: none; Flags: dontcreatekey uninsdeletekey
 
-; The choice of the global search shortcut (Paramètres › Recherche).
-Root: HKCU; Subkey: "Software\bibliotheque\global-search"; ValueType: none; Flags: dontcreatekey uninsdeletekey
+; Settings (HKCU\Software\bibliotheque), libraries in Documents and application data are
+; the user's: uninstalling leaves all of them.
 
 [Run]
 Filename: "{app}\Bibliotheque.exe"; Description: "Launch Bibliotheque"; Flags: postinstall nowait skipifsilent

@@ -18,6 +18,8 @@ from ._qt import (QApplication, QDesktopServices, QDialog, QHBoxLayout, QLabel, 
                   QPushButton, QShortcut, QTimer, QUrl, QVBoxLayout, QWidget, Qt)
 from .config import CFG, build_stylesheet, keys, load_settings, scheme, style_font
 from .windows import allow_foreground, raise_above
+from .i18n import tr
+from .access import em
 
 QUIET = 700  # ms without a new path before the window opens
 
@@ -115,12 +117,12 @@ def contents(doc):
     """The preview widget. A folder that is not a project is shown as the list of what it holds."""
     path = doc["path"]
     if not path.exists():
-        return quickview.message("Ce fichier ou dossier n’existe plus.")
+        return quickview.message(tr("Ce fichier ou dossier n’existe plus."))
     if doc["kind"] == filetypes.PROJECT:
         try:
             names = os.listdir(path)
         except OSError:
-            return quickview.message("Dossier illisible.")
+            return quickview.message(tr("Dossier illisible."))
         if not filetypes.has_project_marker(names):
             return quickview.plain("\n".join(sorted(names, key=str.casefold)[:quickview.ROWS]))
     return quickview.body(doc, 760)
@@ -130,23 +132,23 @@ def search_folder(path, parent=None):
     """The temporary search window of a folder, as its own program."""
     try:
         if not os.path.isdir(path):
-            raise OSError("Ce dossier n’existe plus.")
+            raise OSError(tr("Ce dossier n’existe plus."))
         allow_foreground()
         subprocess.Popen([*shell_integration.program(), "--project", str(path)])
     except OSError as error:
-        QMessageBox.warning(parent, "Bibliothèque", f"Impossible d’ouvrir le dossier :\n{error}")
+        QMessageBox.warning(parent, tr("Bibliothèque"), tr("Impossible d’ouvrir le dossier :\n{0}").format(error))
 
 
 def open_path(path, parent=None):
     """With the computer's own application. A script is never run."""
     if path.is_file() and path.suffix.lower() in filetypes.RUNNABLE:
-        question = (f"« {path.name} » est un script : l’ouvrir pourrait l’exécuter.\n"
-                    "Ouvrir plutôt le dossier qui le contient ?")
-        if QMessageBox.question(parent, "Ouverture", question) != QMessageBox.Yes:
+        question = (tr("« {0} » est un script : l’ouvrir pourrait l’exécuter.\nOuvrir plutôt le dossier qui le "
+                "contient ?").format(path.name))
+        if QMessageBox.question(parent, tr("Ouverture"), question) != QMessageBox.Yes:
             return
         path = path.parent
     if not (path.exists() and QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))):
-        QMessageBox.warning(parent, "Ouverture", f"Impossible d’ouvrir :\n{path}")
+        QMessageBox.warning(parent, tr("Ouverture"), tr("Impossible d’ouvrir :\n{0}").format(path))
 
 
 class Preview(QDialog):
@@ -154,7 +156,7 @@ class Preview(QDialog):
     def __init__(self, paths):
         super().__init__(None)
         self.setWindowFlags(Qt.Window)
-        self.setWindowTitle("Aperçu avec Bibliothèque")
+        self.setWindowTitle(tr("Aperçu avec Bibliothèque"))
         self.resize(1000 if len(paths) > 1 else 820, 700)
         self.docs, self.shown = [entry(path) for path in paths], None
         layout = QVBoxLayout(self)
@@ -162,7 +164,8 @@ class Preview(QDialog):
         layout.addLayout(row, 1)
         self.items = QListWidget()
         self.items.addItems([doc["title"] for doc in self.docs])
-        self.items.setFixedWidth(220)
+        self.items.setMinimumWidth(max(220, em(self.items, 28)))
+        self.items.setMaximumWidth(max(220, em(self.items, 40)))
         self.items.setVisible(len(paths) > 1)
         row.addWidget(self.items)
         self.page = QWidget()
@@ -178,10 +181,10 @@ class Preview(QDialog):
         buttons = QHBoxLayout()
         buttons.addStretch()
         layout.addLayout(buttons)
-        for text, action in (("Ouvrir", lambda: open_path(self.doc["path"], self)),
+        for text, action in ((tr("Ouvrir"), lambda: open_path(self.doc["path"], self)),
                              (reveal.title(), lambda: reveal.show(self.doc["path"], self)),
-                             ("Rechercher dans ce dossier", self.search),
-                             ("Fermer", self.close)):
+                             (tr("Rechercher dans ce dossier"), self.search),
+                             (tr("Fermer"), self.close)):
             button = QPushButton(text, autoDefault=False)
             button.clicked.connect(lambda _, a=action: a())
             buttons.addWidget(button)
@@ -220,7 +223,7 @@ def apply_look():
     if name == "system":
         name = CFG["dark_scheme" if dark else "light_scheme"]
     colors = scheme(name)
-    QApplication.setStyle("Fusion")
+    QApplication.setStyle(tr("Fusion"))
     QApplication.instance().setStyleSheet(build_stylesheet(colors))
     font = QApplication.font()
     if CFG["font"]:
@@ -239,13 +242,13 @@ def run(app, arguments, open_folder):
     if paths is None:
         return 0
     if not paths:
-        QMessageBox.information(None, "Bibliothèque", "Aucun fichier ni dossier reçu.")
+        QMessageBox.information(None, tr("Bibliothèque"), tr("Aucun fichier ni dossier reçu."))
         return 1
     if len(paths) == 1 and os.path.isdir(paths[0]):
         try:
             return open_folder(app, Path(paths[0]))
         except OSError as error:
-            QMessageBox.warning(None, "Bibliothèque", f"Impossible d’ouvrir le dossier :\n{error}")
+            QMessageBox.warning(None, tr("Bibliothèque"), tr("Impossible d’ouvrir le dossier :\n{0}").format(error))
             return 1
     apply_look()
     window = Preview(paths)
@@ -257,22 +260,22 @@ def run(app, arguments, open_folder):
 
 # --- turning the integration on and off ---------------------------------------------------
 
-UNAVAILABLE = ("Le menu « avec Bibliothèque » n’existe pour le moment que sous Windows.\n"
-               "Sur cet ordinateur, glisse des fichiers ou un dossier dans la fenêtre de Bibliothèque.")
-ABOUT = ("Ajoute au clic droit de l’Explorateur de fichiers, pour ton compte Windows seulement :\n"
+UNAVAILABLE = (tr("Le menu « avec Bibliothèque » n’existe pour le moment que sous Windows.\n"
+               "Sur cet ordinateur, glisse des fichiers ou un dossier dans la fenêtre de Bibliothèque."))
+ABOUT = (tr("Ajoute au clic droit de l’Explorateur de fichiers, pour ton compte Windows seulement :\n"
          "• sur un fichier : « Aperçu avec Bibliothèque » ;\n"
          "• sur un dossier : « Rechercher avec Bibliothèque ».\n\n"
          "Sous Windows 11, ces entrées sont dans « Afficher plus d’options ». Aucune application par "
          "défaut n’est changée et aucun fichier n’est touché. Pour les retirer : « Désactiver » ici, "
-         "ou désinstaller l’application installée.")
-STATES = {"installed": "Activé.", "absent": "Désactivé.",
-          "outdated": "Incomplet, ou enregistré pour une autre copie de l’application : réactive-le."}
+         "ou désinstaller l’application installée."))
+STATES = {"installed": tr("Activé."), "absent": tr("Désactivé."),
+          "outdated": tr("Incomplet, ou enregistré pour une autre copie de l’application : réactive-le.")}
 
 
 class Integration(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Intégration à l’Explorateur de fichiers")
+        self.setWindowTitle(tr("Intégration à l’Explorateur de fichiers"))
         self.setMinimumWidth(520)
         layout = QVBoxLayout(self)
         layout.addWidget(QLabel(ABOUT if shell_integration.supported() else UNAVAILABLE, wordWrap=True))
@@ -280,8 +283,8 @@ class Integration(QDialog):
         layout.addWidget(self.state)
         row = QHBoxLayout()
         row.addStretch()
-        self.enable_button, self.disable_button = (QPushButton(text, autoDefault=False) for text in ("Activer…", "Désactiver"))
-        close = QPushButton("Fermer", autoDefault=False)
+        self.enable_button, self.disable_button = (QPushButton(text, autoDefault=False) for text in (tr("Activer…"), tr("Désactiver")))
+        close = QPushButton(tr("Fermer"), autoDefault=False)
         for button, action in ((self.enable_button, self.enable), (self.disable_button, self.disable), (close, self.reject)):
             button.clicked.connect(lambda _, a=action: a())
             row.addWidget(button)
@@ -293,14 +296,14 @@ class Integration(QDialog):
         if shell_integration.supported():
             try:
                 state = shell_integration.status()
-                self.state.setText(f"État : {STATES[state]}")
+                self.state.setText(tr("État : {0}").format(STATES[state]))
             except OSError as error:
-                self.state.setText(f"État inconnu : {error}")
+                self.state.setText(tr("État inconnu : {0}").format(error))
         self.enable_button.setEnabled(state in ("absent", "outdated"))
         self.disable_button.setEnabled(state in ("installed", "outdated"))
 
     def enable(self):
-        question = "Ajouter les deux entrées « avec Bibliothèque » au clic droit de l’Explorateur ?"
+        question = tr("Ajouter les deux entrées « avec Bibliothèque » au clic droit de l’Explorateur ?")
         if QMessageBox.question(self, self.windowTitle(), question, QMessageBox.Yes | QMessageBox.No,
                                 QMessageBox.No) != QMessageBox.Yes:
             return
@@ -313,5 +316,5 @@ class Integration(QDialog):
         try:
             action()
         except OSError as error:
-            QMessageBox.warning(self, self.windowTitle(), f"Windows a refusé la modification :\n{error}")
+            QMessageBox.warning(self, self.windowTitle(), tr("Windows a refusé la modification :\n{0}").format(error))
         self.refresh()

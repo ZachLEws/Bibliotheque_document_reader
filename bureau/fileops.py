@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .sources import inside
+from .i18n import tr
 
 COPY, MOVE = "copy", "move"
 SKIP, RENAME, REPLACE, MERGE = "skip", "rename", "replace", "merge"
@@ -115,18 +116,18 @@ def plan(sources, folder, mode, decide, refuse=lambda source: None):
         if not os.path.lexists(source):
             return skip("introuvable")
         if is_link(source):
-            return skip("lien ou raccourci de dossier : non suivi")
+            return skip(tr("lien ou raccourci de dossier : non suivi"))
         if not source.name:
-            return skip("un disque entier ne peut pas être copié ni déplacé")
+            return skip(tr("un disque entier ne peut pas être copié ni déplacé"))
         if why := refuse(source):
             return skip(why)
         is_dir = os.path.isdir(source)
         if is_dir and inside(os.path.realpath(into), os.path.realpath(source)):
-            return skip("un dossier ne peut pas être placé dans lui-même")
+            return skip(tr("un dossier ne peut pas être placé dans lui-même"))
         target, replace = into / source.name, False
         if os.path.lexists(target) and same_file(source, target):
             if mode == MOVE:
-                return skip("déjà dans ce dossier")
+                return skip(tr("déjà dans ce dossier"))
             target = free_name(target, claimed, is_dir)
         elif folded(target) in claimed:  # two of the chosen items have this name
             target = free_name(target, claimed, is_dir)
@@ -136,7 +137,7 @@ def plan(sources, folder, mode, decide, refuse=lambda source: None):
             if choice is None:
                 raise Cancelled()
             if choice not in allowed or choice == SKIP:
-                return skip("ignoré : le nom est déjà pris")
+                return skip(tr("ignoré : le nom est déjà pris"))
             if choice == MERGE:
                 try:
                     names = sorted(os.listdir(source))
@@ -172,7 +173,7 @@ def walk(folder, problems):
         for name in names:
             path = current / name
             if is_link(path):
-                problems.append((path, "lien ou raccourci de dossier : non suivi"))
+                problems.append((path, tr("lien ou raccourci de dossier : non suivi")))
             elif os.path.isdir(path):
                 folders.append(path)
                 stack.append(path)
@@ -297,7 +298,7 @@ class Runner:
         put aside: it is then left alone."""
         if os.path.lexists(target):
             if os.path.isdir(target) or self.discard is None:
-                raise OSError("l’ancien fichier ne peut pas être mis de côté")
+                raise OSError(tr("l’ancien fichier ne peut pas être mis de côté"))
             self.discard(target)
             self.result.replaced.append(target)
 
@@ -305,7 +306,7 @@ class Runner:
         """Copy or move one file. Raises OSError, LeftBehind or Cancelled."""
         size = os.path.getsize(source)
         if not replace and os.path.lexists(target):
-            raise OSError("un fichier de ce nom est apparu entre-temps : rien n’est écrasé")
+            raise OSError(tr("un fichier de ce nom est apparu entre-temps : rien n’est écrasé"))
         if self.plan.mode == MOVE:
             if self.journal:
                 self.journal.moving(source, target, False)
@@ -313,7 +314,7 @@ class Runner:
                 if replace:
                     self.remove_old(target)
                 if os.path.lexists(target):  # os.rename replaces a file on macOS and Linux
-                    raise OSError("un fichier de ce nom est apparu entre-temps : rien n’est écrasé")
+                    raise OSError(tr("un fichier de ce nom est apparu entre-temps : rien n’est écrasé"))
                 try:
                     os.rename(source, target)
                     self.done += size  # no cancel here: what has moved must be recorded
@@ -326,8 +327,7 @@ class Runner:
             try:
                 os.remove(source)
             except OSError as error:
-                raise LeftBehind(f"copié, mais l’original n’a pas pu être supprimé ({error.strerror or error}) : "
-                                 "les deux existent") from error
+                raise LeftBehind(tr("copié, mais l’original n’a pas pu être supprimé ({0}) : les deux existent").format(error.strerror or error)) from error
 
     def copy(self, source, target, replace, verify):
         temp = target.parent / f".{uuid.uuid4().hex[:12]}{PARTIAL}"
@@ -344,7 +344,7 @@ class Runner:
                     out.flush()
                     os.fsync(out.fileno())
             if verify and digest(temp, self.step) != written.digest():
-                raise OSError("la copie ne correspond pas à l’original : celui-ci est conservé")
+                raise OSError(tr("la copie ne correspond pas à l’original : celui-ci est conservé"))
             keep_origin(source, temp)
             try:
                 shutil.copystat(source, temp)
@@ -353,7 +353,7 @@ class Runner:
             if replace:
                 self.remove_old(target)
             if os.path.lexists(target):
-                raise OSError("un fichier de ce nom est apparu entre-temps : rien n’est écrasé")
+                raise OSError(tr("un fichier de ce nom est apparu entre-temps : rien n’est écrasé"))
             os.rename(temp, target)
         finally:
             if os.path.lexists(temp):
@@ -366,7 +366,7 @@ class Runner:
     def folder(self, op):
         source, target = op.source, op.target
         if os.path.lexists(target):
-            raise OSError("un élément de ce nom est apparu entre-temps : rien n’est écrasé")
+            raise OSError(tr("un élément de ce nom est apparu entre-temps : rien n’est écrasé"))
         if self.plan.mode == MOVE:
             if self.journal:
                 self.journal.moving(source, target, True)
@@ -397,7 +397,7 @@ class Runner:
                 except OSError as error:
                     problems.append((file, error.strerror or str(error)))
         except Cancelled:
-            self.result.failed.append((source, f"interrompu : {target} est incomplet"))
+            self.result.failed.append((source, tr("interrompu : {0} est incomplet").format(target)))
             self.partly(done)
             raise
         except OSError:

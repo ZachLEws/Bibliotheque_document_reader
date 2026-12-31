@@ -4,6 +4,7 @@ import re
 
 from .richdoc import BREAK, PLAIN, Paragraph, Slot, Zipped, escape, label, parse_xml
 from .textfile import NotEditable
+from .i18n import tr
 
 NAMESPACES = {name: f"urn:oasis:names:tc:opendocument:xmlns:{uri}:1.0" for name, uri in
               (("office", "office"), ("text", "text"), ("table", "table"), ("style", "style"),
@@ -33,19 +34,19 @@ class Odt(Zipped):
 
     def analyse(self, archive):
         if "META-INF/documentsignatures.xml" in self.names:
-            raise NotEditable("Ce document est signé : le modifier annulerait la signature.")
+            raise NotEditable(tr("Ce document est signé : le modifier annulerait la signature."))
         mimetype = archive.read("mimetype") if "mimetype" in self.names else b""
         if mimetype.strip() != b"application/vnd.oasis.opendocument.text":
-            raise NotEditable("Ce fichier n’est pas un document texte OpenDocument.")
+            raise NotEditable(tr("Ce fichier n’est pas un document texte OpenDocument."))
         manifest = self.read(archive, "META-INF/manifest.xml") or b""
         if b"encryption-data" in manifest:
-            raise NotEditable("Ce document est protégé par un mot de passe.")
+            raise NotEditable(tr("Ce document est protégé par un mot de passe."))
         root = parse_xml(self.source)
         if root.name != "office:document-content" or any(
                 root.get("xmlns:" + name) != uri for name, uri in NAMESPACES.items()):
-            raise NotEditable("Cette variante du format ODT n’est pas prise en charge.")
+            raise NotEditable(tr("Cette variante du format ODT n’est pas prise en charge."))
         if any(n.name == "text:changed-region" for n in root.all()):
-            raise NotEditable("Ce document contient des modifications suivies.")
+            raise NotEditable(tr("Ce document contient des modifications suivies."))
         self.styles = {}  # name: (display name, parent, {bold, italic, underline}, starts a page)
         styles = self.read(archive, "styles.xml")
         for tree in ([parse_xml(styles)] if styles else []) + [root]:
@@ -104,13 +105,13 @@ class Odt(Zipped):
             elif child.name == "table:table":
                 self.tables += 1
                 table, row = self.tables, 0
-                for tr in (c for c in child.all() if c.name == "table:table-row"):
+                for line in (c for c in child.all() if c.name == "table:table-row"):
                     row, column = row + 1, 0
-                    for cell in tr.children:
+                    for cell in line.children:
                         if cell.name in ("table:table-cell", "table:covered-table-cell"):
                             column += 1
                             if cell.name == "table:table-cell":
-                                self.blocks(cell, f"Tableau {table} · ligne {row}, colonne {column}")
+                                self.blocks(cell, tr("Tableau {0} · ligne {1}, colonne {2}").format(table, row, column))
             elif child.name in ("text:list", "text:list-item", "text:list-header", "text:section", "text:numbered-paragraph"):
                 if child.get("text:protected") not in ("true", "1"):
                     self.blocks(child, where)
@@ -144,7 +145,7 @@ class Odt(Zipped):
         """The text between two tags, white space collapsed as the format says."""
         raw = self.source[start:end]
         if b"<" in raw:  # a comment or CDATA section
-            raise NotEditable("Ce document contient du XML que l’éditeur ne sait pas conserver.")
+            raise NotEditable(tr("Ce document contient du XML que l’éditeur ne sait pas conserver."))
         text = re.sub("[ \t\r\n]+", " ", raw.decode("utf-8"))
         if self.space:
             text = text.lstrip(" ")
@@ -201,10 +202,10 @@ class Odt(Zipped):
                             (*containers, (self.source[child.start:child.open_end], closed)))
             elif child.name not in ("text:span", "text:a"):
                 self.space = False
-                kind = ("image ou objet" if child.name.startswith("draw:") else "note" if child.name == "text:note"
+                kind = (tr("image ou objet") if child.name.startswith("draw:") else "note" if child.name == "text:note"
                         else "commentaire" if child.name.startswith("office:annotation") else "champ")
                 shown = "" if kind != "champ" else self.words(child)
-                paragraph.slots.append(Slot(child.start, child.end, "object", label(shown, kind), containers=containers))
+                paragraph.slots.append(Slot(child.start, child.end, "object", label(shown, tr(kind)), containers=containers))
         flush()
 
     # ------------------------------------------------ writing

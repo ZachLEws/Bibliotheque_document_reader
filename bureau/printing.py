@@ -16,16 +16,17 @@ from .pdfout import PAPER, filter_print_pages, number_pages, parse_pages, same_c
 import pymupdf
 
 from ._qt import QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QImage, QImageReader, QLabel, QLineEdit, QMessageBox, QPageLayout, QPageRanges, QPainter, QPixmap, QPrintDialog, QPrinter, QPrinterInfo, QProgressDialog, QPushButton, QRect, QScrollArea, QShortcut, QSpinBox, QTransform, QVBoxLayout, Qt
+from .i18n import tr
 
 def app_print_dialog(parent, printer, total):
     """Our own print options, without the Windows 11 dialog."""
     dialog = QDialog(parent)
-    dialog.setWindowTitle("Imprimer")
+    dialog.setWindowTitle(tr("Imprimer"))
     form = QFormLayout(dialog)
     name, paper, turn, sides = QComboBox(), QComboBox(), QComboBox(), QComboBox()
     name.addItems(QPrinterInfo.availablePrinterNames())
     if not name.count():
-        QMessageBox.warning(parent, "Impression", "Aucune imprimante trouvée.")
+        QMessageBox.warning(parent, tr("Impression"), tr("Aucune imprimante trouvée."))
         return False
 
     def fill_paper():
@@ -37,17 +38,17 @@ def app_print_dialog(parent, printer, total):
     name.currentTextChanged.connect(fill_paper)
     name.setCurrentText(QPrinterInfo.defaultPrinterName())
     fill_paper()
-    turn.addItem("Portrait", QPageLayout.Portrait)
-    turn.addItem("Paysage", QPageLayout.Landscape)
-    for text, value in (("Recto", QPrinter.DuplexNone), ("Recto verso, bord long", QPrinter.DuplexLongSide),
-                        ("Recto verso, bord court", QPrinter.DuplexShortSide)):
+    turn.addItem(tr("Portrait"), QPageLayout.Portrait)
+    turn.addItem(tr("Paysage"), QPageLayout.Landscape)
+    for text, value in ((tr("Recto"), QPrinter.DuplexNone), (tr("Recto verso, bord long"), QPrinter.DuplexLongSide),
+                        (tr("Recto verso, bord court"), QPrinter.DuplexShortSide)):
         sides.addItem(text, value)
     copies, gray = QSpinBox(minimum=1, maximum=99), QCheckBox()
     copies.setValue(printer.copyCount())
     first = QSpinBox(minimum=1, maximum=total)
     last = QSpinBox(minimum=1, maximum=total, value=total)
-    for text, widget in (("Imprimante", name), ("Papier", paper), ("Orientation", turn), ("Côtés", sides),
-                         ("Copies", copies), ("Noir et blanc", gray), ("De la page", first), ("À la page", last)):
+    for text, widget in ((tr("Imprimante"), name), (tr("Papier"), paper), (tr("Orientation"), turn), (tr("Côtés"), sides),
+                         ("Copies", copies), (tr("Noir et blanc"), gray), (tr("De la page"), first), (tr("À la page"), last)):
         form.addRow(text, widget)
     buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
     buttons.accepted.connect(dialog.accept)
@@ -68,7 +69,7 @@ def app_print_dialog(parent, printer, total):
     return True
 
 def progress(parent, text, total):
-    box = QProgressDialog(text, "Annuler", 0, total, parent)
+    box = QProgressDialog(text, tr("Annuler"), 0, total, parent)
     box.setWindowModality(Qt.WindowModal)
     box.setMinimumDuration(0)
     box.setValue(0)
@@ -168,19 +169,19 @@ def load_stamps():
 def ask_stamps(parent, current):
     """The new header and footer choices, or None if cancelled."""
     dialog = QDialog(parent)
-    dialog.setWindowTitle("En-tête et pied de page")
+    dialog.setWindowTitle(tr("En-tête et pied de page"))
     form = QFormLayout(dialog)
-    label = QLineEdit(current["label"], placeholderText="Classe, projet… (facultatif)")
+    label = QLineEdit(current["label"], placeholderText=tr("Classe, projet… (facultatif)"))
     day, numbers = QCheckBox(), QCheckBox()
     day.setChecked(current["date"])
     numbers.setChecked(current["numbers"])
     status = QComboBox()
-    for text, value in (("Aucune", ""), ("Brouillon", "draft"), ("Version corrigée", "corrected")):
+    for text, value in ((tr("Aucune"), ""), (tr("Brouillon"), "draft"), (tr("Version corrigée"), "corrected")):
         status.addItem(text, value)
     status.setCurrentIndex(max(0, status.findData(current["status"])))
-    for text, widget in (("En-tête", label), ("Date du jour", day), ("Page X / Y", numbers), ("Mention", status)):
+    for text, widget in ((tr("En-tête"), label), (tr("Date du jour"), day), (tr("Page X / Y"), numbers), (tr("Mention"), status)):
         form.addRow(text, widget)
-    form.addRow(QLabel("Écrit dans la marge des pages. Les fichiers d’origine ne sont pas modifiés.", wordWrap=True))
+    form.addRow(QLabel(tr("Écrit dans la marge des pages. Les fichiers d’origine ne sont pas modifiés."), wordWrap=True))
     buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
     buttons.accepted.connect(dialog.accept)
     buttons.rejected.connect(dialog.reject)
@@ -198,7 +199,7 @@ class Preview(QDialog):
     """Renders only the sheet on screen."""
     def __init__(self, parent, paths, corrected_pages=None, content="all", layout="one"):
         super().__init__(parent)
-        self.setWindowTitle("Aperçu avant impression")
+        self.setWindowTitle(tr("Aperçu avant impression"))
         self.resize(800, 900)
         self.corrected_pages = corrected_pages or {}
         self.pages, self.unreadable = [], {}
@@ -206,26 +207,26 @@ class Preview(QDialog):
             try:
                 with pymupdf.open(path) as pdf:
                     if pdf.needs_pass:
-                        self.unreadable[path] = "protégé par mot de passe"
+                        self.unreadable[path] = tr("protégé par mot de passe")
                         continue
                     self.pages += [(path, n) for n in range(len(pdf))]
             except Exception:
-                self.unreadable[path] = "PDF illisible"
+                self.unreadable[path] = tr("PDF illisible")
         self.stamps = load_stamps()
         if self.unreadable:  # only an original PDF can be: converted copies were just made
-            QMessageBox.warning(parent, "Impression", "Documents laissés de côté :\n" + "\n".join(
+            QMessageBox.warning(parent, tr("Impression"), tr("Documents laissés de côté :\n") + "\n".join(
                 f"- {Path(path).name} : {why}" for path, why in list(self.unreadable.items())[:15]))
         self.printer = QPrinter(QPrinter.HighResolution)  # native format
-        self.sheet = QSpinBox(minimum=1, prefix="Page ")
+        self.sheet = QSpinBox(minimum=1, prefix=tr("Page "))
         self.zoom = QSpinBox(minimum=50, maximum=300, value=100, singleStep=25, suffix=" %")
         self.count = QLabel()
         self.mode = QComboBox()
-        for text, value in (("1 page par face", "one"), ("2 pages par face", "two"), ("Livret", "book"),
-                            ("Dépliant 3 volets", "trifold"), ("Mini-zine 8 pages", "zine"), ("Planche contact", "contact")):
+        for text, value in ((tr("1 page par face"), "one"), (tr("2 pages par face"), "two"), (tr("Livret"), "book"),
+                            (tr("Dépliant 3 volets"), "trifold"), (tr("Mini-zine 8 pages"), "zine"), (tr("Planche contact"), "contact")):
             if value in ("one", "two") or modes.visible("output") or (value == "book" and modes.teaching()):
                 self.mode.addItem(text, value)
         self.content = QComboBox()
-        for text, value in (("Tout", "all"), ("Exercices", "exercises"), ("Corrigé", "answers")):
+        for text, value in ((tr("Tout"), "all"), (tr("Exercices"), "exercises"), (tr("Corrigé"), "answers")):
             self.content.addItem(text, value)
         self.mode.setCurrentIndex(max(0, self.mode.findData(layout)))
         self.content.setCurrentIndex(max(0, self.content.findData(content)))
@@ -241,21 +242,21 @@ class Preview(QDialog):
         bar = QHBoxLayout()
         bar.setSpacing(8)
         bar.addWidget(self.mode)
-        bar.addWidget(QLabel("Imprimer :"))
+        bar.addWidget(QLabel(tr("Imprimer :")))
         for widget in (self.content, self.sheet, self.count, self.zoom):
             bar.addWidget(widget)
         bar.addStretch()
-        bar.addWidget(QLabel("Copies :"))
+        bar.addWidget(QLabel(tr("Copies :")))
         bar.addWidget(self.copies)
         layout.addLayout(bar)
         second = QHBoxLayout()
         second.setSpacing(8)
-        self.page_spec = QLineEdit(placeholderText="Toutes (ex. : 1-3, 5, 8-)")
-        self.page_spec.setToolTip("Pages gardées dans chaque document")
+        self.page_spec = QLineEdit(placeholderText=tr("Toutes (ex. : 1-3, 5, 8-)"))
+        self.page_spec.setToolTip(tr("Pages gardées dans chaque document"))
         self.page_spec.setMaximumWidth(220)
         self.stamp_button = QPushButton(autoDefault=False)
         self.stamp_button.clicked.connect(lambda _: self.edit_stamps())
-        second.addWidget(QLabel("Pages :"))
+        second.addWidget(QLabel(tr("Pages :")))
         second.addWidget(self.page_spec)
         second.addWidget(self.stamp_button)
         second.addStretch()
@@ -269,12 +270,12 @@ class Preview(QDialog):
         layout.addWidget(scroll)
         nav = QHBoxLayout()
         nav.setSpacing(10)
-        for text, step in (("◀ Page précédente", -1), ("Page suivante ▶", 1)):
+        for text, step in ((tr("◀ Page précédente"), -1), (tr("Page suivante ▶"), 1)):
             arrow = QPushButton(text, autoDefault=False)
             arrow.clicked.connect(lambda _, step=step: self.sheet.stepBy(step))
             nav.addWidget(arrow)
         nav.addStretch()
-        button = QPushButton("Imprimer…")
+        button = QPushButton(tr("Imprimer…"))
         button.setObjectName("primary")
         button.setMinimumWidth(140)
         button.clicked.connect(self.start)
@@ -320,11 +321,11 @@ class Preview(QDialog):
         mode = self.mode.currentData()
         self.printer.setPageOrientation(QPageLayout.Portrait if mode in PORTRAIT else QPageLayout.Landscape)
         self.stamp_button.setEnabled(mode != "contact")
-        self.stamp_button.setText("En-tête et pied (actifs)…" if stamped(self.stamps) else "En-tête et pied…")
+        self.stamp_button.setText(tr("En-tête et pied (actifs)…") if stamped(self.stamps) else tr("En-tête et pied…"))
         pages = self.selected_pages()
         plan = impose(pages, mode)
         self.sheet.setMaximum(max(1, len(plan)))
-        self.count.setText(f"sur {len(plan)}")
+        self.count.setText(tr("sur {0}").format(len(plan)))
         try:
             parse_pages(self.page_spec.text())
         except ValueError as error:
@@ -347,13 +348,13 @@ class Preview(QDialog):
                 if font_trouble():
                     self.parent_report(next(c for c in item if c)[0])
             except Exception as error:
-                self.count.setText(f"Aperçu impossible : {error}")
+                self.count.setText(tr("Aperçu impossible : {0}").format(error))
         self.canvas.setPixmap(paper)
 
     def start(self):
         pages = self.selected_pages()
         if not pages:
-            return QMessageBox.warning(self, "Impression", "Aucune page à imprimer.")
+            return QMessageBox.warning(self, tr("Impression"), tr("Aucune page à imprimer."))
         self.printer.setCopyCount(self.copies.value())
         if CFG["print_dialog"] == "app":
             if app_print_dialog(self, self.printer, len(pages)) and self.send(self.printer):
@@ -391,7 +392,7 @@ class Preview(QDialog):
         gray = printer.colorMode() == QPrinter.GrayScale
         mode = self.mode.currentData()
         if printer.outputFileName() and any(same_file(printer.outputFileName(), path) for path, _ in self.pages):
-            QMessageBox.warning(self, "Impression", "Ce nom est celui d’un document imprimé : choisis-en un autre.")
+            QMessageBox.warning(self, tr("Impression"), tr("Ce nom est celui d’un document imprimé : choisis-en un autre."))
             return False
         if mode != "one":
             printer.setPageOrientation(QPageLayout.Portrait if mode == "contact" else QPageLayout.Landscape)
@@ -402,19 +403,19 @@ class Preview(QDialog):
             printer.setDuplex(QPrinter.DuplexNone)
         sheets = self.sheets(printer)
         if not sheets:
-            QMessageBox.warning(self, "Impression", "Aucune page dans l’intervalle choisi.")
+            QMessageBox.warning(self, tr("Impression"), tr("Aucune page dans l’intervalle choisi."))
             return False
-        painter, box, ok = QPainter(), progress(self, "Impression…", len(sheets)), False
+        painter, box, ok = QPainter(), progress(self, tr("Impression…"), len(sheets)), False
         try:
             if not painter.begin(printer):
-                raise RuntimeError("L’imprimante n’a pas pu démarrer.")
+                raise RuntimeError(tr("L’imprimante n’a pas pu démarrer."))
             for done, item in enumerate(sheets):
                 QApplication.processEvents()
                 if box.wasCanceled():
                     printer.abort()
                     return False
                 if done and not printer.newPage():
-                    raise RuntimeError("Impossible d’ajouter une page.")
+                    raise RuntimeError(tr("Impossible d’ajouter une page."))
                 if item:
                     draw_side(painter, painter.viewport(), item, 200, gray, mode, self.stamps)
                     if font_trouble():
@@ -422,7 +423,7 @@ class Preview(QDialog):
                 box.setValue(done + 1)
             ok = True
         except Exception as error:
-            QMessageBox.warning(self, "Impression", f"Échec de l’impression.\n{error}")
+            QMessageBox.warning(self, tr("Impression"), tr("Échec de l’impression.\n{0}").format(error))
         finally:
             if painter.isActive():
                 painter.end()
@@ -476,17 +477,17 @@ def converted_pdf(path, folder, office):
     path = Path(path)
     suffix = path.suffix.lower()
     if path.is_dir():
-        return None, "projet ou dossier"
+        return None, tr("projet ou dossier")
     if not path.is_file():
-        return None, "fichier introuvable"
+        return None, tr("fichier introuvable")
     if getattr(path.stat(), "st_file_attributes", 0) & ONLINE_ONLY:
-        return None, "en ligne seulement"
+        return None, tr("en ligne seulement")
     try:
         if print_route(suffix) == "picture":
             made = image_pdf(path, folder)
         elif print_route(suffix) == "office":
             if not office:
-                return None, "LibreOffice requis"
+                return None, tr("LibreOffice requis")
             source = as_csv(path, folder) if suffix == ".tsv" else path
             with ThreadPoolExecutor(1) as pool:  # the window stays alive while LibreOffice works
                 job = pool.submit(cards.office_pdf, source, folder, office)
@@ -494,10 +495,10 @@ def converted_pdf(path, folder, office):
                     QApplication.processEvents()
             made = job.result()
         else:
-            return None, "format non pris en charge"
+            return None, tr("format non pris en charge")
     except Exception:
         made = None
-    return (made, None) if made else (None, "conversion impossible")
+    return (made, None) if made else (None, tr("conversion impossible"))
 
 
 def printable(parent, paths, office, folder, title):
@@ -511,7 +512,7 @@ def printable_pairs(parent, paths, office, folder, title):
     Says which entries are left out. None if cancelled."""
     others = [p for p in dict.fromkeys(paths) if not is_pdf(p)]
     made, skipped = {}, []
-    box = progress(parent, "Conversion…", len(others)) if others else None
+    box = progress(parent, tr("Conversion…"), len(others)) if others else None
     try:
         for n, path in enumerate(others):
             QApplication.processEvents()
@@ -529,19 +530,19 @@ def printable_pairs(parent, paths, office, folder, title):
         if box:
             box.close()
     if skipped:
-        more = f"\n… et {len(skipped) - 15} autre(s)" if len(skipped) > 15 else ""
-        QMessageBox.information(parent, title, f"{len(skipped)} élément(s) ignoré(s) :\n" + "\n".join(skipped[:15]) + more)
+        more = tr("\n… et {0} autre(s)").format(len(skipped) - 15) if len(skipped) > 15 else ""
+        QMessageBox.information(parent, title, tr("{0} élément(s) ignoré(s) :\n").format(len(skipped)) + "\n".join(skipped[:15]) + more)
     return [(p, p if is_pdf(p) else made[p]) for p in paths if is_pdf(p) or p in made]
 
 
 def print_files(parent, paths, corrected_pages=None, office=None, content="all", layout="one"):
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
-        pdfs = printable(parent, paths, office, folder, "Impression")
+        pdfs = printable(parent, paths, office, folder, tr("Impression"))
         if not pdfs:
             return
         try:
             dialog = Preview(parent, pdfs, corrected_pages, content, layout)
         except Exception as error:
-            return QMessageBox.warning(parent, "Impression", f"Aperçu impossible.\n{error}")
+            return QMessageBox.warning(parent, tr("Impression"), tr("Aperçu impossible.\n{0}").format(error))
         dialog.exec()
         dialog.deleteLater()

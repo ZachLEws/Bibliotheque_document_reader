@@ -2,6 +2,7 @@
 # Path from repository root: bureau/filetypes.py
 import os
 from pathlib import Path
+from .i18n import tr
 
 PDF, PROJECT = "pdf", "project"
 
@@ -9,16 +10,16 @@ PDF, PROJECT = "pdf", "project"
 KINDS = {
     PDF: ("PDF", "pdf"),
     "document": ("Document", "doc docx docm odt rtf pages epub"),
-    "presentation": ("Présentation", "ppt pptx pptm pps ppsx odp key"),
-    "spreadsheet": ("Feuille de calcul", "xls xlsx xlsm ods csv tsv numbers"),
+    "presentation": (tr("Présentation"), "ppt pptx pptm pps ppsx odp key"),
+    "spreadsheet": (tr("Feuille de calcul"), "xls xlsx xlsm ods csv tsv numbers"),
     "image": ("Image", "png jpg jpeg gif bmp webp tif tiff svg heic avif"),
-    "code": ("Code ou texte", "txt md markdown rst tex log py pyw ipynb js mjs cjs ts jsx tsx java kt c h cpp hpp cc cs go rs rb "
+    "code": (tr("Code ou texte"), "txt md markdown rst tex log py pyw ipynb js mjs cjs ts jsx tsx java kt c h cpp hpp cc cs go rs rb "
                               "php swift scala lua r sql sh bash zsh ps1 bat cmd vbs html htm css scss less vue svelte json "
                               "jsonc xml yaml yml toml ini cfg conf"),
-    "archive": ("Archive", "zip 7z rar tar gz tgz bz2 xz"),
-    "video": ("Vidéo", "mp4 m4v mov avi mkv webm wmv mpg mpeg"),
+    "archive": (tr("Archive"), "zip 7z rar tar gz tgz bz2 xz"),
+    "video": (tr("Vidéo"), "mp4 m4v mov avi mkv webm wmv mpg mpeg"),
     "audio": ("Audio", "mp3 wav m4a aac flac ogg opus wma aiff mid midi"),
-    "other": ("Fichier", ""),  # only listed when the whole user folder is shown
+    "other": (tr("Fichier"), ""),  # only listed when the whole user folder is shown
 }
 EXTENSIONS = {"." + extension: kind for kind, (_, extensions) in KINDS.items() for extension in extensions.split()}
 

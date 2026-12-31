@@ -15,8 +15,9 @@ from ._qt import (QApplication, QCheckBox, QDialog, QEvent, QHBoxLayout, QKeySeq
 from .config import keys
 from .constants import ACTIONS
 from .windows import bring_to_front, raise_above
+from .i18n import tr
 
-TITLE = "Recherche rapide"
+TITLE = tr("Recherche rapide")
 
 
 def settings():
@@ -114,12 +115,12 @@ class SearchBox(QDialog):
         if isinstance(over, QDialog):  # Qt may destroy it, and the box with it, at any later time
             over.finished.connect(self.close)
         self.app = app
-        self.setWindowTitle(f"Bibliothèque : {TITLE.lower()}")
+        self.setWindowTitle(tr("Bibliothèque : {0}").format(TITLE.lower()))
         self.setAttribute(Qt.WA_DeleteOnClose)
         self.setAttribute(Qt.WA_QuitOnClose, False)
         self.resize(640, 420)
         layout = QVBoxLayout(self)
-        self.field = QLineEdit(placeholderText="Chercher dans la bibliothèque…", clearButtonEnabled=True)
+        self.field = QLineEdit(placeholderText=tr("Chercher dans la bibliothèque…"), clearButtonEnabled=True)
         self.field.installEventFilter(self)
         layout.addWidget(self.field)
         self.results = QListWidget()
@@ -130,7 +131,7 @@ class SearchBox(QDialog):
         row.addStretch()
         layout.addLayout(row)
         self.buttons = []
-        for text, action in (("Ouvrir", self.open), ("Aperçu", self.preview), (reveal.title(), self.reveal)):
+        for text, action in ((tr("Ouvrir"), self.open), (tr("Aperçu"), self.preview), (reveal.title(), self.reveal)):
             button = QPushButton(text, autoDefault=False)
             button.clicked.connect(lambda _, a=action: a())
             row.addWidget(button)
@@ -167,15 +168,15 @@ class SearchBox(QDialog):
         found = library.quick_search(text) if text else []
         for key, hit, needles in found:
             doc = library.docs[library.number[key]]
-            kind = "Projet" if doc["kind"] == filetypes.PROJECT else filetypes.KINDS[doc["kind"]][0]
+            kind = tr("Projet") if doc["kind"] == filetypes.PROJECT else filetypes.KINDS[doc["kind"]][0]
             detail = f"{kind} · {doc['path'].name}" + (f" · {hit[1]}" if hit else "")
             item = QListWidgetItem(f"{doc['title']}\n    {detail}", self.results)
             item.setData(Qt.UserRole, (key, hit, needles))
             item.setToolTip(os.path.abspath(doc["path"]))
         self.results.setCurrentRow(0)
-        self.status.setText("" if found or not text else "Aucun résultat dans la bibliothèque.")
+        self.status.setText("" if found or not text else tr("Aucun résultat dans la bibliothèque."))
         if text and not library.indexing:
-            self.status.setText((self.status.text() + " Sans index, le contenu des fichiers n’est pas cherché.").strip())
+            self.status.setText((self.status.text() + tr(" Sans index, le contenu des fichiers n’est pas cherché.")).strip())
         self.enable_buttons()
 
     def enable_buttons(self):
@@ -192,7 +193,7 @@ class SearchBox(QDialog):
         key, hit, needles = item.data(Qt.UserRole)
         i = self.app.window.number.get(key)
         if i is None or not os.path.exists(self.app.window.docs[i]["path"]):
-            self.status.setText("Ce fichier n’existe plus, ou n’est plus dans la bibliothèque.")
+            self.status.setText(tr("Ce fichier n’existe plus, ou n’est plus dans la bibliothèque."))
             return None
         return i, hit, needles
 
@@ -205,7 +206,7 @@ class SearchBox(QDialog):
         could not be used before it is closed."""
         busy = self.waiting()
         if busy:
-            self.status.setText("Ferme d’abord la fenêtre qui attend une réponse dans Bibliothèque.")
+            self.status.setText(tr("Ferme d’abord la fenêtre qui attend une réponse dans Bibliothèque."))
         return busy
 
     def open(self):
@@ -232,7 +233,7 @@ class SearchBox(QDialog):
             return
         self.results.setCurrentItem(item)
         menu = QMenu(self)
-        for text, action in (("Ouvrir", self.open), ("Aperçu", self.preview), (reveal.title(), self.reveal)):
+        for text, action in ((tr("Ouvrir"), self.open), (tr("Aperçu"), self.preview), (reveal.title(), self.reveal)):
             menu.addAction(text, action)
         menu.exec(self.results.viewport().mapToGlobal(point))
         menu.deleteLater()
@@ -243,15 +244,15 @@ class Choice(QDialog):
     def __init__(self, controller, parent=None):
         super().__init__(parent)
         self.controller = controller
-        self.setWindowTitle("Raccourci de recherche global")
+        self.setWindowTitle(tr("Raccourci de recherche global"))
         self.setMinimumWidth(520)
         layout = QVBoxLayout(self)
         layout.addWidget(QLabel(
-            "Ouvre une petite boîte de recherche par-dessus les autres programmes, tant que Bibliothèque est "
+            tr("Ouvre une petite boîte de recherche par-dessus les autres programmes, tant que Bibliothèque est "
             "ouverte (même réduite). Fermer Bibliothèque retire le raccourci jusqu’au prochain lancement.\n\n"
             "Seule cette combinaison de touches est signalée à l’application : aucune autre frappe n’est lue "
-            "ni enregistrée.", wordWrap=True))
-        self.on = QCheckBox("Activer le raccourci")
+            "ni enregistrée."), wordWrap=True))
+        self.on = QCheckBox(tr("Activer le raccourci"))
         self.on.setChecked(controller.enabled())
         layout.addWidget(self.on)
         self.keys = QKeySequenceEdit(QKeySequence(controller.chosen(), QKeySequence.PortableText))
@@ -261,7 +262,7 @@ class Choice(QDialog):
         row = QHBoxLayout()
         row.addStretch()
         layout.addLayout(row)
-        for text, action in (("Appliquer", self.apply), ("Fermer", self.reject)):
+        for text, action in ((tr("Appliquer"), self.apply), (tr("Fermer"), self.reject)):
             button = QPushButton(text, autoDefault=False)
             button.clicked.connect(lambda _, a=action: a())
             row.addWidget(button)
@@ -269,9 +270,9 @@ class Choice(QDialog):
 
     def refresh(self):
         active = self.controller.hotkey.text
-        self.state.setText(f"État : actif ({active})." if active else
-                           "État : activé, mais le raccourci n’est pas disponible." if self.controller.enabled() else
-                           "État : désactivé.")
+        self.state.setText(tr("État : actif ({0}).").format(active) if active else
+                           tr("État : activé, mais le raccourci n’est pas disponible.") if self.controller.enabled() else
+                           tr("État : désactivé."))
 
     def apply(self):
         if not self.on.isChecked():
@@ -281,8 +282,8 @@ class Choice(QDialog):
         text = QKeySequence(sequence[0]).toString(QKeySequence.PortableText) if sequence.count() else ""
         used = next((name for action, (name, _) in ACTIONS.items()
                      if keys(action).toString(QKeySequence.PortableText) == text), None)
-        problem = f"{text} sert déjà dans l’application à « {used} »." if used else \
-            self.controller.enable(text) if text else "Choisis d’abord un raccourci."
+        problem = tr("{0} sert déjà dans l’application à « {1} ».").format(text, used) if used else \
+            self.controller.enable(text) if text else tr("Choisis d’abord un raccourci.")
         if problem:
             QMessageBox.warning(self, self.windowTitle(), problem)
             self.on.setChecked(self.controller.enabled())

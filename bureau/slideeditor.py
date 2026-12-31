@@ -4,6 +4,7 @@ one and its notes on the right. The layout is not drawn."""
 from . import editor, slides
 from ._qt import (QHBoxLayout, QLabel, QListWidget, QPlainTextEdit, QPushButton, QScrollArea, QSplitter, QTimer,
                   QVBoxLayout, QWidget, Qt)
+from .i18n import tr
 
 COMMIT = 700  # milliseconds after the last key
 LINE_BREAK = "\u2028"
@@ -38,7 +39,7 @@ class SlideView(editor.DataView):
         self.list = QListWidget()
         side.addWidget(self.list, 1)
         row = QHBoxLayout()
-        self.up, self.down = QPushButton("↑ Monter", autoDefault=False), QPushButton("↓ Descendre", autoDefault=False)
+        self.up, self.down = QPushButton(tr("↑ Monter"), autoDefault=False), QPushButton(tr("↓ Descendre"), autoDefault=False)
         for button, step in ((self.up, -1), (self.down, 1)):
             button.clicked.connect(lambda _, s=step: self.move_slide(s))
             row.addWidget(button)
@@ -92,11 +93,11 @@ class SlideView(editor.DataView):
         self.scroll.setWidget(holder)
         said = [*self.book.warnings]
         if slide.kept:
-            said.append("Conservé tel quel, non modifiable ici : " + ", ".join(slide.kept) + ".")
+            said.append(tr("Conservé tel quel, non modifiable ici : ") + ", ".join(slide.kept) + ".")
         if not slide.boxes:
-            said.append("Aucun texte modifiable sur cette diapositive.")
-        if not any(box.label == "Notes du présentateur" for box in slide.boxes):
-            said.append("Cette diapositive n’a pas de notes : ajoute-les dans ton logiciel de présentation.")
+            said.append(tr("Aucun texte modifiable sur cette diapositive."))
+        if not any(box.label == tr("Notes du présentateur") for box in slide.boxes):
+            said.append(tr("Cette diapositive n’a pas de notes : ajoute-les dans ton logiciel de présentation."))
         if self.book.fixed:
             said.append(self.book.fixed)
         self.note.setText(" ".join(said))
@@ -164,6 +165,6 @@ class SlideEditor(editor.DataEditor):
         self.text.refused = self.say
 
     def about(self):
-        return (f"{self.path.suffix[1:].upper()} · le texte des diapositives et des notes et l’ordre des diapositives "
-                "se modifient. La mise en page n’est pas dessinée ; thème, dispositions, images et le reste sont "
-                "conservés. Un texte plus long peut déborder de sa zone.")
+        return (tr("{0} · le texte des diapositives et des notes et l’ordre des diapositives se modifient. La "
+                "mise en page n’est pas dessinée ; thème, dispositions, images et le reste sont conservés. "
+                "Un texte plus long peut déborder de sa zone.").format(self.path.suffix[1:].upper()))
