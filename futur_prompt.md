@@ -1,7 +1,3 @@
-## 57. Browse drives and USB devices
-
-Provide a drive/location picker for available local drives, removable USB devices, and supported network locations, including locations outside the user folder. Browsing a drive must not automatically add or index it: offer a separate explicit action to add a location to library scope, with exclusions and progress for large roots. Handle disconnection without treating files as deleted, and refresh safely when a device reconnects. Test removable-device disconnect/reconnect, inaccessible/network paths, and scope consent.
-
 ## 28. Improve accessibility and language support
 
 Make Bibliothèque usable with keyboard-only navigation and assistive technology. Audit the main library, search, preview/editors, dialogs, Settings, and Planner for logical tab order, visible focus, accessible names/states, screen-reader announcements, and shortcuts that do not conflict with text editing. Check contrast, font scaling, and layout at larger text sizes. Provide consistent French and English UI wording, including dialogs, errors, onboarding, and format-support messages; use the project's existing localization patterns or introduce a small maintainable approach if none exist.

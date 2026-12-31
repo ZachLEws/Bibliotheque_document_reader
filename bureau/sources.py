@@ -6,7 +6,7 @@ import sys
 import threading
 from pathlib import Path
 
-from . import filetypes
+from . import drives, filetypes
 
 
 def canonical(path):
@@ -60,6 +60,22 @@ def resolve_roots(scope, extra, data_folder, library):
 
 OK, MISSING, UNAVAILABLE, UNREADABLE = "ok", "missing", "unavailable", "unreadable"
 
+# {scanned folder: serial number of the disk it was on}, for folders not on the system disk
+VOLUMES = {}
+OTHER_DISK = ("Un autre disque est à cet emplacement. Rebranche le bon, ou retire le dossier de la liste "
+              "puis ajoute-le de nouveau.")
+
+
+def other_disk(path):
+    """True if a scanned folder holding this path is now on another disk than before, such as a
+    second USB device taking the same drive letter. What is missing there was not deleted."""
+    path = os.path.abspath(path)
+    root = max((r for r in VOLUMES if inside(path, r)), key=len, default=None)
+    if root is None:
+        return False
+    current = drives.volume_id(root)
+    return current is not None and current != VOLUMES[root]
+
 
 def listing(folder):
     """The names in a folder. Raises OSError."""
@@ -72,6 +88,8 @@ def state(path, bases=()):
     read and does not: an error or an absent drive is never taken for a deletion.
     bases: the scanned folders, which must themselves be there."""
     path = os.path.abspath(path)
+    if other_disk(path):
+        return UNAVAILABLE, OTHER_DISK
     try:
         os.stat(path)
         return OK, ""
@@ -223,6 +241,7 @@ class SourceScan:
         # key (full path): (mtime_ns, size, added, kind, root)
         self.found, self.offline, self.errors, self.done = {}, set(), [], []
         self.count, self.cancelled = 0, threading.Event()
+        self.current, self.away = "", {}  # the root being read, and {root that was not there: why}
         self.thread = threading.Thread(target=self.run, daemon=True)
 
     def start(self):
@@ -242,17 +261,32 @@ class SourceScan:
     def error(self, path, error):
         self.errors.append((str(path), str(error)))
 
+    def lost(self, root, why):
+        self.away[root] = why
+        self.error(root, why)
+
     def run(self):
         visited = {os.path.normcase(self.library)}  # listed by the library's own scan
         for root in self.roots:
             if self.cancelled.is_set():
                 return
-            offline = set()
+            offline, self.current = set(), root
+            if other_disk(root):
+                self.lost(root, OTHER_DISK)
+                continue
             try:
                 found = filetypes.scan(root, self.error, broad=True, visited=visited, skip=self.skip,
                                        cancelled=self.cancelled.is_set, progress=self.tick, offline=offline)
             except Exception as error:  # reported to the user; the other folders are still scanned
-                self.error(root, error)
+                self.lost(root, str(error))
+                continue
+            try:  # unplugged while it was read: what was not seen is not missing
+                os.scandir(root).close()
+                if other_disk(root):
+                    self.lost(root, OTHER_DISK)
+                    continue
+            except OSError as error:
+                self.lost(root, str(error))
                 continue
             base = Path(root)
             for relative, values in found.items():

@@ -34,7 +34,7 @@ from .models import Delegate, FlowLayout, read_backup
 from .viewer import Viewer
 from .bookmarks import Bookmarks
 from .windows import PreviewWindow, allow_foreground, bring_to_front, raise_above
-from . import search, similar
+from . import drives, search, similar
 from .planner import Planner
 from .agenda import merge_week, print_schedule
 from .categories import PALETTES, CategoryTree, palette_colors, tree_html
@@ -911,13 +911,16 @@ class Library(QWidget):
             self.source_timer.stop()
         self.roots = sources.resolve_roots(CFG["scope"], CFG["folders"], self.root, self.lib)
         self.sync_watches()
-        kept = {key: values for key, values in self.external.items() if values[4] in self.roots}
+        self.remember_volumes()
+        kept = {key: values for key, values in self.external.items()
+                if values[4] in self.roots and not self.excluded(key, values[4])}
         if len(kept) != len(self.external):  # a narrower scope applies at once
             self.show_sources(kept)
         if not self.roots:
             self.last_scan = None
             return self.source_row.setVisible(self.discovers)
-        skip = [self.root, *workspaces.other_roots()]  # our own data, other workspaces and users
+        # our own data, other workspaces and users, and what the user left out
+        skip = [self.root, *workspaces.other_roots(), *CFG["excluded"]]
         self.generation += 1
         self.source_scan = sources.SourceScan(self.roots, self.lib, skip).start()
         self.source_row.show()
@@ -925,6 +928,28 @@ class Library(QWidget):
         self.source_label.setText("Analyse des dossiers…")
         self.source_label.setToolTip("\n".join(self.roots))
         self.source_timer.start()
+
+    def excluded(self, path, root):
+        """True if a file of a scanned folder is in a folder left out of it. A folder chosen
+        inside an excluded one is scanned."""
+        path = os.path.normpath(path)
+        return any(sources.inside(path, x) and not sources.inside(root, x) for x in CFG["excluded"])
+
+    def remember_volumes(self):
+        """Note which disk each scanned folder is on. A folder taken off the list is forgotten."""
+        try:
+            saved = json.loads(self.settings.value("volumes", "{}"))
+            saved = {root: serial for root, serial in saved.items() if root in self.roots}
+        except (ValueError, TypeError, AttributeError):
+            saved = {}
+        for root in self.roots:
+            if root not in saved and not drives.is_network(root) and os.path.isdir(root):
+                serial = drives.volume_id(root)
+                if serial is not None:
+                    saved[root] = serial
+        self.settings.setValue("volumes", json.dumps(saved))
+        sources.VOLUMES.clear()
+        sources.VOLUMES.update(saved)
 
     def toggle_source_scan(self):
         if self.refreshing:
@@ -945,13 +970,15 @@ class Library(QWidget):
     def poll_sources(self):
         scan = self.source_scan
         if scan.running:
-            return self.source_label.setText(f"Analyse des dossiers… {scan.count} élément(s)")
+            where = f" ({scan.current})" if scan.current else ""
+            return self.source_label.setText(f"Analyse des dossiers… {scan.count} élément(s){where}")
         self.source_timer.stop()
         self.source_scan, self.last_scan = None, scan
         stopped = scan.cancelled.is_set()
         # keep what a stopped scan did not reach, and what is temporarily unreadable
         found = {key: values for key, values in self.external.items()
-                 if (stopped or scan.unreadable(os.path.normpath(key))) and values[4] in self.roots}
+                 if (stopped or scan.unreadable(os.path.normpath(key))) and values[4] in self.roots
+                 and not self.excluded(key, values[4])}
         found.update(scan.found)
         self.offline = {nfc(key) for key in scan.offline}
         self.show_sources(found)
@@ -959,8 +986,12 @@ class Library(QWidget):
         text = f"{len(found)} élément(s) hors de la bibliothèque"
         if stopped:
             text += " · analyse annulée"
+        if scan.away:
+            text += f" · non disponible : {', '.join(scan.away)} (rien n’est supprimé)"
+        if len(scan.errors) > len(scan.away):
+            text += f" · {len(scan.errors) - len(scan.away)} élément(s) illisible(s)"
         if scan.errors:
-            text += f" · {len(scan.errors)} élément(s) illisible(s) (survoler pour le détail)"
+            text += " (survoler pour le détail)"
         self.source_label.setText(text)
         self.source_label.setToolTip("\n".join(f"{path} : {error}" for path, error in scan.errors[:20])
                                      or "\n".join(self.roots))
@@ -992,7 +1023,7 @@ class Library(QWidget):
             wanted = {"library": (self.lib, False, [])}
             for root in self.roots:  # the library and nested roots are followed on their own
                 nested = [x for x in self.roots if x != root and sources.inside(x, root)]
-                wanted["source", root] = root, True, [*data, self.lib, *nested]
+                wanted["source", root] = root, True, [*data, self.lib, *nested, *CFG["excluded"]]
             if self.discovers:
                 wanted["projects"] = sources.user_folder(), True, data
         self.watched_skips = {name: skip for name, (_, _, skip) in wanted.items()}
@@ -1013,6 +1044,8 @@ class Library(QWidget):
         """Apply what was read, then read what changed since."""
         if self.notifications.check():
             self.show_watch_note()
+            if not self.home:  # a folder that was away may be there for the first time
+                self.remember_volumes()
         if self.refreshing:
             if self.refreshing.running:
                 return
@@ -1022,6 +1055,8 @@ class Library(QWidget):
             kind = name if isinstance(name, str) else name[0]
             if self.reading(kind) or kind != "library" and not self.auto_sources:
                 continue  # the changes wait
+            if kind == "source" and sources.other_disk(folder.path):
+                continue  # they wait for the right disk
             # large folders are not read as a whole again and again
             paths = folder.take(30 if kind in ("library", "source") else watching.POLL)
             if not paths or kind == "library" and not folder.observer:  # then check_folder reads it
@@ -2951,7 +2986,7 @@ class Library(QWidget):
         elif key == "library":
             QTimer.singleShot(0, self, self.switch_library)
             return
-        elif key in ("scope", "folders"):
+        elif key in ("scope", "folders", "excluded"):
             self.auto_sources = True
             self.start_source_scan()
         elif key == "ocr" and value:  # redo documents that had no text
@@ -3135,7 +3170,7 @@ class Library(QWidget):
                 loaders.append(lambda w=widget, k=key: w.setValue(CFG[k]))
                 loaders[-1]()
                 widget.valueChanged.connect(lambda v, k=key: self.set_setting(k, v))
-            elif choices == "folders":
+            elif choices in ("folders", "excluded"):
                 widget = QWidget()
                 column, listed = QVBoxLayout(widget), QListWidget()
                 column.setContentsMargins(0, 0, 0, 0)
@@ -3143,19 +3178,20 @@ class Library(QWidget):
                 row = QHBoxLayout()
                 column.addLayout(row)
 
-                def fill(w=listed):
+                def fill(w=listed, k=key):
                     w.clear()
-                    w.addItems(CFG["folders"])
+                    w.addItems(CFG[k])
 
-                def add(_, f=fill):
-                    folder = QFileDialog.getExistingDirectory(dialog, "Ajouter un dossier à analyser")
-                    if folder and sources.canonical(folder) not in CFG["folders"]:
-                        self.set_setting("folders", [*CFG["folders"], sources.canonical(folder)])
+                def add(_, f=fill, k=key):
+                    title = "Ajouter un dossier à analyser" if k == "folders" else "Exclure un dossier de l’analyse"
+                    folder = QFileDialog.getExistingDirectory(dialog, title)
+                    if folder and sources.canonical(folder) not in CFG[k]:
+                        self.set_setting(k, [*CFG[k], sources.canonical(folder)])
                         f()
 
-                def remove(_, w=listed, f=fill):
+                def remove(_, w=listed, f=fill, k=key):
                     if w.currentItem():  # only the list changes: no file is touched
-                        self.set_setting("folders", [x for x in CFG["folders"] if x != w.currentItem().text()])
+                        self.set_setting(k, [x for x in CFG[k] if x != w.currentItem().text()])
                         f()
                 for name, action in (("Ajouter un dossier…", add), ("Retirer de la liste", remove)):
                     button = QPushButton(name, autoDefault=False)
@@ -3328,7 +3364,7 @@ class Library(QWidget):
             for key, value in DEFAULTS.items():
                 if not modes.visible(modes.SETTINGS.get(key)):  # hidden settings are left as they are
                     continue
-                if key == "folders":  # keep the list; the default scope ignores it
+                if key in ("folders", "excluded"):  # keep the lists; the default scope ignores them
                     continue
                 if key in appearance.overrides(self.settings):  # this workspace follows the global one again
                     appearance.set_override(self.settings, key, False)

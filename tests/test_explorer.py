@@ -11,7 +11,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QMimeData, QPoint, QPointF, QSettings, Qt, QUrl
 from PySide6.QtGui import QDropEvent
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
 
 from bureau import app, explorer, fileops, navigation, route_dialogs, transfer, workspaces
 from bureau.fileops import COPY, MOVE
@@ -373,10 +373,10 @@ class ExplorerTests(Base):
         self.assertFalse(any("note" in key for key in self.window.number))
 
     def test_adding_to_the_analysis_is_asked(self):
-        with mock.patch.object(explorer.QMessageBox, "exec", return_value=QMessageBox.No):
+        with mock.patch.object(explorer.ScopeDialog, "exec", return_value=QDialog.Rejected):
             self.explorer.add_to_scope(str(self.outside))
         self.assertNotEqual(app.CFG["scope"], "custom")
-        with mock.patch.object(explorer.QMessageBox, "exec", return_value=QMessageBox.Yes), \
+        with mock.patch.object(explorer.ScopeDialog, "exec", return_value=QDialog.Accepted), \
                 mock.patch.dict(app.CFG, {"scope": "library", "folders": []}):
             self.explorer.add_to_scope(str(self.outside))
             self.assertEqual((app.CFG["scope"], app.CFG["folders"]), ("custom", [str(self.outside)]))

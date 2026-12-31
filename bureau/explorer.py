@@ -5,11 +5,12 @@ it: only the folder shown is read, and only its names, sizes and dates."""
 import json
 import os
 import stat
+import time
 from datetime import datetime
 from pathlib import Path
 
-from . import actions, filetypes, navigation, quickview, reveal, sources, transfer
-from ._qt import (QAbstractItemView, QApplication, QCheckBox, QDrag, QEvent, QFileDialog, QItemSelectionModel,
+from . import actions, drives, filetypes, navigation, quickview, reveal, sources, transfer
+from ._qt import (QAbstractItemView, QApplication, QCheckBox, QDialog, QDialogButtonBox, QDrag, QEvent, QFileDialog, QItemSelectionModel,
                   QHBoxLayout, QHeaderView, QInputDialog, QKeySequence, QLabel, QLineEdit, QListWidget,
                   QListWidgetItem, QMenu, QMessageBox, QPushButton, QShortcut, QSplitter, QStackedWidget, QStyle,
                   QStyledItemDelegate,
@@ -23,6 +24,9 @@ SETTING = "explorer"
 CLOSED_KEPT = 20
 CRUMBS = 5  # more folders than this are folded behind "…"
 PATH, FOLDER, ORDER = Qt.UserRole, Qt.UserRole + 1, Qt.UserRole + 2
+NETWORK_CHECK = 30  # seconds: asking about an absent share keeps the window waiting
+# Proposed as left out when a whole disk is added
+SYSTEM_DIRECTORIES = ("windows", "program files", "program files (x86)", "programdata")
 
 
 def size_text(size):
@@ -48,6 +52,56 @@ def read_folder(path, hidden=False):
             size = info.st_size if info and not folder and not stat.S_ISLNK(info.st_mode) else 0
             found.append((entry.name, entry.path, folder, size, info.st_mtime if info else 0))
     return sorted(found, key=lambda x: (not x[2], x[0].casefold()))
+
+
+class ScopeDialog(QDialog):
+    """The consent to list and index a folder, with the subfolders to leave out."""
+    def __init__(self, parent, path, excluded):
+        super().__init__(parent)
+        self.setWindowTitle("Ajouter à l’analyse")
+        layout = QVBoxLayout(self)
+        text = (f"Ajouter ce dossier à l’analyse ?\n\n{path}\n\nSes fichiers et ceux de ses sous-dossiers seront "
+                "listés dans la bibliothèque et indexés sur cet ordinateur. Rien n’est copié ni déplacé.")
+        whole, network = navigation.parent(path) is None, drives.is_network(path)
+        if whole or network:
+            what = "un disque entier" if whole and not network else "un emplacement réseau"
+            text += (f"\n\nC’est {what} : l’analyse peut être très longue. Elle avance en arrière-plan, "
+                     "son nombre d’éléments s’affiche sous la bibliothèque et « Annuler » l’arrête.")
+        message = QLabel(text, wordWrap=True, textFormat=Qt.PlainText)
+        message.setProperty("verbatim", True)
+        layout.addWidget(message)
+        layout.addWidget(QLabel("Coche les sous-dossiers à exclure :"))
+        self.folders = QListWidget()
+        self.folders.setAccessibleName("Sous-dossiers à exclure")
+        try:
+            found = [(name, full) for name, full, folder, *_ in read_folder(path) if folder]
+        except OSError:
+            found = []
+        known = {os.path.normcase(x) for x in excluded}
+        for name, full in found:
+            item = QListWidgetItem(name, self.folders)
+            item.setData(PATH, full)
+            left_out = os.path.normcase(sources.canonical(full)) in known \
+                or whole and name.casefold() in SYSTEM_DIRECTORIES
+            item.setCheckState(Qt.Checked if left_out else Qt.Unchecked)
+        layout.addWidget(self.folders, 1)
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.button(QDialogButtonBox.Ok).setText("Ajouter")
+        buttons.button(QDialogButtonBox.Cancel).setText("Annuler")
+        buttons.button(QDialogButtonBox.Ok).setAutoDefault(False)
+        buttons.button(QDialogButtonBox.Cancel).setDefault(True)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+        self.resize(520, 480)
+
+    def choices(self):
+        """(folders to leave out, folders to scan again), both canonical."""
+        out, kept = [], []
+        for row in range(self.folders.count()):
+            item = self.folders.item(row)
+            (out if item.checkState() == Qt.Checked else kept).append(sources.canonical(item.data(PATH)))
+        return out, kept
 
 
 class Tab:
@@ -232,6 +286,7 @@ class Pane(QWidget):
         self.window_, self.library = window_, window_.library
         self.tabs, self.closed = [], []
         self.broken, self.seen, self.filling = False, None, False
+        self.checked = 0.0  # when the folder was last looked at
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(6)
@@ -438,6 +493,7 @@ class Pane(QWidget):
 
     def reload(self):
         self.location.setCurrentIndex(0)
+        self.checked = time.monotonic()
         self.seen = self.stamp()
         self.filling = True
         self.files.clear()
@@ -720,6 +776,8 @@ class Explorer(QWidget):
 
     def showEvent(self, event):
         super().showEvent(event)
+        if drives.signature() != self.connected:
+            self.fill_places()
         self.timer.start()
         self.refresh()
 
@@ -772,7 +830,13 @@ class Explorer(QWidget):
         """Reload a folder that changed, disappeared or came back."""
         if QApplication.activeModalWidget() or QApplication.mouseButtons() != Qt.NoButton:
             return
+        if drives.signature() != self.connected:
+            self.fill_places()
         for pane in self.shown():
+            if drives.is_network(pane.path):
+                if time.monotonic() - pane.checked < NETWORK_CHECK:
+                    continue
+                pane.checked = time.monotonic()
             if pane.stamp() != pane.seen or pane.broken and navigation.nearest(pane.path) == pane.path:
                 pane.reload()
 
@@ -872,6 +936,17 @@ class Explorer(QWidget):
         place("Dossier personnel", str(sources.user_folder()))
         for folder in sources.standard_folders():
             place(Path(folder).name, folder)
+        heading("Disques et lecteurs")
+        self.connected = drives.signature()
+        for location in drives.locations():
+            place(location.name, location.path)
+            item = self.places.item(self.places.count() - 1)
+            item.setToolTip(f"{location.path}\n{drives.NAMES[location.kind]}")
+        if os.name == "nt":
+            item = QListWidgetItem("Emplacement réseau…")
+            item.setToolTip("Saisir un chemin \\\\serveur\\partage")
+            item.setData(FOLDER, True)
+            self.places.addItem(item)
         heading("Épinglés")
         for folder in self.pins:
             place(Path(folder).name or folder, folder)
@@ -879,6 +954,9 @@ class Explorer(QWidget):
     def go_place(self, item):
         if item.data(PATH):
             self.active.navigate(item.data(PATH))
+        elif item.data(FOLDER):  # a network location is typed
+            self.active.edit_location()
+            self.active.field.setText("\\\\")
 
     def place_menu(self, point):
         item = self.places.itemAt(point)
@@ -903,26 +981,34 @@ class Explorer(QWidget):
             return "Navigation seule : ce dossier n’est ni listé ni indexé.", False
         if sources.inside(path, str(library.lib)):
             return "Dossier de la bibliothèque : ses fichiers sont listés.", False
-        if any(sources.inside(path, root) for root in library.roots):
+        holding = [root for root in library.roots if sources.inside(path, root)]
+        if holding:
+            if all(library.excluded(path, root) for root in holding):
+                return "Dossier exclu de l’analyse : ses fichiers ne sont ni listés ni indexés.", not library.project
+            if sources.other_disk(path):
+                return sources.OTHER_DISK, False
             return "Dossier analysé par la bibliothèque : ses fichiers sont listés.", False
         return "Navigation seule : ce dossier n’est ni ajouté à la bibliothèque ni indexé.", not library.project
 
     def add_to_scope(self, path):
-        text = (f"Ajouter ce dossier à l’analyse ?\n\n{path}\n\nSes fichiers et ceux de ses sous-dossiers seront "
-                "listés dans la bibliothèque et indexés sur cet ordinateur. Rien n’est copié ni déplacé.")
-        if navigation.parent(path) is None:
-            text += "\n\nC’est un disque entier : l’analyse peut être très longue."
-        box = QMessageBox(QMessageBox.Question, "Analyse", text, QMessageBox.Yes | QMessageBox.No, self)
-        box.setTextFormat(Qt.PlainText)
-        box.setDefaultButton(QMessageBox.No)
-        answer = box.exec()
-        box.deleteLater()
-        if answer != QMessageBox.Yes:
+        dialog = ScopeDialog(self, path, CFG["excluded"])
+        accepted = dialog.exec() == QDialog.Accepted
+        out, kept = dialog.choices() if accepted else ([], [])
+        dialog.deleteLater()
+        if not accepted:
             return
-        # the folders already analysed stay: « documents » becomes its three folders in the list
-        folders = [str(x) for x in (sources.standard_folders() if CFG["scope"] == "documents"
-                                    else CFG["folders"] if CFG["scope"] == "custom" else [])]
-        self.library.set_setting("folders", list(dict.fromkeys([*folders, sources.canonical(path)])))
-        self.library.set_setting("scope", "custom")
+        library, path = self.library, sources.canonical(path)
+        # an exclusion of this folder, or of one around it inside a scanned folder, is lifted
+        lifted = {os.path.normcase(x) for x in [*kept, *CFG["excluded"]] if x in kept or sources.inside(path, x)}
+        excluded = [x for x in CFG["excluded"] if os.path.normcase(x) not in lifted]
+        excluded = list(dict.fromkeys([*excluded, *out]))
+        if excluded != CFG["excluded"]:
+            library.set_setting("excluded", excluded)
+        if not any(sources.inside(path, root) for root in library.roots):
+            # the folders already analysed stay: « documents » becomes its three folders in the list
+            folders = [str(x) for x in (sources.standard_folders() if CFG["scope"] == "documents"
+                                        else CFG["folders"] if CFG["scope"] == "custom" else [])]
+            library.set_setting("folders", list(dict.fromkeys([*folders, path])))
+            library.set_setting("scope", "custom")
         for pane in self.shown():
             pane.update_controls()

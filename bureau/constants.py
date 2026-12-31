@@ -53,6 +53,7 @@ SETTINGS = [
      [("Le dossier de la bibliothèque", "library"), ("+ Documents, Bureau et Téléchargements", "documents"),
       ("+ Les dossiers choisis ci-dessous", "custom")]),
     ("Bibliothèque", "folders", "Dossiers ajoutés", [], "folders"),
+    ("Bibliothèque", "excluded", "Dossiers exclus de l’analyse", [], "excluded"),
     ("Indexation", "ocr", "Reconnaître le texte des PDF numérisés et des images (OCR)", True, bool),
 ]
 

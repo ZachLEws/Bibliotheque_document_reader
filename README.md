@@ -507,6 +507,26 @@ Links and junctions are not followed or copied. Moves made by another applicatio
 Files of another workspace's or user's library can be copied but not moved from
 here.
 
+### Drives, USB devices and network locations
+
+The Explorer's side list shows the drives, removable devices and network drives
+connected now, including those outside your user folder. **Emplacement réseau…**
+(Windows) lets you type a `\\server\share` path. On macOS the list shows
+`/Volumes`; on Linux, what is mounted under `/media`, `/mnt` or `/run/media`,
+and network file systems. Listing and browsing them indexes nothing.
+
+**Ajouter à l’analyse…** asks first and lets you tick subfolders to leave out (on
+a whole disk, system folders are ticked). The number of items read is shown under
+the library, and **Annuler** stops. Excluded folders can be changed later in
+Settings › Bibliothèque › « Dossiers exclus de l’analyse ».
+
+A disconnected device or share is never taken for a deletion: its index, tags and
+notes are kept, and it is read again when it comes back. On Windows, if another
+disk takes the same drive letter, it is not read in place of the first one; to use
+it, remove the folder from « Dossiers ajoutés » and add it again. A device that
+comes back under another letter must be added again. Opening an unreachable share
+can freeze the window until the system gives up.
+
 ## Show in Explorer
 
 The menu of any file or project has **Afficher dans l’Explorateur** (**dans le
