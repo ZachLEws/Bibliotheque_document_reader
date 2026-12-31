@@ -356,6 +356,14 @@ class Viewer(QDialog):
         width = self.split.width() - (self.sidebar.width() if self.sidebar.isVisible() else 0)
         self.split.setSizes([self.sidebar.width() if self.sidebar.isVisible() else 0, width // 2, width // 2])
 
+    def compare_with(self, key=None):
+        self.compare_button.setChecked(True)
+        self.toggle_compare()
+        index = self.other.findData(key) if key else -1
+        if index >= 0:
+            self.other.setCurrentIndex(index)
+            self.load_other()
+
     def load_other(self):
         key = self.other.currentData()
         i = self.library.number.get(key)

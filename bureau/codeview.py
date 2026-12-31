@@ -171,11 +171,19 @@ class CodeEdit(QPlainTextEdit):
             number = block.blockNumber()
             painter.setPen(QColor(colors["current_number" if number == current else "numbers"]))
             painter.drawText(0, int(top), self.gutter.width() - 7, int(height), Qt.AlignRight | Qt.AlignTop,
-                             str(number + 1))
+                             self.label(number))
             top += height
             block = block.next()
 
+    def label(self, number):
+        """What the margin shows beside this line."""
+        return str(number + 1)
+
     # ------------------------------------------------------------ current line and search
+
+    def extra_marks(self):
+        """Lines a subclass wants coloured, under the search matches."""
+        return []
 
     def mark(self):
         """The current line, then every match of the search."""
@@ -185,10 +193,11 @@ class CodeEdit(QPlainTextEdit):
         line.format.setProperty(QTextFormat.FullWidthSelection, True)
         line.cursor = self.textCursor()
         line.cursor.clearSelection()
-        marks = [line]
+        marks = [line, *self.extra_marks()]
+        end = len(marks) + MATCHES
         if self.needle:
             found = self.document().find(self.needle)
-            while not found.isNull() and len(marks) <= MATCHES:
+            while not found.isNull() and len(marks) < end:
                 match = QTextEdit.ExtraSelection()
                 match.format.setBackground(QColor(colors["match"]))
                 match.cursor = found

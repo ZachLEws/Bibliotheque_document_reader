@@ -114,8 +114,6 @@ On first launch, offer a short interactive tutorial that introduces the library,
 
 Coordinate with the existing first-run setup and Simple/Advanced/Custom mode prompts; do not duplicate their dialogs or force users to choose options twice. Make all steps keyboard-accessible and available in supported UI languages. Test first launch, skip, completion, reopening, restart, and behavior for upgraded users with existing settings.
 
-~~
-
 ## 21. Extend duplicate review across file types
 
 Extend the existing duplicate finder, which currently detects byte-identical PDFs, to supported non-PDF files. Show locations, sizes, and potential space savings. Optionally flag likely near-duplicates using explainable comparisons, clearly separated from exact matches. Reuse the existing review and trash flow where possible; never delete, move, or overwrite files automatically, and ensure at least one copy remains. Test exact matches across formats, false positives, and cancellation.
@@ -123,6 +121,8 @@ Extend the existing duplicate finder, which currently detects byte-identical PDF
 ## 22. Compare file versions
 
 Extend the PDF viewer's existing side-by-side comparison to text and code files. Show line-level changes for text/code and retain current PDF comparison behavior; identify unsupported formats clearly. Never modify either source. Test identical files, changed content, and files with different page counts or encodings.
+
+~~
 
 ## 23. Add a library health check
 
@@ -186,8 +186,60 @@ When Git is available and a detected project contains a Git repository, offer a 
 
 Never run arbitrary project commands, expose credentials, stage or commit files without explicit user selection/confirmation, or force-push. Before pull or other actions that may conflict with local changes, warn and require confirmation; report conflicts without attempting risky automatic resolution. Use the user's configured Git authentication and do not store credentials. Handle missing Git, detached HEAD, conflicts, and remote errors clearly. Test actions in a temporary local repository, including uncommitted changes, cancelled operations, and failed push/pull; ensure no command runs against a non-Git folder.
 
-## 36. Run a cross-feature regression pass
+## 36. Add an informational disk-space map
 
-Review the completed file-explorer-helper work as one application. Run the relevant automated tests and build checks; fix only issues caused by these changes. Verify the essential user journeys: first-launch tutorial skip and later reopen, existing teacher PDF search/OCR/print, finding a non-PDF by content, previewing and editing a code file in-app, editing Word, spreadsheet, and presentation files without losing supported content, reviewing and undoing group-reorganization suggestions, temporary group indexing that cleans up without changing the permanent index, project dashboard and TODO navigation, safe batch rename with metadata/reference preservation, basic Git actions with confirmation and conflict handling, project-root launch, scope switching without data loss, and use of both Teacher and Programmer workspaces.
+Show an interactive breakdown of storage use by folder and file type, with filters and a drill-down list of the largest files. Make it clear when totals are incomplete because of inaccessible folders, unsupported roots, or files still being scanned. Offer a safe review action that opens selected files or existing duplicate-review tools, but never delete, move, compress, or modify files automatically. Keep scans responsive and respect configured library roots and exclusions. Test size totals, filters, inaccessible paths, and cancellation.
+
+## 37. Browse ZIP archives like folders
+
+Let users open ZIP files in Bibliothèque and browse their directory tree without extracting the whole archive. Show each entry's path, size, modified date, and detected file type; handle nested folders, encrypted entries, malformed archives, and very large archives with clear limits and errors. Treat archive paths as untrusted data: prevent path traversal and do not execute archived files. Keep browsing read-only. Test nested paths, malicious names, corrupt archives, and large-entry limits.
+
+## 38. Preview supported files inside ZIP archives
+
+From the ZIP browser, allow read-only previews of supported images, PDFs, plain text, and code without extracting them into a user-selected folder. Use bounded temporary data or in-memory reads, enforce size and decompression limits, clean up temporary resources after closing or errors, and never execute archive contents. Clearly route unsupported, encrypted, or oversized entries to safe extraction or the external-app workflow. Test each preview type, limits, cancellation, and cleanup.
+
+## 39. Safely extract selected ZIP entries
+
+Let users select files or folders inside an archive and extract only those entries to a chosen destination. Normalize and validate every output path so entries cannot escape the destination through `..`, absolute paths, drive prefixes, or symlinks. Preview destinations, warn about existing files, require confirmation before overwriting, and provide progress, cancellation, and per-file error reporting. Apply limits to entry count, expanded size, and compression ratio to reduce archive-bomb risk. Test malicious paths, overwrite cancellation, partial failures, and cleanup.
+
+## 40. Create general-purpose ZIP archives
+
+Let users select files and folders to create a standard ZIP archive independently of the existing shareable-list ZIP format. Before creation, show the archive's planned folder structure and let users preserve relative paths or flatten selected files; detect duplicate names and collisions. Never move or modify source files, prevent accidental overwrite, and report unreadable or skipped files. Make creation cancellable and safe for large inputs. Test path preservation, flattening, collisions, cancellation, and archive readability.
+
+## 41. Add reading mode and text-to-speech
+
+Add a distraction-free reading view for supported text-based documents and PDFs, with adjustable text size, line spacing, and optional text-to-speech using an available local/system voice. Let users pause/resume speech and remember the last reading position per file. Preserve normal preview and external-open behavior, and do not send document text to an online service. Clearly handle scanned PDFs without OCR text and unsupported formats. Test navigation, resume position, speech unavailable, and unchanged source files.
+
+## 42. Search text inside images
+
+Extend indexing to OCR supported images and screenshots so their visible text can be found through library search. Keep image files unchanged, store OCR text in the app's index, and show the matching image region when available. Reuse existing OCR infrastructure and language settings where possible; make missing OCR dependencies explicit. Apply size limits and incremental indexing, and test image text matches, unreadable/large images, OCR absence, and index cleanup.
+
+## 43. Add local email archive support
+
+Support `.eml` files as library entries: preview message headers and body, index searchable text, group messages into threads when reliable identifiers exist, and list attachment names without uploading email or automatically extracting/opening attachments. Sanitize rendered message content and treat attachments as untrusted. Make indexing respect configured roots and exclusions. Test malformed messages, encoded headers, HTML/script content, threading, and attachment safety.
+
+## 44. Add code outline navigation
+
+For supported code and markup files, provide a clickable outline of classes, functions, methods, and headings, with navigation to the correct line in the internal preview or configured editor. Prefer available parsing libraries and use a clear fallback for unsupported languages; do not execute project code. Keep large files responsive and report incomplete parsing. Test nested symbols, duplicate names, unsupported syntax, and line accuracy.
+
+## 45. Add a local pre-sharing privacy scan
+
+Before exporting or sharing selected files, offer an opt-in scan for likely personal or confidential data such as email addresses, phone numbers, and account or ID-like numbers. Show each finding with file and page/line context, explain that detections can be false positives or misses, and let the user review results before proceeding. Run locally, never alter source files, and do not claim this replaces formal redaction. Test common patterns, false positives, no-match results, and cancellation.
+
+## 46. Add a project dependency and license inventory
+
+Extend the Programmer project dashboard to read known dependency manifests and lockfiles and summarize detected packages, versions, and license identifiers when available. Do not install packages, run project scripts, or contact online services. Mark missing, ambiguous, or unknown license data clearly and link each result to its source manifest. Test supported manifest formats, malformed files, duplicate dependencies, and unknown licenses.
+
+## 47. Add a designer asset inspector
+
+Show useful properties for selected assets: image dimensions, color profile, transparency, and dominant colors; for PDFs, page sizes and embedded-font information. Read metadata without changing the asset, label unavailable properties accurately, and keep inspection responsive for large files. Test representative image/PDF formats, missing metadata, and unreadable files.
+
+## 48. Detect document languages
+
+Identify likely languages for supported indexed documents and make language available as a library filter. Reuse the detected language to suggest OCR languages for scanned files, but let users override the suggestion. Keep detection local, mark uncertain or mixed-language results as such, and avoid changing existing OCR text or source files. Test supported languages, short text, mixed-language documents, and missing optional detection libraries.
+
+## 49. Run a cross-feature regression pass
+
+Review the completed file-explorer-helper work as one application. Run the relevant automated tests and build checks; fix only issues caused by these changes. Verify the essential user journeys: first-launch tutorial skip and later reopen, existing teacher PDF search/OCR/print, finding text in documents and images, reading-mode resume, safe email preview/search, code-outline navigation, reviewing pre-share privacy findings, project dependency/license inventory, asset inspection, language filters, previewing and editing a code file in-app, editing Word, spreadsheet, and presentation files without losing supported content, reviewing and undoing group-reorganization suggestions, temporary group indexing that cleans up without changing the permanent index, project dashboard and TODO navigation, safe batch rename with metadata/reference preservation, basic Git actions with confirmation and conflict handling, disk-space totals and filters, safe ZIP browsing/preview/extraction/creation, project-root launch, scope switching without data loss, and use of both Teacher and Programmer workspaces.
 
 Report exactly what was tested, any failures that remain, and any optional system dependencies or limitations. Do not claim a feature works unless you exercised or tested it.

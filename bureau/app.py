@@ -22,12 +22,12 @@ from ._qt import (
     QInputDialog, QItemSelectionModel, QKeySequence, QKeySequenceEdit, QLabel, QPageLayout, QLineEdit, QListView, QListWidget,
     QListWidgetItem, QMenu, QMessageBox, QPalette, QPdfDocument, QPdfView, QPixmap, QPlainTextEdit, QPoint, QPointF,
     QProgressBar, QPushButton, QScrollArea, QSettings, QShortcut, QSize, QSlider, QSpinBox, QSplitter,
-    QStandardItem, QStandardItemModel, QTabWidget, QTimer, QUrl, QVBoxLayout, QWidget, Qt,
+    QStandardItem, QStandardItemModel, QTabWidget, QTimer, QTreeWidget, QTreeWidgetItem, QUrl, QVBoxLayout, QWidget, Qt,
 )
 from .constants import ACTIONS, BUILTIN, BUTTONS, CMD, COLORS, DOC, HEADER, LEVEL, LEVELS, SETTINGS, SUBJECT_COLORS
-from .paths import cache_path, create_default_library, find_root, nfc, norm, resource_path
+from .paths import cache_path, create_default_library, find_root, ligatures, nfc, norm, resource_path
 from .config import BASE_LOOK, CFG, DEFAULTS, FOLDERS, build_stylesheet, contrast, default_label, keys, label, level_color, load_settings, order, scheme, scheme_names, shortcut_problem, style_font, subject_color, SEP, chain
-from .indexing import TEXT_LIMIT, has_text, index_job, pymupdf, tesseract_status, work
+from .indexing import TEXT_LIMIT, file_text, has_text, index_job, pymupdf, tesseract_status, work
 from .models import Delegate, FlowLayout, read_backup
 from .viewer import Viewer
 from .bookmarks import Bookmarks
@@ -41,7 +41,7 @@ from .dialogs import ImportDialog, NewFileDialog
 from .printing import page_image, print_files, progress
 from .filters import FilterBar, clean_mark, clean_view, doc_marks, marks, marks_title
 from .view import View
-from . import actions, appearance, cards, exports, filetypes, groups, guide, lifecycle, modes, programmer, quickview, route_dialogs, shell, sources, trackers, tutorial
+from . import actions, appearance, cards, duplicates, exports, filetypes, groups, guide, lifecycle, modes, programmer, quickview, route_dialogs, shell, sources, trackers, tutorial
 
 class Library(QWidget):
     def __init__(self, root):
@@ -308,6 +308,7 @@ class Library(QWidget):
         QShortcut(QKeySequence(Qt.Key_Escape), self, self.search.clear)
         self.quick = None  # the quick preview window
         self.editors = []  # windows of the files being edited
+        self.comparisons = []  # text files shown side by side
         QShortcut(QKeySequence(Qt.Key_Space), self.view, self.quick_preview, context=Qt.WidgetShortcut)
         for key in (Qt.Key_Return, Qt.Key_Enter):
             QShortcut(QKeySequence(key), self.view, lambda: self.open(self.view.currentIndex()), context=Qt.WidgetShortcut)
@@ -378,6 +379,9 @@ class Library(QWidget):
                 self.planner_window.close()
         for viewer in self.viewers.values():
             viewer.apply_mode()
+        if not modes.visible("windows"):
+            for window in list(self.comparisons):
+                window.done(0)
         self.previewed = None
         self.preview_delay.start()
         self.redraw()
@@ -1620,6 +1624,12 @@ class Library(QWidget):
             if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.docs[i]["path"].resolve()))):
                 QMessageBox.warning(self, "Ouverture", "Impossible d’ouvrir le fichier.")
             return self.redraw()
+        if self.show_viewer(i, hit, needles):
+            QTimer.singleShot(0, self, self.redraw)  # "recent" and "most opened"
+
+    def show_viewer(self, i, hit=None, needles=()):
+        """The window of a PDF, the same one if it is already open. None if it can't be read."""
+        key = self.docs[i]["key"]
         viewer = self.viewers.get(key)
         if viewer:  # already open: bring it forward, with the new search if there is one
             if needles:
@@ -1628,10 +1638,18 @@ class Library(QWidget):
             try:
                 viewer = Viewer(self, self.docs[i], hit, needles)
             except OSError as error:
-                return QMessageBox.warning(self, "Ouverture", f"Impossible d’ouvrir le fichier.\n{error}")
+                QMessageBox.warning(self, "Ouverture", f"Impossible d’ouvrir le fichier.\n{error}")
+                return None
             self.viewers[key] = viewer
         bring_to_front(viewer)
-        QTimer.singleShot(0, self, self.redraw)  # "recent" and "most opened"
+        return viewer
+
+    def compare_pdf(self, i, other=None):
+        """The viewer with its side by side view open, on the other PDF if one is given."""
+        viewer = self.show_viewer(i)
+        if viewer:
+            viewer.compare_with(other)
+        return viewer
 
     def open_project(self, path):
         """A temporary workspace over the project, in a window of its own. It runs as its own
@@ -3366,7 +3384,7 @@ class Library(QWidget):
 
     def trash(self, paths, parent=None):
         parent = parent or self
-        names = "\n".join(p.name if self.lib in p.parents else str(p) for p in paths[:10]) + ("\n…" if len(paths) > 10 else "")
+        names = "\n".join(str(p.relative_to(self.lib)) if self.lib in p.parents else str(p) for p in paths[:10]) + ("\n…" if len(paths) > 10 else "")
         if any(p.is_dir() for p in paths):
             names += "\nAttention : un projet est envoyé avec tout son dossier."
         if QMessageBox.question(parent, "Corbeille", f"Envoyer {len(paths)} élément(s) à la corbeille ?\n{names}") != QMessageBox.Yes:
@@ -3392,43 +3410,176 @@ class Library(QWidget):
             QMessageBox.warning(parent, "Corbeille", "Impossible de déplacer (fichier ouvert ?) :\n" + "\n".join(failed))
         self.files_changed()
 
-    def duplicate_groups(self):
-        """Byte-identical PDFs, from the hashes saved while indexing."""  # not the other texts
-        groups = {}
-        for name, digest in self.db.execute("SELECT name, hash FROM files WHERE hash IS NOT NULL"):
-            if name in self.number and self.docs[self.number[name]]["kind"] == filetypes.PDF:
-                groups.setdefault(digest, []).append(name)
-        return [sorted(g) for g in groups.values() if len(g) > 1]
+    def duplicate_files(self):
+        """[(key, path)] of the files compared: not projects, nor what is inside them."""
+        return [(d["key"], d["path"]) for d in self.docs if d["kind"] != filetypes.PROJECT
+                and d["key"] not in self.offline and not (d["inner"] and d["kind"] != filetypes.PDF)]
+
+    def with_progress(self, parent, text, work):
+        """work(step) behind a progress box that can cancel it. Returns None if cancelled."""
+        box = progress(parent, text, 1000)
+
+        def step(done, total):
+            if total:
+                box.setValue(min(999, done * 1000 // total))
+            QApplication.processEvents()
+            return not box.wasCanceled()
+        try:
+            return work(step)
+        except duplicates.Cancelled:
+            return None
+        finally:
+            box.close()
+
+    def duplicate_texts(self, keys, step=None):
+        """{key: text} of those keys that have some: PDFs from the index, when it is up to date for
+        them; other files are read now, as only some workspaces index them."""
+        docs = [d for d in self.docs if d["key"] in keys and duplicates.comparable(d["path"])]
+        pdfs = {d["key"]: d["mtime"] for d in docs if d["kind"] == filetypes.PDF}
+        fresh = {name for name, mtime in self.db.execute("SELECT name, mtime FROM files") if pdfs.get(name) == mtime}
+        texts = {}
+        for name, body in self.db.execute("SELECT name, body FROM pages ORDER BY name, page"):
+            if name in fresh:
+                texts.setdefault(name, []).append(body)
+        texts = {name: "\n".join(bodies) for name, bodies in texts.items()}
+        others = [(d["key"], d["path"]) for d in docs if d["kind"] != filetypes.PDF and has_text(d["path"])]
+        for n, (key, path) in enumerate(others):
+            duplicates.check(step, n, len(others))
+            text = ligatures(file_text(path))
+            if text.strip():
+                texts[key] = text
+        return texts
 
     def show_duplicates(self):
-        groups = self.duplicate_groups()
-        if not groups:
-            later = " L’indexation n’est pas terminée." if self.jobs else ""
-            return QMessageBox.information(self, "Doublons", "Aucun doublon trouvé." + later)
-        dialog = QDialog(self)
+        parent = QApplication.activeModalWidget() or self
+        files = self.duplicate_files()
+        found = self.with_progress(parent, "Recherche des fichiers identiques…",
+                                   lambda step: duplicates.exact(files, step))
+        if found is None:
+            return
+        groups, skipped = found
+        paths = dict(files)
+        dialog = QDialog(parent)
         dialog.setWindowTitle("Doublons : coche les copies à retirer")
-        dialog.resize(560, 520)
-        layout, items = QVBoxLayout(dialog), QListWidget()
+        dialog.resize(820, 640)
+        layout = QVBoxLayout(dialog)
         layout.setContentsMargins(14, 14, 14, 14)
         layout.setSpacing(10)
-        layout.addWidget(items)
+
+        def note(text):
+            widget = QLabel(text, wordWrap=True, textFormat=Qt.PlainText)
+            layout.addWidget(widget)
+            return widget
+
+        def title(key):
+            return self.docs[self.number[key]]["title"] if key in self.number else key
+
+        def preview(item):
+            key = item.data(0, Qt.UserRole)
+            if key in self.number:
+                actions.quick_preview(self, key, dialog)
+
+        def tree():
+            widget = QTreeWidget()
+            widget.setHeaderHidden(True)
+            widget.itemDoubleClicked.connect(lambda item, _: preview(item))
+            layout.addWidget(widget)
+            return widget
+
+        def row(owner, text, key=None):
+            item = QTreeWidgetItem(owner, [text])
+            item.setToolTip(0, text)
+            item.setData(0, Qt.UserRole, key)
+            return item
+
+        total = sum(map(duplicates.saving, groups))
+        note(f"Fichiers identiques : {len(groups)} groupe(s), jusqu’à {file_size(total)} à récupérer "
+             "(une fois la corbeille vidée). Double-clic pour un aperçu." if groups else
+             "Aucun fichier identique trouvé.")
+        items, boxes = tree(), []  # boxes: (item, key)
         for n, group in enumerate(groups):
-            for name in group:
-                item = QListWidgetItem(f"Groupe {n + 1} : {name}", items)
-                item.setData(Qt.UserRole, (n, name))
-                item.setCheckState(Qt.Unchecked)
-        button = QPushButton("Mettre à la corbeille…")
+            head = row(items, f"Groupe {n + 1} : {len(group['keys'])} copies de {file_size(group['size'])}, "
+                              f"{file_size(duplicates.saving(group))} à récupérer")
+            for key in group["keys"]:
+                item = row(head, str(paths[key]), key)
+                item.setCheckState(0, Qt.Unchecked)
+                boxes.append((item, key))
+        items.expandAll()
+        items.setVisible(bool(groups))
+        if skipped:
+            note(f"{len(skipped)} fichier(s) non comparé(s) (survoler pour le détail).").setToolTip(
+                "\n".join(f"{key} : {why}" for key, why in skipped[:20]))
+        chosen = note("")
+        chosen.setVisible(bool(groups))
+        button = QPushButton("Mettre à la corbeille…", autoDefault=False)
         button.setObjectName("primary")
+        button.setVisible(bool(groups))
         layout.addWidget(button)
 
+        def picked():
+            return {key for item, key in boxes if item.checkState(0) == Qt.Checked}
+
+        def count(*_):
+            keys = picked()
+            size = sum(g["size"] * len(keys.intersection(g["keys"])) for g in groups)
+            chosen.setText(f"Cochés : {len(keys)} fichier(s), {file_size(size)}.")
+
         def remove():
-            picked = [items.item(r).data(Qt.UserRole) for r in range(items.count()) if items.item(r).checkState() == Qt.Checked]
-            if any(sum(p[0] == n for p in picked) == len(g) for n, g in enumerate(groups)):
+            keys = picked()
+            if any(keys.issuperset(g["keys"]) for g in groups):
                 return QMessageBox.warning(dialog, "Doublons", "Garde au moins une copie de chaque groupe.")
-            if picked:
-                dialog.accept()
-                self.trash([self.docs[self.number[name]]["path"] for _, name in picked])
+            if not keys:
+                return
+            checked = self.with_progress(dialog, "Vérification des copies…",
+                                         lambda step: (duplicates.unsafe(groups, keys, paths, step),))
+            if checked is None:
+                return
+            if checked[0]:
+                return QMessageBox.warning(dialog, "Doublons", checked[0] + "\nRien n’a été déplacé.")
+            dialog.accept()
+            self.trash([paths[key] for _, key in boxes if key in keys])
+        items.itemChanged.connect(count)
         button.clicked.connect(remove)
+        count()
+
+        compare = QPushButton("Chercher aussi les quasi-doublons (comparaison du texte)", autoDefault=False)
+        compare.setObjectName("near")
+        layout.addWidget(compare)
+
+        def show_near():
+            # one file of each identical group is enough: the others are listed above
+            keys = set(paths) - {key for g in groups for key in g["keys"][1:]}
+            def work(step):
+                texts = self.duplicate_texts(keys, step)
+                return texts, duplicates.near(texts, step)
+            done = self.with_progress(dialog, "Comparaison des textes…", work)
+            if done is None:
+                return
+            texts, pairs = done
+            compare.hide()
+            later = " L’indexation n’est pas terminée." if self.jobs else ""
+            note(f"Quasi-doublons probables : {len(pairs)} paire(s). Ce ne sont PAS des copies identiques : "
+                 "seul le texte est comparé (ni images ni mise en forme), rien n’est coché ni compté dans "
+                 f"l’espace à récupérer. {len(texts)} fichier(s) sur {len(keys)} avaient un texte à comparer ; un "
+                 f"PDF doit être indexé, et les classeurs Excel ne sont pas comparés.{later}").setObjectName("near_note")
+            if not pairs:
+                return
+            alike = tree()
+            alike.setObjectName("near_pairs")
+            for pair in pairs:
+                a, b = pair["keys"]
+                head = row(alike, f"{title(a)} ↔ {title(b)} : {int(pair['score'] * 100)} % "
+                                  f"des passages de {duplicates.PASSAGE} mots en commun")
+                for key, only in zip(pair["keys"], pair["only"]):
+                    size = duplicates.look(paths[key])
+                    text = str(paths[key]) + ("" if isinstance(size, str) else f"  ({file_size(size[1])})")
+                    if only:
+                        text += f"  ·  mots absents de l’autre : {', '.join(only)}"
+                    if len(texts[key]) >= TEXT_LIMIT:
+                        text += "  ·  seul le début est comparé"
+                    row(head, text, key)
+            alike.expandAll()
+        compare.clicked.connect(show_near)
         dialog.exec()
         dialog.deleteLater()
 
@@ -3640,6 +3791,8 @@ class Library(QWidget):
                 self.quick.close()
             except RuntimeError:  # already deleted by Qt
                 pass
+        for window in list(self.comparisons):
+            window.done(0)
         for viewer in list(self.viewers.values()):
             viewer.close()
             viewer.done(0)  # also when it was never shown
@@ -3677,6 +3830,14 @@ class Library(QWidget):
 
 def megabytes(size):
     return f"{size / 1e6:.0f} Mo" if size >= 1e6 else "moins de 1 Mo"
+
+
+def file_size(size):
+    """The size of one file, or of a few: megabytes() is too coarse for documents."""
+    for unit, scale in (("Go", 1e9), ("Mo", 1e6), ("ko", 1e3)):
+        if size >= scale:
+            return f"{size / scale:.1f} {unit}".replace(".", ",")
+    return f"{size} o"
 
 
 def open_window(start):

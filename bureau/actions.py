@@ -3,7 +3,7 @@ the Planner: open, quick preview, open with, project or file only, copy the path
 # Path from repository root: bureau/actions.py
 from pathlib import Path
 
-from . import (editor, filetypes, indexing, modes, programmer, quickview, richdoc, richeditor, route_dialogs, routes,
+from . import (compare, editor, filetypes, indexing, modes, programmer, quickview, richdoc, richeditor, route_dialogs, routes,
                sheeteditor, sheets, slideeditor, slides,
                textfile)
 from ._qt import QApplication, QDesktopServices, QFileDialog, QHBoxLayout, QMenu, QMessageBox, QPushButton, QUrl, QWidget
@@ -233,6 +233,23 @@ def copy_paths(library, chosen):
     QApplication.clipboard().setText("\n".join(paths))
 
 
+def compare_entry(library, i, chosen=(), parent=None):
+    """The PDF viewer with its second document, or the line by line comparison of text files.
+    With two entries selected, the other one is shown beside this one."""
+    doc = library.docs[i]
+    others = [library.docs[x] for x in chosen if x != i] if len(chosen) == 2 else []
+    if doc["kind"] == filetypes.PDF:
+        return library.compare_pdf(i, others[0]["key"] if others else None)
+    try:
+        window = compare.TextCompare(library, doc, others[0]["path"] if others else None)
+    except compare.Unreadable as reason:
+        return QMessageBox.information(parent or library, "Comparer", str(reason))
+    library.comparisons.append(window)
+    window.finished.connect(lambda _: window in library.comparisons and library.comparisons.remove(window))
+    bring_to_front(window)
+    return window
+
+
 def add_actions(menu, library, i, chosen, parent):
     """The top of a document's menu. Indexes are looked up again when an action runs."""
     doc = library.docs[i]
@@ -253,6 +270,12 @@ def add_actions(menu, library, i, chosen, parent):
         menu.addAction(f"Modifier le texte ({'lecture seule' if legacy else 'aperçu seulement'})").setEnabled(False)
     if modes.visible("routing") and can_open_with(doc):
         menu.addAction("Ouvrir avec…", act(lambda n: open_with(library, n, parent)))
+    if modes.visible("windows") and doc["kind"] != filetypes.PROJECT:
+        if doc["kind"] == filetypes.PDF or compare.comparable(doc["path"]):
+            indexes = lambda: [library.number[k] for k in keys_chosen if k in library.number]
+            menu.addAction("Comparer avec…", act(lambda n: compare_entry(library, n, indexes(), parent)))
+        else:
+            menu.addAction("Comparer (format non pris en charge)").setEnabled(False)
     projects = modes.visible("projects")
     if projects and doc["kind"] == filetypes.PROJECT and programmer.active():
         files = filetypes.key_files(doc["path"])

@@ -106,7 +106,7 @@ class LibraryTests(unittest.TestCase):
 
     def test_menu_actions_and_copy_path(self):
         _, found = self.menu("notes.md")
-        self.assertEqual(list(found), ["Ouvrir", "Aperçu rapide", "Modifier le texte", "Ouvrir avec…", "Copier le chemin"])
+        self.assertEqual(list(found), ["Ouvrir", "Aperçu rapide", "Modifier le texte", "Ouvrir avec…", "Comparer avec…", "Copier le chemin"])
         found["Copier le chemin"].trigger()
         self.assertEqual(QApplication.clipboard().text(), str(self.doc("notes.md")["path"]))
         _, found = self.menu("code")  # a project has its own entries
