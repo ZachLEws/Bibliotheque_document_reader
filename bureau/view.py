@@ -95,7 +95,8 @@ class View(QListView):
     def startDrag(self, actions):
         window = self.window()
         rows = sorted(self.selectedIndexes(), key=lambda x: x.row())
-        drag_documents(self, list(dict.fromkeys(window.docs[x.data(DOC)]["key"] for x in rows)))
+        docs = [window.docs[x.data(DOC)] for x in rows]
+        drag_documents(self, list(dict.fromkeys(d["key"] for d in docs)), list(dict.fromkeys(d["path"] for d in docs)))
 
     def subject_at(self, index, point):
         """The subject whose dot is under the pointer, or None."""

@@ -102,6 +102,7 @@ class ModeTests(Settings):
         window.set_mode("simple")
         self.assertEqual(self.shown(window), ["panel", "settings"])
         self.assertEqual(self.menu(window, "notes.txt"), ["Ouvrir", "Aperçu rapide", "Lire sans distraction", "Modifier le texte", reveal.title(), "Copier le chemin", "",
+                                                          "Copier", "Parcourir le dossier", "",
                                                           "★ Ajouter ou retirer des favoris", "Imprimer"])
         self.assertTrue(window.planner_window.isHidden())
         for widget in (window.filters.views, window.archive_button, window.history_button, window.tools_button,

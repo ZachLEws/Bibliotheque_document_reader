@@ -426,7 +426,7 @@ class QuickView(QDialog):
         self.setWindowFlags(Qt.Window)
         self.setWindowTitle(f"Aperçu : {doc['title']}")
         self.resize(QSize(820, 700))
-        self.library, self.key = library, doc["key"]
+        self.library, self.key, self.doc = library, doc["key"], doc
         layout = QVBoxLayout(self)
         layout.setContentsMargins(14, 14, 14, 14)
         layout.setSpacing(10)
@@ -441,7 +441,8 @@ class QuickView(QDialog):
         layout.addWidget(body(doc, 760, actions.editor_opener(library, doc, self), library.image_marks(doc)), 1)
         row = QHBoxLayout()
         row.addStretch()
-        row.addWidget(actions.edit_button(library, doc, self, before=self.close))
+        if doc["key"] in library.number:  # editing is for the files of the library
+            row.addWidget(actions.edit_button(library, doc, self, before=self.close))
         shown = QPushButton(reveal.title(), autoDefault=False)
         shown.clicked.connect(lambda _: reveal.show(doc["path"], self))
         row.addWidget(shown)
@@ -460,3 +461,5 @@ class QuickView(QDialog):
         self.close()
         if i is not None:
             self.library.open_document(i)
+        elif filetypes.kind_of(self.doc["path"].name):
+            self.library.open_with_system(self.doc)

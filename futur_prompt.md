@@ -1,15 +1,3 @@
-## 54. Add safe file operations
-
-Support copy, cut/move, paste, and drag-and-drop between Bibliothèque, folders, and other apps for supported files. Show progress and provide explicit conflict choices such as skip, keep both/rename, replace, or merge folders; never overwrite silently. Preserve source files on copy, require confirmation for moves/replacements, and keep library metadata, indexes, saved lists, and project references consistent after operations. Handle cross-volume moves and partial failures with clear recovery. Test conflicts, cancellation, external drag/drop, and metadata consistency.
-
-## 55. Add folder navigation controls
-
-Provide back, forward, up, a clickable breadcrumb/path bar, and pinned folders for browsing locations. Keep navigation state predictable when folders disappear or become inaccessible, and distinguish browsing a folder from adding it to indexed library scope. Validate user-entered paths and avoid scanning a new location until the user chooses to browse or add it. Test navigation history, Unicode paths, inaccessible folders, and root boundaries.
-
-## 56. Add tabs or a two-pane file view
-
-Let users work in multiple folders using tabs or an optional two-pane layout. Each pane/tab should retain its path, selection, and navigation history; support safe drag-and-drop between panes and make copy versus move explicit. Integrate with existing library filters and detached windows without confusing indexed-library views with ordinary folder browsing. Test navigation state, closing/reopening tabs, pane-to-pane operations, and conflicts.
-
 ## 57. Browse drives and USB devices
 
 Provide a drive/location picker for available local drives, removable USB devices, and supported network locations, including locations outside the user folder. Browsing a drive must not automatically add or index it: offer a separate explicit action to add a location to library scope, with exclusions and progress for large roots. Handle disconnection without treating files as deleted, and refresh safely when a device reconnects. Test removable-device disconnect/reconnect, inaccessible/network paths, and scope consent.

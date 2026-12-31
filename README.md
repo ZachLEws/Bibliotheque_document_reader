@@ -468,6 +468,45 @@ macOS and Linux have no right-click entry yet. Everywhere, you can drop files on
 the window to add copies to the library, or drop a folder to search it where it
 is, without copying anything.
 
+## Folders, copying and moving
+
+**Explorateur**, beside the filters (or **Parcourir le dossier** in a file's
+menu), opens a window showing folders as they are on disk. The library's filters
+do not apply there, and browsing a folder neither adds it to the library nor
+indexes it: a line under the path says what the library does with the folder, and
+**Ajouter à l’analyse…** adds it, after you confirm.
+
+- **Navigation**: back, forward and parent folder (Alt+Left, Right, Up), a
+  clickable path, typed paths (Ctrl+L, full paths only) and pinned folders (☆).
+  A folder that disappears or can't be opened stays where it is in the history and
+  says so; nothing is taken for deleted.
+- **Tabs and two panes**: Ctrl+T, Ctrl+W, Ctrl+Shift+T reopens a closed tab,
+  Ctrl+Tab changes tab and F6 changes pane. Each tab keeps its path, history,
+  selection and name filter, also after the window is closed.
+- **Copy, cut and paste** (Ctrl+C, X, V) work between the grid, these folders and
+  other applications. A drop inside the Explorer asks **Copier ici** or
+  **Déplacer ici** (Ctrl copies, Shift moves). Dropping on the library grid adds
+  copies. Dragging out to another application always copies.
+- You can drop on a folder, a tab, a pinned folder or the path bar. In the grid,
+  drop a file on a group to move or copy it there.
+- A cut file shows pale until you paste. Escape, or cancelling the paste, gives
+  up the cut.
+- **Safety**: moving and replacing are confirmed. When a name is taken you choose
+  to skip, keep both, replace or merge folders; a replaced file goes to the trash,
+  and if there is no trash it is kept. A move to another drive removes each
+  original only after its copy was read back. Cancelling leaves no half-written
+  file, and what was already moved stays moved.
+- **What follows a moved file**: favorites, lists, planner, groups, tags, notes,
+  bookmarks, follow-up and the search index, also out of the library and back. A
+  copy starts without them. A move interrupted by a crash is finished at the next
+  start.
+
+Links and junctions are not followed or copied. Moves made by another application
+(including pasting there a file you cut here) are not seen as moves: use
+**Aide › Vérifier la santé de la bibliothèque** to link the information again.
+Files of another workspace's or user's library can be copied but not moved from
+here.
+
 ## Show in Explorer
 
 The menu of any file or project has **Afficher dans l’Explorateur** (**dans le

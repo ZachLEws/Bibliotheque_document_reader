@@ -8,16 +8,22 @@ from .config import keys, scheme, title_lines
 from .agenda import ask_copy, copy_week, print_schedule, schedule_html, time_order
 from . import actions, exports, modes
 from .printing import print_files
+from .transfer import drag_preview
 from .windows import restore_geometry, save_geometry
 
-from ._qt import QCheckBox, QInputDialog, QPlainTextEdit, QAbstractItemView, QApplication, QByteArray, QDialog, QDrag, QHBoxLayout, QKeySequence, QLabel, QListWidget, QListWidgetItem, QMenu, QMessageBox, QMimeData, QPalette, QPoint, QPushButton, QRect, QScrollArea, QShortcut, QSize, QSplitter, QStyle, QStyledItemDelegate, QTimer, QVBoxLayout, QWidget, Qt
+from ._qt import QCheckBox, QInputDialog, QPlainTextEdit, QAbstractItemView, QApplication, QByteArray, QDialog, QDrag, QHBoxLayout, QKeySequence, QLabel, QListWidget, QListWidgetItem, QMenu, QMessageBox, QMimeData, QPalette, QPoint, QPushButton, QRect, QScrollArea, QShortcut, QSize, QSplitter, QStyle, QStyledItemDelegate, QTimer, QUrl, QVBoxLayout, QWidget, Qt
 
-def drag_documents(source, keys):
+def drag_documents(source, keys, paths=()):
+    """keys for the planner; paths for other folders and applications, which only copy."""
     if keys:
         data = QMimeData()
+        if paths:
+            data.setUrls([QUrl.fromLocalFile(str(p)) for p in paths])
         data.setData(DOCUMENTS, QByteArray(json.dumps(keys).encode("utf-8")))
         drag = QDrag(source)
         drag.setMimeData(data)
+        if paths:
+            drag_preview(drag, paths)
         drag.exec(Qt.CopyAction)
 
 def day_dots_rect(item):

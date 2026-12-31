@@ -44,6 +44,7 @@ from .printing import page_image, print_files, progress
 from .filters import FilterBar, clean_mark, clean_view, doc_marks, marks, marks_title
 from .view import View
 from . import actions, appearance, batch_dialog, cards, cleanup_dialog, duplicates, exports, filetypes, globalsearch, groups, guide, health_dialog, hotkey, lifecycle, modes, programmer, project_dialog, quickview, reading, rename, rename_dialog, reveal, route_dialogs, shell, sources, trackers, tutorial, watching
+from . import explorer, fileops, transfer
 
 ZIP_LIMIT = 2 * 1024 ** 3  # total size of a shared ZIP once unpacked
 
@@ -72,6 +73,8 @@ class Library(QWidget):
         self.home = workspaces.is_home()  # the files are the user's folder; root only holds our data
         self.project = workspaces.PROJECT  # a temporary window over one project folder
         self.project_windows = {}  # path: (process, when it was started)
+        self.explorer_window, self.transferring = None, False
+        self.cut = transfer.cut_places()  # shown grey
         self.lib = lib = Path(os.path.realpath(self.project["folder"] if self.project else Path.home())) if self.home else \
             next(p for p in root.iterdir() if nfc(p.name) == nfc("bibliothèque"))
         self.home_found, self.home_folders, self.home_scan, self.home_ready = {}, set(), None, False
@@ -234,6 +237,13 @@ class Library(QWidget):
         todo_button.setVisible(self.programmer or bool(self.project and not self.project.get("plain")))
         filters.addWidget(todo_button)
         self.todo_button = todo_button
+        explore_button = QPushButton("Explorateur", autoDefault=False)
+        explore_button.setObjectName("pill")
+        explore_button.setToolTip("Parcourir les dossiers, copier et déplacer des fichiers")
+        explore_button.clicked.connect(lambda _: self.browse())
+        explore_button.setVisible(not self.project)
+        filters.addWidget(explore_button)
+        self.explore_button = explore_button
         self.archive_button = QPushButton("Archivés", checkable=True)
         self.archive_button.toggled.connect(lambda _: self.refresh())
         tools_button, history_button = QPushButton("Outils PDF"), QPushButton("Corbeille")
@@ -343,6 +353,8 @@ class Library(QWidget):
         self.scan()
         if rename.pending(self.root):
             QTimer.singleShot(0, self, lambda: rename_dialog.recover(self))
+        if (self.root / transfer.JOURNAL).exists():
+            QTimer.singleShot(0, self, lambda: transfer.recover(self))
         if CFG["restore_search"]:
             saved = self.settings.value("filters", "")
             if saved:
@@ -351,13 +363,17 @@ class Library(QWidget):
                 state = {plural: [self.settings.value(name)] for name, plural in
                          (("year", "years"), ("cycle", "cycles"), ("subject", "subjects")) if self.settings.value(name)}
             self.filters.set_state(state)
-        QShortcut(QKeySequence(Qt.Key_Escape), self, self.search.clear)
+        QShortcut(QKeySequence(Qt.Key_Escape), self, self.escape)
+        QApplication.clipboard().dataChanged.connect(self.cut_changed)
         self.quick = None  # the quick preview window
         self.editors = []  # windows of the files being edited
         self.comparisons = []  # text files shown side by side
         QShortcut(QKeySequence(Qt.Key_Space), self.view, self.quick_preview, context=Qt.WidgetShortcut)
         for key in (Qt.Key_Return, Qt.Key_Enter):
             QShortcut(QKeySequence(key), self.view, lambda: self.open(self.view.currentIndex()), context=Qt.WidgetShortcut)
+        for key, run in ((QKeySequence.Copy, self.copy_files), (QKeySequence.Cut, lambda: self.copy_files(cut=True)),
+                         (QKeySequence.Paste, self.paste_files)):
+            QShortcut(QKeySequence(key), self.view, run, context=Qt.WidgetShortcut)
         self.search.returnPressed.connect(self.focus_first)
         if not BASE_LOOK:
             BASE_LOOK.extend([QApplication.palette(), QApplication.style().name(), QApplication.font()])
@@ -857,7 +873,7 @@ class Library(QWidget):
 
     def rename_levels(self, group):
         """The group ids everywhere they are saved as settings."""
-        LEVELS[:] = [group(x) for x in LEVELS]
+        LEVELS[:] = list(dict.fromkeys(group(x) for x in LEVELS))  # two folders may have merged
         self.opened = {group(x) for x in self.opened}
         self.temp = {group(x) for x in self.temp}
         for view in self.views.values():
@@ -1276,7 +1292,10 @@ class Library(QWidget):
             return new if k == old else k
         self.follow(renamed)
         self.renamed_on_disk(renamed)
-        # saved groups: the new one replaces that of the folder it left
+        self.regroup(new, old_folder, level)
+
+    def regroup(self, new, old_folder, level):
+        """Saved groups of a moved file: the new one replaces that of the folder it left."""
         try:
             path = self.root / "modifications.json"
             edits = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
@@ -2066,6 +2085,89 @@ class Library(QWidget):
         if self.planner_window:
             self.planner_window.fill()
 
+    # --- files: clipboard and explorer --------------------------------------------
+    def browse(self, folder=None, select=None):
+        """The explorer window, on a folder if one is given."""
+        if self.explorer_window is None:
+            self.explorer_window = explorer.Explorer(self)
+        window = self.explorer_window
+        bring_to_front(window)
+        if folder:
+            window.active.navigate(str(folder), select)
+        return window
+
+    def show_entry(self, key):
+        """Select an entry in the grid, opening its group."""
+        if key not in self.number:
+            return
+        self.clear()
+        self.archive_button.setChecked(key in self.archived)
+        self.active.update(chain(self.docs[self.number[key]]["levels"][0]))
+        self.redraw()
+        model = self.view.model()
+        for row in range(model.rowCount()):
+            index = model.index(row, 0)
+            pair = self.pair(index)
+            if pair and pair[1] == key:
+                self.view.selectionModel().setCurrentIndex(index, QItemSelectionModel.ClearAndSelect)
+                self.view.scrollTo(index)
+                break
+        bring_to_front(self)
+
+    def selected_paths(self):
+        rows = sorted(self.view.selectedIndexes(), key=lambda x: x.row())
+        return list(dict.fromkeys(self.docs[x.data(DOC)]["path"] for x in rows if x.data(DOC) is not None))
+
+    def copy_files(self, chosen=None, cut=False):
+        """Put files on the clipboard, for this application or another one."""
+        if cut and not modes.visible("organize"):
+            return
+        paths = [self.docs[i]["path"] for i in chosen] if chosen else self.selected_paths()
+        transfer.to_clipboard(list(dict.fromkeys(paths)), cut)
+
+    def cut_changed(self):
+        cut = transfer.cut_places()
+        if cut == self.cut:
+            return
+        self.cut = cut
+        self.view.viewport().update()
+        if self.explorer_window:
+            for pane in self.explorer_window.panes:
+                pane.files.viewport().update()
+                pane.update_status()
+
+    def escape(self):
+        """Give up what was cut, else clear the search."""
+        if not transfer.cancel_cut():
+            self.search.clear()
+
+    def paste_group(self):
+        """The group of the current item of the grid, None for the library itself."""
+        index = self.view.currentIndex()
+        level = (index.data(HEADER) or index.data(LEVEL)) if index.isValid() else None
+        return None if not level or level == "autres" or level.startswith("*") else level
+
+    def paste_files(self, level=""):
+        """Paste into a group's folder. level "": the group of the current item."""
+        level = self.paste_group() if level == "" else level
+        paths, cut = transfer.from_clipboard()
+        if not paths:
+            return QMessageBox.information(self, "Coller", "Le presse-papiers ne contient aucun fichier.")
+        if not cut and level is None and not self.home:  # the usual import: groups and subjects are asked
+            files = [p for p in paths if self.importable(str(p))]
+            others = [p for p in paths if p not in files]
+            if files:
+                self.ask_import(files)
+            if others:
+                transfer.transfer(self, others, self.lib, fileops.COPY)
+            return
+        try:
+            folder = self.lib / (self.folder_of(level) if level else "")
+            folder.mkdir(parents=True, exist_ok=True)
+        except (OSError, ValueError) as error:
+            return QMessageBox.warning(self, "Coller", str(error))
+        transfer.paste(self, folder)
+
     def menu(self, point):
         index = self.view.indexAt(point)
         level = index.data(HEADER)
@@ -2104,6 +2206,12 @@ class Library(QWidget):
                        lambda: self.new_file(level if inside else "autres"))
         menu.addAction("Nouveau sous-groupe ici…" if inside else "Nouveau groupe…",
                        lambda: self.new_group(level if inside else ""))
+        paste = menu.addAction("Coller ici" if inside else "Coller dans la bibliothèque",
+                               lambda: self.paste_files(level if inside else None))
+        paste.setEnabled(bool(transfer.from_clipboard()[0]))
+        if not self.project and (not inside or level in self.level_folders):
+            menu.addAction("Parcourir ce dossier",
+                           lambda: self.browse(self.lib / (self.level_folders[level] if inside else "")))
         if inside and modes.visible("organize") and self.can_rename_group(level):
             menu.addAction("Renommer le dossier…", lambda: self.ask_rename_group(level))
 
@@ -2171,6 +2279,12 @@ class Library(QWidget):
         """Actions on a document, shared by the library and the planner."""
         organize, projects = modes.visible("organize"), modes.visible("projects")
         actions.add_actions(menu, self, i, chosen, parent)
+        menu.addSeparator()
+        menu.addAction("Copier\tCtrl+C", lambda: self.copy_files(chosen))
+        if organize:  # cutting is for moving
+            menu.addAction("Couper\tCtrl+X", lambda: self.copy_files(chosen, cut=True))
+        if not self.project:
+            menu.addAction("Parcourir le dossier", lambda path=self.docs[i]["path"]: self.browse(path.parent, path.name))
         menu.addSeparator()
         menu.addAction("★ Ajouter ou retirer des favoris", lambda: (self.toggle_fav(self.docs[i]), self.redraw()))
         menu.addAction("Imprimer la sélection" if selected else "Imprimer",
@@ -3358,15 +3472,55 @@ class Library(QWidget):
         return bool(name) and filetypes.kind_of(name) is not None and Path(name).is_file()
 
     def dragEnterEvent(self, event):
-        if event.source() is None and any(u.isLocalFile() for u in event.mimeData().urls()):
+        outside = event.source() is None or isinstance(event.source(), explorer.Files)
+        if (outside or event.source() is self.view) and any(u.isLocalFile() for u in event.mimeData().urls()):
             event.setDropAction(Qt.CopyAction)  # never move the original
             event.accept()
 
+    def drop_level(self, point):
+        """The group under this point of the window, None if there is none."""
+        point = self.view.viewport().mapFrom(self, point)
+        index = self.view.indexAt(point) if self.view.viewport().rect().contains(point) else None
+        level = index and index.isValid() and (index.data(HEADER) or index.data(LEVEL))
+        return level if level and not level.startswith("*") else None
+
+    def dragMoveEvent(self, event):
+        # the grid's own files can only be dropped on a group
+        if event.source() is not self.view or modes.visible("organize") and self.drop_level(event.position().toPoint()):
+            event.setDropAction(Qt.CopyAction)
+            event.accept()
+        else:
+            event.ignore()
+
     def dropEvent(self, event):
         paths = [Path(u.toLocalFile()) for u in event.mimeData().urls() if u.isLocalFile()]
+        point, source = event.position().toPoint(), event.source()
+        level = self.drop_level(point) if source is not None else None
         event.setDropAction(Qt.CopyAction)
         event.accept()
-        QTimer.singleShot(0, self, lambda: self.receive_drop(paths))  # let Explorer finish the drop
+        if level:
+            modifiers, position = event.modifiers(), self.mapToGlobal(point)
+            QTimer.singleShot(0, self, lambda: self.drop_on_group(paths, level, modifiers, position))
+        elif source is not self.view:
+            QTimer.singleShot(0, self, lambda: self.receive_drop(paths))  # let Explorer finish the drop
+
+    def drop_on_group(self, paths, level, modifiers, position):
+        """Files of the grid or of the explorer, dropped on a group: copied or moved into it."""
+        try:
+            folder = self.lib / self.folder_of(level)
+        except ValueError as error:
+            return QMessageBox.warning(self, "Ranger", str(error))
+        paths = [p for p in paths if transfer.place(p.parent) != transfer.place(folder)]
+        if not paths:
+            return
+        mode = transfer.drop_mode(modifiers, position, self)
+        if not mode:
+            return
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+        except OSError as error:
+            return QMessageBox.warning(self, "Ranger", str(error))
+        transfer.transfer(self, paths, folder, mode)
 
     def receive_drop(self, paths):
         """Supported files can be copied into the library. A folder is searched where it is."""
@@ -4228,6 +4382,8 @@ class Library(QWidget):
             self.thumbs.stop()
 
     def closeEvent(self, event):
+        if self.transferring:  # files are being copied or moved: cancel that first
+            return event.ignore()
         if not actions.close_editors(self):  # unsaved text the user wants to keep
             return event.ignore()
         if modes.visible("windows"):  # hidden: the choice made before is kept
@@ -4251,6 +4407,10 @@ class Library(QWidget):
             self.planner_window.close()
             self.planner_window.deleteLater()  # it has no parent to be destroyed with
             self.planner_window = None
+        if self.explorer_window:
+            self.explorer_window.close()
+            self.explorer_window.deleteLater()  # it has no parent to be destroyed with
+            self.explorer_window = None
         if self.tutorial:  # hidden, not skipped: quitting in the middle offers it again
             self.tutorial.hide()
         for window in QApplication.topLevelWidgets():  # e.g. a list of similar documents left open

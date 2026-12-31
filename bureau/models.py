@@ -1,5 +1,6 @@
 """Document data helpers, delegates, and reusable layout widgets."""
 # Path from repository root: bureau/models.py
+import os
 import json
 import re
 
@@ -77,6 +78,10 @@ class Delegate(QStyledItemDelegate):
 
     def paint(self, painter, option, index):
         painter.save()
+        doc = index.data(DOC)
+        if doc is not None and self.window.cut \
+                and os.path.normcase(os.path.abspath(self.window.docs[doc]["path"])) in self.window.cut:
+            painter.setOpacity(0.4)  # cut, not pasted yet
         painter.setRenderHint(QPainter.Antialiasing, True)
         painter.setRenderHint(QPainter.SmoothPixmapTransform, True)
 

@@ -345,7 +345,9 @@ def first_launch():
 class Wording(QObject):
     """Rewords interface text as widgets appear, outside Enseignant mode."""
     def eventFilter(self, widget, event):
-        if event.type() == QEvent.Show and isinstance(widget, QWidget) and not is_teacher():
+        # "verbatim": the widget shows the name of a file or folder, never reworded
+        if event.type() == QEvent.Show and isinstance(widget, QWidget) and not is_teacher() \
+                and not widget.property("verbatim"):
             def neutral(text):
                 for old, new in TERMS:
                     text = text.replace(old, new)
