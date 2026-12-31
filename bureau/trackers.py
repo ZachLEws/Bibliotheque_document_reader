@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QFileDialog, QFormLayout, QHB
                                QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPushButton, QTabWidget,
                                QVBoxLayout, QWidget)
 
-from . import modes, workspaces
+from . import modes, workspaces, reveal
 from .constants import MONTHS
 from .filetypes import is_pdf
 from .paths import norm
@@ -261,6 +261,8 @@ def overview(library):
     dialog.setWindowTitle("Suivi des documents")
     dialog.resize(800, 500)
     layout, choice, found = QVBoxLayout(dialog), QComboBox(), QListWidget()
+    reveal.attach(found, lambda item: library.docs[library.number[item.data(Qt.UserRole)]]["path"]
+                  if item.data(Qt.UserRole) in library.number else None)
     choice.addItems(groups)
     for widget in (choice, found, QLabel("Double-clic : modifier. Pour ajouter : menu d’un document › Suivi.")):
         layout.addWidget(widget)

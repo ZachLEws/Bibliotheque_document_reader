@@ -5,7 +5,7 @@ import os
 import shutil
 import time
 
-from . import filetypes, groups, health, lifecycle, sources
+from . import filetypes, groups, health, lifecycle, sources, reveal
 from ._qt import (QApplication, QDialog, QHBoxLayout, QLabel, QMessageBox, QPushButton, Qt, QTreeWidget,
                   QTreeWidgetItem, QVBoxLayout)
 
@@ -131,6 +131,9 @@ def reindex(window, keys):
     return count
 
 
+PATH = Qt.UserRole + 1  # the file a line is about
+
+
 class Report(QDialog):
     def __init__(self, window, report, parent):
         super().__init__(parent)
@@ -147,6 +150,7 @@ class Report(QDialog):
             layout.addWidget(QLabel("Une analyse ou une indexation est en cours : ce rapport peut être incomplet.",
                                     wordWrap=True))
         self.tree = QTreeWidget()
+        reveal.attach(self.tree, lambda item: item.data(0, PATH))
         self.tree.setHeaderHidden(True)
         self.tree.setAccessibleName(TITLE)
         layout.addWidget(self.tree)
@@ -168,9 +172,10 @@ class Report(QDialog):
     def name(self, key):
         return str(self.window_.lib / key)
 
-    def row(self, owner, text):
+    def row(self, owner, text, path=None):
         item = QTreeWidgetItem(owner, [text])
         item.setToolTip(0, text)
+        item.setData(0, PATH, path)
         return item
 
     def section(self, name, title, help_text, count):
@@ -198,10 +203,10 @@ class Report(QDialog):
                                 "Leur dossier est lisible et ils n’y sont plus. Leurs informations sont conservées.",
                                 len(report["missing"]))
             for entry in report["missing"]:
-                item = self.row(head, self.name(entry["key"]) + used(entry))
+                item = self.row(head, self.name(entry["key"]) + used(entry), self.name(entry["key"]))
                 for new, how in entry["candidates"]:
                     sure = "contenu identique" if how == health.IDENTICAL else "même nom, contenu NON vérifié"
-                    child = self.row(item, f"Relier à {self.name(new)}  ({sure})")
+                    child = self.row(item, f"Relier à {self.name(new)}  ({sure})", self.name(new))
                     if entry["conflicts"][new]:
                         child.setText(0, child.text(0) + "  ·  impossible, la destination a déjà : "
                                       + ", ".join(entry["conflicts"][new]))
@@ -220,13 +225,13 @@ class Report(QDialog):
                 head = self.section(name, title, help_text, len(report[name]))
                 for entry in report[name]:
                     why = f"  ·  {entry['reason']}" if entry.get("reason") else ""
-                    self.row(head, self.name(entry["key"]) + why + used(entry))
+                    self.row(head, self.name(entry["key"]) + why + used(entry), self.name(entry["key"]))
         if report["unreadable"]:
             head = self.section("unreadable", "Éléments illisibles",
                                 "Droits insuffisants, fichier verrouillé ou erreur de lecture. Corrige l’accès, "
                                 "puis vérifie de nouveau.", len(report["unreadable"]))
             for key, why in report["unreadable"]:
-                self.row(head, f"{self.name(key)}  ·  {why}")
+                self.row(head, f"{self.name(key)}  ·  {why}", self.name(key))
         for name, title, help_text in (
                 ("stale", "Index périmé", "Le fichier a changé depuis sa lecture."),
                 ("failed", "Impossible à indexer",
@@ -235,7 +240,7 @@ class Report(QDialog):
             if report[name]:
                 head = self.section(name, title, help_text, len(report[name]))
                 for key in report[name]:
-                    self.reads.append((self.checkable(self.row(head, self.name(key))), key))
+                    self.reads.append((self.checkable(self.row(head, self.name(key), self.name(key))), key))
 
     def refresh(self):
         self.again = True

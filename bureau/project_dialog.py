@@ -4,7 +4,7 @@ import threading
 from datetime import datetime
 from pathlib import Path
 
-from . import actions, filetypes, overview, quickview, todos
+from . import actions, filetypes, overview, quickview, todos, reveal
 from ._qt import (QApplication, QDialog, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton, QTabWidget, QTimer,
                   QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget, Qt)
 from .paths import norm
@@ -59,6 +59,7 @@ class TodoList(QWidget):
         self.status = QLabel(wordWrap=True)
         layout.addWidget(self.status)
         self.tree = QTreeWidget()
+        reveal.attach(self.tree, lambda row: row.data(0, Qt.UserRole)["path"])
         self.tree.setAccessibleName(TITLE)
         self.tree.setRootIsDecorated(False)
         self.tree.setHeaderLabels(["Projet", "Fichier", "Ligne", "Type", "Extrait"])
@@ -229,6 +230,7 @@ class Home(QDialog):
                 date = "?"
             QTreeWidgetItem(self.recent, [name, date])
         self.recent.itemActivated.connect(lambda item, _: self.open(item.text(0)))
+        reveal.attach(self.recent, lambda item: self.folder / item.text(0))
         layout.addWidget(self.recent, 1)
         return page
 

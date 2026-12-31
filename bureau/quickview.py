@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pymupdf
 
-from . import codeview, filetypes, highlight, outline, programmer, richdoc, sheets, slides, textfile, workspaces
+from . import codeview, filetypes, highlight, outline, programmer, reveal, richdoc, sheets, slides, textfile, workspaces
 from .config import keys, style_font
 from .indexing import EXTRACTED, TEXT_LIMIT, file_text, has_text
 from .printing import page_image
@@ -442,6 +442,9 @@ class QuickView(QDialog):
         row = QHBoxLayout()
         row.addStretch()
         row.addWidget(actions.edit_button(library, doc, self, before=self.close))
+        shown = QPushButton(reveal.title(), autoDefault=False)
+        shown.clicked.connect(lambda _: reveal.show(doc["path"], self))
+        row.addWidget(shown)
         for text, action in (("Ouvrir", self.open), ("Fermer", self.close)):
             button = QPushButton(text, autoDefault=False)
             button.clicked.connect(lambda _, a=action: a())

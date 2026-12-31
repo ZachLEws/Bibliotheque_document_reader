@@ -14,7 +14,7 @@ from PySide6.QtCore import QSettings
 from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QApplication, QMenu, QPlainTextEdit, QTableWidget, QTextBrowser
 
-from bureau import actions, app, exports, printing, quickview, route_dialogs, routes, workspaces
+from bureau import actions, app, exports, printing, quickview, route_dialogs, routes, workspaces, reveal
 from dispose import dispose
 
 
@@ -106,7 +106,7 @@ class LibraryTests(unittest.TestCase):
 
     def test_menu_actions_and_copy_path(self):
         _, found = self.menu("notes.md")
-        self.assertEqual(list(found), ["Ouvrir", "Aperçu rapide", "Lire sans distraction", "Modifier le texte", "Ouvrir avec…", "Comparer avec…", "Copier le chemin"])
+        self.assertEqual(list(found), ["Ouvrir", "Aperçu rapide", "Lire sans distraction", "Modifier le texte", "Ouvrir avec…", "Comparer avec…", reveal.title(), "Copier le chemin"])
         found["Copier le chemin"].trigger()
         self.assertEqual(QApplication.clipboard().text(), str(self.doc("notes.md")["path"]))
         _, found = self.menu("code")  # a project has its own entries

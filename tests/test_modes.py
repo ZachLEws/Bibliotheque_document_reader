@@ -9,7 +9,7 @@ from test_groups import Settings, touch  # sets the offscreen platform first
 import pymupdf
 from PySide6.QtWidgets import QApplication, QDialog, QMenu, QTabWidget
 
-from bureau import app, modes, printing, route_dialogs, workspaces
+from bureau import app, modes, printing, route_dialogs, workspaces, reveal
 from bureau.config import CFG
 from bureau.viewer import Viewer
 from dispose import dispose
@@ -101,7 +101,7 @@ class ModeTests(Settings):
         window.show_planner()
         window.set_mode("simple")
         self.assertEqual(self.shown(window), ["panel", "settings"])
-        self.assertEqual(self.menu(window, "notes.txt"), ["Ouvrir", "Aperçu rapide", "Lire sans distraction", "Modifier le texte", "Copier le chemin", "",
+        self.assertEqual(self.menu(window, "notes.txt"), ["Ouvrir", "Aperçu rapide", "Lire sans distraction", "Modifier le texte", reveal.title(), "Copier le chemin", "",
                                                           "★ Ajouter ou retirer des favoris", "Imprimer"])
         self.assertTrue(window.planner_window.isHidden())
         for widget in (window.filters.views, window.archive_button, window.history_button, window.tools_button,

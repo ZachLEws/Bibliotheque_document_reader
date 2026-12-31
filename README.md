@@ -454,6 +454,34 @@ macOS and Linux have no right-click entry yet. Everywhere, you can drop files on
 the window to add copies to the library, or drop a folder to search it where it
 is, without copying anything.
 
+## Show in Explorer
+
+The menu of any file or project has **Afficher dans l’Explorateur** (**dans le
+Finder** on macOS, **dans le gestionnaire de fichiers** on Linux): the folder
+holding the item opens with the item selected. It is also a button of the quick
+preview, and a right-click in the duplicate, cleanup, health, follow-up, TODO
+and similar-document lists. Nothing is launched and no file association changes.
+
+On Linux the selection needs a file manager that answers the
+`org.freedesktop.FileManager1` D-Bus service. Wherever the item can't be
+selected, only its folder is opened and a message says so. If the item is gone,
+you are offered its folder.
+
+## Global search shortcut (Windows)
+
+Off by default. Turn it on in **Paramètres › Recherche › Raccourci de recherche
+global**; the proposed keys are `Ctrl+Shift+Space`. Pressing them over any
+program opens a small search box: Enter opens, Ctrl+Enter previews, Escape
+closes. It searches only the entries the library lists (current user and
+workspace) and their index; archived entries, hidden categories and projects
+found outside the scanned folders are left out.
+
+The shortcut works while Bibliothèque is running, also minimized; closing the
+app releases it until the next launch. If another program already holds the
+keys, the app says so and keeps what you had. Windows reports only that
+combination to the app (no keyboard hook), and nothing typed is logged or saved.
+Turning it off releases it at once; uninstalling removes the saved choice.
+
 ## Appearance
 
 The settings of Settings › Apparence (theme, colour schemes, font, text size,

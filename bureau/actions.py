@@ -3,7 +3,7 @@ the Planner: open, quick preview, open with, project or file only, copy the path
 # Path from repository root: bureau/actions.py
 from pathlib import Path
 
-from . import (compare, editor, filetypes, indexing, modes, programmer, quickview, reader, reading, richdoc, richeditor, route_dialogs, routes,
+from . import (compare, editor, filetypes, indexing, modes, programmer, quickview, reader, reading, reveal, richdoc, richeditor, route_dialogs, routes,
                sheeteditor, sheets, slideeditor, slides,
                textfile, zipbrowser)
 from ._qt import QApplication, QDesktopServices, QFileDialog, QHBoxLayout, QMenu, QMessageBox, QPushButton, QUrl, QWidget
@@ -335,6 +335,7 @@ def add_actions(menu, library, i, chosen, parent):
         name = root.name.replace("&", "&&")
         menu.addAction(f"Ouvrir le projet « {name} »", act(lambda n: open_project_of(library, n, parent)))
         menu.addAction("Ouvrir seulement le fichier", act(lambda n: open_file_only(library, n)))
+    menu.addAction(reveal.title(), lambda *_: reveal.show(doc["path"], parent))
     menu.addAction("Copier les chemins" if len(chosen) > 1 else "Copier le chemin",
                    lambda *_: copy_paths(library, [library.number[k] for k in keys_chosen if k in library.number]))
 

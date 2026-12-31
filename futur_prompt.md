@@ -1,11 +1,3 @@
-## 51. Add a Show in Explorer action
-
-From any file or project item, provide **Show in Explorer** (or the platform equivalent) to open its containing folder and select the item when the OS supports selection. If selection is unavailable, open the folder and explain the fallback. Handle missing files and paths safely; do not launch the file itself or change associations. Test paths with spaces and Unicode, removed files, and each supported platform's fallback.
-
-## 52. Add an optional global Windows search shortcut
-
-Let users configure an opt-in Windows-wide keyboard shortcut that opens a small Bibliothèque search box over other apps. Search only configured library roots and indexed content, show results with preview/open actions, and provide a way to disable or change the shortcut. Register/unregister it safely, handle shortcut conflicts and app startup/shutdown, and do not capture or log unrelated keystrokes. Keep ordinary in-app search available on all platforms. Test conflict handling, disable/uninstall cleanup, and search when the app window is hidden.
-
 ## 53. Update indexed folders promptly
 
 Replace reliance on long periodic rescans with filesystem notifications where available so new, changed, renamed, and deleted files appear promptly. Debounce event bursts, coalesce duplicate events, and update indexes incrementally without rescanning entire roots. Provide a clear fallback for network/removable roots or lost watcher events, and do not treat a temporarily disconnected root as mass deletion. Respect exclusions and cancellation. Test create/change/rename/delete, event storms, watcher failure, and disconnect/reconnect.

@@ -13,7 +13,7 @@ from pathlib import Path
 from PySide6.QtCore import QDir, QEventLoop, QLockFile
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 
-from . import appearance, filetypes, quickview, shell_integration, workspaces
+from . import appearance, filetypes, quickview, reveal, shell_integration, workspaces
 from ._qt import (QApplication, QDesktopServices, QDialog, QHBoxLayout, QLabel, QListWidget, QMessageBox,
                   QPushButton, QShortcut, QTimer, QUrl, QVBoxLayout, QWidget, Qt)
 from .config import CFG, build_stylesheet, keys, load_settings, scheme, style_font
@@ -179,6 +179,7 @@ class Preview(QDialog):
         buttons.addStretch()
         layout.addLayout(buttons)
         for text, action in (("Ouvrir", lambda: open_path(self.doc["path"], self)),
+                             (reveal.title(), lambda: reveal.show(self.doc["path"], self)),
                              ("Rechercher dans ce dossier", self.search),
                              ("Fermer", self.close)):
             button = QPushButton(text, autoDefault=False)

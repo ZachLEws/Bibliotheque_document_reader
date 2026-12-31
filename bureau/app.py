@@ -43,7 +43,7 @@ from .dialogs import ImportDialog, NewFileDialog
 from .printing import page_image, print_files, progress
 from .filters import FilterBar, clean_mark, clean_view, doc_marks, marks, marks_title
 from .view import View
-from . import actions, appearance, batch_dialog, cards, cleanup_dialog, duplicates, exports, filetypes, groups, guide, health_dialog, lifecycle, modes, programmer, project_dialog, quickview, reading, rename, rename_dialog, route_dialogs, shell, sources, trackers, tutorial
+from . import actions, appearance, batch_dialog, cards, cleanup_dialog, duplicates, exports, filetypes, globalsearch, groups, guide, health_dialog, hotkey, lifecycle, modes, programmer, project_dialog, quickview, reading, rename, rename_dialog, reveal, route_dialogs, shell, sources, trackers, tutorial
 
 ZIP_LIMIT = 2 * 1024 ** 3  # total size of a shared ZIP once unpacked
 
@@ -1466,6 +1466,42 @@ class Library(QWidget):
             found &= either
         return found
 
+    def quick_search(self, text, limit=30):
+        """[(key, hit, needles)] for the box of the global shortcut, best first: the entries listed
+        here and their index. The search of this window is left as it was."""
+        names = ("hits", "terms", "variants", "scored", "needles", "page_wanted", "current")
+        saved = {name: getattr(self, name) for name in names if hasattr(self, name)}
+        try:
+            clauses, year = search.take_year(search.parse(text))
+            if CFG["synonyms"]:
+                clauses = search.add_synonyms(clauses, self.synonyms.load())
+            found = self.matches(clauses)
+            if found is None and not year:
+                return []
+            query = " ".join(self.scored)
+            ids = range(len(self.docs)) if found is None else found
+            ids = sorted(ids, key=lambda i: (self.score(i, query) if query else (), i))
+            hidden = set(CFG["categories"].get("hidden", []))
+            results = []
+            for i in ids:
+                d = self.docs[i]
+                levels = [l for l in d["levels"] if not set(chain(l)) & hidden
+                          and (not year or year in chain(l) or chain(l)[0].endswith("_" + year))]
+                if d["key"] in self.archived or not levels or self.outside_roots(d):
+                    continue
+                results.append((d["key"], self.hits.get(i), list(self.needles)))
+                if len(results) == limit:
+                    break
+            return results
+        finally:
+            for name, value in saved.items():
+                setattr(self, name, value)
+
+    def outside_roots(self, d):
+        """True for a project the Programmer workspace found outside the scanned folders."""
+        key = d["name_"]
+        return key in self.discovered and self.external[key][4] not in self.roots
+
     def score(self, i, query):
         """(tier, number of inexact words, title length): smaller is better."""
         d = self.docs[i]
@@ -1556,6 +1592,8 @@ class Library(QWidget):
             item.setData(Qt.UserRole, other)
             item.setToolTip(str(d["path"]))
         layout.addWidget(items)
+        reveal.attach(items, lambda item: item.data(Qt.UserRole) in self.number
+                      and self.docs[self.number[item.data(Qt.UserRole)]]["path"])
 
         def chosen():
             """Indexes of the selected documents, or of all of them."""
@@ -1793,6 +1831,10 @@ class Library(QWidget):
     def open_document(self, i, hit=None, needles=()):
         key = self.docs[i]["key"]
         self.record_open(key)
+        # Windows hides the questions of a minimized window: opened from the quick search, it comes back
+        if self.isMinimized() and self.docs[i]["kind"] != filetypes.PROJECT \
+                and (self.docs[i]["kind"] != filetypes.PDF or CFG["open"] == "external"):
+            bring_to_front(self)
         if self.docs[i]["kind"] == filetypes.PROJECT:
             self.open_project(self.docs[i]["path"])
             return self.redraw()
@@ -2989,6 +3031,11 @@ class Library(QWidget):
             forms["Bibliothèque"].addRow(button)
             if action in (self.show_duplicates, self.edit_synonyms):
                 extras.append((button, "search"))
+        controller = getattr(QApplication.instance(), "hotkey", None)  # none in a project window
+        if controller and hotkey.supported():
+            button = QPushButton("Raccourci de recherche global (Windows)…", autoDefault=False)
+            button.clicked.connect(lambda _: globalsearch.Choice(controller, dialog).exec())
+            forms["Recherche"].addRow(button)
         formats = QPushButton("Formats et outils facultatifs…", autoDefault=False)
         formats.clicked.connect(lambda _: guide.show(dialog))
         forms["Bibliothèque"].addRow(formats)
@@ -3755,6 +3802,7 @@ class Library(QWidget):
             widget = QTreeWidget()
             widget.setHeaderHidden(True)
             widget.itemDoubleClicked.connect(lambda item, _: preview(item))
+            reveal.attach(widget, lambda item: paths.get(item.data(0, Qt.UserRole)))
             layout.addWidget(widget)
             return widget
 
@@ -4186,6 +4234,9 @@ def run():
     for stream in (sys.stdout, sys.stderr):  # a file name the log cannot show must not stop the app
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="replace")
+    if sys.platform == "win32":  # lets the installer ask to close the app before it (un)installs
+        import ctypes
+        ctypes.windll.kernel32.CreateMutexW(None, False, "BibliothequeApp")
     app = QApplication(sys.argv)
     app.setOrganizationName("bibliotheque")
     app.setApplicationName("bureau")
@@ -4215,5 +4266,13 @@ def run():
     if not window.settings.value("geometry"):
         window.resize(1150, 800)
     window.show()
+    problem = None
+    if hotkey.supported():
+        app.hotkey = globalsearch.Controller(app)
+        app.aboutToQuit.connect(app.hotkey.stop)
+        problem = app.hotkey.start()
     greet(window, store)
+    if problem:
+        QMessageBox.warning(app.window, "Raccourci de recherche global",
+                            f"{problem}\nTu peux le changer dans Paramètres › Recherche.")
     sys.exit(app.exec())

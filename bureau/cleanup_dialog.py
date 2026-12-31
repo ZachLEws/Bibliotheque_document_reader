@@ -4,7 +4,7 @@ duplicate review."""
 # Path from repository root: bureau/cleanup_dialog.py
 from pathlib import Path
 
-from . import cleanup, duplicates, filetypes, groups, sources, workspaces
+from . import cleanup, duplicates, filetypes, groups, sources, workspaces, reveal
 from ._qt import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QHBoxLayout,
                   QInputDialog, QLabel, QMessageBox, QPushButton, QStandardPaths, Qt, QTreeWidget, QTreeWidgetItem,
                   QVBoxLayout)
@@ -142,6 +142,8 @@ def confirm(parent, planned):
         text = f"{item['path']}  →  {what}" + (f"  ·  IGNORÉ : {problem}" if problem else "")
         row = QTreeWidgetItem(tree, [text])
         row.setToolTip(0, text)
+        row.setData(0, Qt.UserRole, str(item["path"]))
+    reveal.attach(tree, lambda row: row.data(0, Qt.UserRole))
     layout.addWidget(tree)
     line = QHBoxLayout()
     accept = QPushButton(f"Confirmer {len(ready)} action(s)", autoDefault=False)
@@ -194,6 +196,7 @@ class Review(QDialog):
         self.tree.setSelectionMode(QAbstractItemView.ExtendedSelection)
         for column, width in enumerate((250, 70, 80, 400)):
             self.tree.setColumnWidth(column, width)
+        reveal.attach(self.tree, self.path_of)
         layout.addWidget(self.tree)
         self.detail = QLabel(wordWrap=True, textFormat=Qt.PlainText)
         self.detail.setObjectName("detail")
@@ -219,6 +222,10 @@ class Review(QDialog):
         layout.addLayout(line)
         self.by.currentIndexChanged.connect(lambda _: self.fill())
         self.deep.toggled.connect(lambda _: self.load(self.folder))
+
+    def path_of(self, row):
+        key = row.data(0, Qt.UserRole)
+        return next((x["path"] for x in self.items if x["key"] == key), None)
 
     def button(self, row, text, name, action):
         button = QPushButton(text, autoDefault=False)

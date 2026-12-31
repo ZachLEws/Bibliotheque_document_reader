@@ -12,6 +12,8 @@ DefaultDirName={localappdata}\Programs\Bibliotheque
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
+; a running copy holds the global shortcut and its files
+AppMutex=BibliothequeApp
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 SetupIconFile=..\assets\images\biblio.ico
@@ -35,6 +37,9 @@ Name: "{autodesktop}\Bibliotheque"; Filename: "{app}\Bibliotheque.exe"; Tasks: d
 ; The app adds these only when asked (Paramètres › Ouverture). Uninstalling removes them.
 Root: HKCU; Subkey: "Software\Classes\*\shell\Bibliotheque.Preview"; ValueType: none; Flags: dontcreatekey uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\Directory\shell\Bibliotheque.Search"; ValueType: none; Flags: dontcreatekey uninsdeletekey
+
+; The choice of the global search shortcut (Paramètres › Recherche).
+Root: HKCU; Subkey: "Software\bibliotheque\global-search"; ValueType: none; Flags: dontcreatekey uninsdeletekey
 
 [Run]
 Filename: "{app}\Bibliotheque.exe"; Description: "Launch Bibliotheque"; Flags: postinstall nowait skipifsilent
