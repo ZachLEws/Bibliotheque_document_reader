@@ -24,6 +24,12 @@ def required():
     return ["index.json", *sorted(assets)]
 
 
+def holds_secret(path):
+    """Text only: a compiled library (no suffix on macOS) names the key headers it can read."""
+    data = path.read_bytes()
+    return b"\0" not in data and bool(SECRET.search(data))
+
+
 def problems(package):
     package = Path(package)
     files = [p for p in package.rglob("*") if p.is_file()]
@@ -37,7 +43,7 @@ def problems(package):
             found.append(f"development or private file: {name}")
         elif FOREIGN.intersection(part.lower() for part in parts[:-1]):
             found.append(f"unrelated package: {name}")
-        elif path.suffix.lower() in TEXT and path.stat().st_size < 5_000_000 and SECRET.search(path.read_bytes()):
+        elif path.suffix.lower() in TEXT and path.stat().st_size < 5_000_000 and holds_secret(path):
             found.append(f"looks like a secret: {name}")
     return found
 

@@ -163,6 +163,10 @@ class PackageTests(unittest.TestCase):
         for part in ("index.json", ".env", "modifications.json", "test_core.py", "IPython", "note.txt"):
             self.assertIn(part, found)
 
+    def test_a_binary_naming_a_key_header_is_not_a_secret(self):
+        (self.package / "QtNetwork").write_bytes(b"\xcf\xfa\0\0-----BEGIN " + b"PRIVATE KEY-----\0")
+        self.assertEqual(check_package.problems(self.package), [])
+
     def test_the_self_test_writes_no_setting(self):
         report = self.package / "report.txt"
         done = subprocess.run([sys.executable, "main.py", "--self-test", str(report)], cwd=ROOT,

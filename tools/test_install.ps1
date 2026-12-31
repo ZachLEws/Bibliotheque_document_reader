@@ -11,9 +11,12 @@ $settings = "HKCU\Software\bibliotheque"
 $menus = "HKCU\Software\Classes\*\shell\Bibliotheque.Preview", "HKCU\Software\Classes\Directory\shell\Bibliotheque.Search"
 
 if ($env:CI -ne "true") { throw "Run this on a CI runner or a disposable virtual machine (set CI=true there)." }
-if ((Test-Path $app) -or (Test-Path $library) -or (Test-Path "HKCU:\Software\bibliotheque")) {
-    throw "This machine already has Bibliotheque or its data: nothing was done."
-}
+# Reading a setting is enough to create an empty key (the release tests do): only values are data.
+$keys = @(Get-Item "HKCU:\Software\bibliotheque" -ErrorAction SilentlyContinue) +
+    @(Get-ChildItem "HKCU:\Software\bibliotheque" -Recurse -ErrorAction SilentlyContinue)
+$found = @($app, $library | Where-Object { Test-Path $_ })
+if ($keys | Where-Object { $_.ValueCount -gt 0 }) { $found += $settings }
+if ($found) { throw "This machine already has Bibliotheque or its data ($($found -join ', ')): nothing was done." }
 
 function Assert($condition, $message) { if (-not $condition) { throw $message } }
 
