@@ -94,6 +94,19 @@ Without Tesseract, or with OCR off, images are found by name only and the
 preview says why. They are read once OCR is available (restart after installing
 Tesseract).
 
+### Downloads cleanup
+
+**Aide › Nettoyer les téléchargements** (also in Settings) reviews the Downloads
+folder, or another folder outside the library: files 30 days old or more,
+installers and programs, and files identical to another one there or in the
+library. They can be grouped by age, type, size or duplicate status, each with
+the reason it is listed and, when the file name contains a group or project name,
+a suggested destination. Nothing happens until you choose an action, per file or
+on a selection, and confirm the preview. Files with copies are removed only
+through the duplicate review. Hidden files, unfinished downloads, online-only
+files, links and, unless asked, subfolders are left out; projects are never
+taken apart.
+
 ### Programmer projects
 
 In the Programmer workspace, right-click a project and choose **Accueil du projet**

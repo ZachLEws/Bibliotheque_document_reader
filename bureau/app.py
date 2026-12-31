@@ -43,7 +43,7 @@ from .dialogs import ImportDialog, NewFileDialog
 from .printing import page_image, print_files, progress
 from .filters import FilterBar, clean_mark, clean_view, doc_marks, marks, marks_title
 from .view import View
-from . import actions, appearance, batch_dialog, cards, duplicates, exports, filetypes, groups, guide, health_dialog, lifecycle, modes, programmer, project_dialog, quickview, reading, rename, rename_dialog, route_dialogs, shell, sources, trackers, tutorial
+from . import actions, appearance, batch_dialog, cards, cleanup_dialog, duplicates, exports, filetypes, groups, guide, health_dialog, lifecycle, modes, programmer, project_dialog, quickview, reading, rename, rename_dialog, route_dialogs, shell, sources, trackers, tutorial
 
 ZIP_LIMIT = 2 * 1024 ** 3  # total size of a shared ZIP once unpacked
 
@@ -174,6 +174,7 @@ class Library(QWidget):
         help_menu = QMenu(self.help_button)
         help_menu.addAction("Revoir le tutoriel", lambda: tutorial.show(self))
         help_menu.addAction("Vérifier la santé de la bibliothèque…", lambda: health_dialog.show(self))
+        help_menu.addAction("Nettoyer les téléchargements…", lambda: cleanup_dialog.show(self))
         help_menu.addAction("Formats et outils facultatifs…", lambda: guide.show(self))
         self.help_button.setMenu(help_menu)
         self.help_button.setVisible(not self.project)
@@ -2982,7 +2983,7 @@ class Library(QWidget):
                 line.addWidget(box)
             forms[tab].addRow(text, row_widget)
             shown_rows[key] = forms[tab], row_widget
-        for text, action in (("Vérifier la santé de la bibliothèque…", lambda: health_dialog.show(self)), ("Chercher les doublons…", self.show_duplicates), ("Faire / refaire l’indexation…", self.build_index), ("Supprimer l’index…", self.delete_index), ("Synonymes de recherche…", self.edit_synonyms), *([] if self.project else [("Espaces de travail…", self.manage_spaces)]), ("Vider le cache…", self.clear_cache)):
+        for text, action in (("Vérifier la santé de la bibliothèque…", lambda: health_dialog.show(self)), ("Chercher les doublons…", self.show_duplicates), ("Nettoyer les téléchargements…", lambda: cleanup_dialog.show(self)), ("Faire / refaire l’indexation…", self.build_index), ("Supprimer l’index…", self.delete_index), ("Synonymes de recherche…", self.edit_synonyms), *([] if self.project else [("Espaces de travail…", self.manage_spaces)]), ("Vider le cache…", self.clear_cache)):
             button = QPushButton(text, autoDefault=False)
             button.clicked.connect(action)
             forms["Bibliothèque"].addRow(button)
@@ -3640,12 +3641,13 @@ class Library(QWidget):
                 QMessageBox.warning(parent, "Modifier", f"Non enregistré : {error}")
         dialog.deleteLater()
 
-    def trash(self, paths, parent=None):
+    def trash(self, paths, parent=None, ask=True):
+        """ask=False only when these very paths were just confirmed."""
         parent = parent or self
         names = "\n".join(str(p.relative_to(self.lib)) if self.lib in p.parents else str(p) for p in paths[:10]) + ("\n…" if len(paths) > 10 else "")
         if any(p.is_dir() for p in paths):
             names += "\nAttention : un projet est envoyé avec tout son dossier."
-        if QMessageBox.question(parent, "Corbeille", f"Envoyer {len(paths)} élément(s) à la corbeille ?\n{names}") != QMessageBox.Yes:
+        if ask and QMessageBox.question(parent, "Corbeille", f"Envoyer {len(paths)} élément(s) à la corbeille ?\n{names}") != QMessageBox.Yes:
             return
         for path in paths:
             problem = self.protected(path) if path.is_dir() else None
@@ -3709,14 +3711,25 @@ class Library(QWidget):
                 texts[key] = text
         return texts
 
-    def show_duplicates(self):
-        parent = QApplication.activeModalWidget() or self
-        files = self.duplicate_files()
+    def read_archived(self):
+        return lifecycle.archived(self.root)
+
+    def size_text(self, size):
+        return file_size(size)
+
+    def show_duplicates(self, checked=False, *, files=None, only=None, parent=None):
+        """The duplicate review. files: [(key, path)] compared instead of the listed ones;
+        only: keep the groups holding one of these keys. checked comes from buttons."""
+        parent = parent or QApplication.activeModalWidget() or self
+        given = files is not None
+        files = files if given else self.duplicate_files()
         found = self.with_progress(parent, "Recherche des fichiers identiques…",
                                    lambda step: duplicates.exact(files, step))
         if found is None:
             return
         groups, skipped = found
+        if only is not None:
+            groups = [g for g in groups if only.intersection(g["keys"])]
         paths = dict(files)
         dialog = QDialog(parent)
         dialog.setWindowTitle("Doublons : coche les copies à retirer")
@@ -3839,6 +3852,7 @@ class Library(QWidget):
                     row(head, text, key)
             alike.expandAll()
         compare.clicked.connect(show_near)
+        compare.setVisible(not given)  # text is only compared between the listed documents
         dialog.exec()
         dialog.deleteLater()
 

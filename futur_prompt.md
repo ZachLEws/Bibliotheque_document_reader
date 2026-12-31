@@ -1,7 +1,3 @@
-## 50. Add a Downloads cleanup review
-
-Add a review view for old downloads, installers, and duplicates. Group candidates by age, type, size, and duplicate status, and suggest sensible destinations such as an existing library group or project. Show why each item was suggested and preview all proposed actions. Never move or delete files automatically; require per-item or clearly reviewed batch confirmation and reuse the existing duplicate-review flow. Test date boundaries, duplicate suggestions, excluded files, cancellation, and operation outside the configured library.
-
 ## 51. Add a Show in Explorer action
 
 From any file or project item, provide **Show in Explorer** (or the platform equivalent) to open its containing folder and select the item when the OS supports selection. If selection is unavailable, open the folder and explain the fallback. Handle missing files and paths safely; do not launch the file itself or change associations. Test paths with spaces and Unicode, removed files, and each supported platform's fallback.

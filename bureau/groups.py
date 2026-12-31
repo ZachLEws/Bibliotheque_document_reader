@@ -1,5 +1,6 @@
 """Groups are folders: "cours du mardi › lecture" is cours_du_mardi/lecture/ in the library."""
 # Path from repository root: bureau/groups.py
+import errno
 import json
 import os
 import re
@@ -119,6 +120,29 @@ def write(path, text):
     os.replace(temp, path)
 
 
+def relocate(source, target):
+    """Rename, or copy then remove when the target is on another drive. A file only: a folder
+    can't change drive. Never overwrites a file on the other drive, and leaves no partial copy."""
+    try:
+        return os.rename(source, target)
+    except OSError as error:
+        if error.errno != errno.EXDEV or os.path.isdir(source):
+            raise
+    with open(source, "rb") as read, open(target, "xb") as written:  # "x": fails if it exists
+        try:
+            shutil.copyfileobj(read, written)
+        except OSError:
+            written.close()
+            os.remove(target)
+            raise
+    try:
+        shutil.copystat(source, target)
+        os.remove(source)
+    except OSError:
+        os.remove(target)  # our own copy: the original stays where it was
+        raise
+
+
 def move(root, library, old, new, key=None, level=None):
     """Rename the file or folder `old` to `new` (paths relative to the library, or full paths)
     with its information. key renames the saved keys, by default `old` only; level renames
@@ -129,7 +153,7 @@ def move(root, library, old, new, key=None, level=None):
         raise FileExistsError(f"{new} existe déjà.")
     changes = rekey(root, key or (lambda k: nfc(new) if k == nfc(old) else k), level)
     target.parent.mkdir(parents=True, exist_ok=True)
-    os.rename(source, target)
+    relocate(source, target)
     done = []
     try:
         for path, before, after in changes:
@@ -140,5 +164,5 @@ def move(root, library, old, new, key=None, level=None):
     except OSError:
         for path, before in done:
             write(path, before)
-        os.rename(target, source)
+        relocate(target, source)
         raise
